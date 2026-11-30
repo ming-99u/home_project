@@ -1,0 +1,157 @@
+"""수집·첨부 추출·2차 가공 CLI.
+
+  python -m home_data sources                                    # 등록된 공사·게시판 보기
+  python -m home_data collect --source all --limit 30 --out ../web/data/programs.json
+  python -m home_data collect --source lh --limit 5 --no-text    # 첨부는 받지 않고 목록·상세만
+  python -m home_data extract downloads/공고문.hwp               # 첨부 텍스트 확인
+  python -m home_data fetch-attachment <url> --name 공고문.pdf    # 받아서 텍스트까지
+
+  2차 가공(규칙이 바뀌었을 때 스냅샷 전체를 다시):
+  python -m home_data refine --in ../web/data/programs.json --out ../web/data/programs.json
+  python -m home_data apply-refined --in ../web/data/programs.json            # SUPABASE 키 필요
+  python -m home_data apply-refined --in ../web/data/programs.json --dry-run  # 키 없이 확인
+
+환경변수
+  SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY   — DB 반영에만 쓴다
+  DATA_GO_KR_API_KEY                          — 공공데이터포털 분양임대공고문 API(교차 확인용)
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from . import attachments, pipeline
+from .sources import SOURCES, list_sources
+from .supabase import Supabase, SupabaseError
+
+
+def _write(path: Path, payload: object) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+# ── sources ─────────────────────────────────────────────────
+def cmd_sources(_args: argparse.Namespace) -> int:
+    for source in list_sources():
+        print(f"{source['code']:6} {source['agency']:3} {source['label']}")
+    print("\n소스 코드를 쉼표로 이어 여러 곳을 한 번에 받을 수 있습니다: --source lh,sh")
+    return 0
+
+
+# ── 수집 ────────────────────────────────────────────────────
+def cmd_collect(args: argparse.Namespace) -> int:
+    codes = list(SOURCES) if args.source in ("all", "전체") else [c.strip() for c in args.source.split(",") if c.strip()]
+    rows = pipeline.collect(
+        sources=codes,
+        limit=args.limit,
+        with_text=not args.no_text,
+        timeout=args.timeout,
+        log=lambda message: print(message, flush=True),
+    )
+    if not rows:
+        print("수집된 공고가 없습니다 — 네트워크·사이트 구조를 확인하세요", file=sys.stderr)
+        return 1
+    _write(Path(args.out), rows)
+    print(f"\n{len(rows)}건 → {args.out}")
+    by_agency: dict[str, int] = {}
+    for row in rows:
+        by_agency[row.get("managing_agency") or "?"] = by_agency.get(row.get("managing_agency") or "?", 0) + 1
+    print("  " + " · ".join(f"{k} {v}건" for k, v in sorted(by_agency.items())))
+    with_text = sum(1 for row in rows if row.get("attachment_text"))
+    print(f"  첨부 본문 추출 {with_text}건 / {len(rows)}건")
+    return 0
+
+
+# ── 첨부 ────────────────────────────────────────────────────
+def cmd_extract(args: argparse.Namespace) -> int:
+    data = Path(args.path).read_bytes()
+    extraction = attachments.extract_text(Path(args.path).name, data)
+    print(f"{attachments.kind_of(Path(args.path).name, data)} · {extraction.method} · {len(extraction.text):,}자")
+    for warning in extraction.warnings:
+        print(f"  ! {warning}")
+    print("-" * 60)
+    print(extraction.text[: args.chars])
+    return 0
+
+
+def cmd_fetch_attachment(args: argparse.Namespace) -> int:
+    downloaded = attachments.fetch_attachment(args.url)
+    extraction = attachments.extract_text(args.name or downloaded.name, downloaded.data)
+    print(f"{downloaded.name} · {len(downloaded.data):,} bytes · {extraction.method} · {len(extraction.text):,}자")
+    print("-" * 60)
+    print(extraction.text[: args.chars])
+    return 0
+
+
+# ── 2차 가공 ────────────────────────────────────────────────
+def cmd_refine(args: argparse.Namespace) -> int:
+    rows = pipeline.load_rows(args.input)
+    refined, changed = pipeline.refine_rows(rows)
+    _write(Path(args.out), refined)
+    print(f"{len(refined)}건 가공 · {changed}건 갱신 → {args.out}")
+    return 0
+
+
+def cmd_apply_refined(args: argparse.Namespace) -> int:
+    rows = pipeline.load_rows(args.input)
+    db = None if args.dry_run else Supabase.from_env()
+    if db is None and not args.dry_run:
+        print("SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY 가 없습니다 — --dry-run 으로 확인만 하세요", file=sys.stderr)
+        return 2
+    try:
+        counts = pipeline.apply_rows(rows, db, dry_run=args.dry_run)
+    except SupabaseError as error:
+        print(f"DB 반영 실패: {error}", file=sys.stderr)
+        return 1
+    print(" · ".join(f"{key} {value}" for key, value in counts.items()))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="home-data", description="공공임대모아 수집·가공 CLI")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("sources", help="등록된 공사·게시판").set_defaults(func=cmd_sources)
+
+    collect = sub.add_parser("collect", help="공고 수집")
+    collect.add_argument("--source", default="all", help="lh,sh,gh 또는 all")
+    collect.add_argument("--limit", type=int, default=None, help="소스마다 이만큼만")
+    collect.add_argument("--no-text", action="store_true", help="첨부 본문 추출 생략")
+    collect.add_argument("--timeout", type=float, default=40)
+    collect.add_argument("--out", default="../web/data/programs.json")
+    collect.set_defaults(func=cmd_collect)
+
+    extract = sub.add_parser("extract", help="첨부 파일 하나의 텍스트")
+    extract.add_argument("path")
+    extract.add_argument("--chars", type=int, default=2000)
+    extract.set_defaults(func=cmd_extract)
+
+    fetch = sub.add_parser("fetch-attachment", help="첨부 URL 받아서 텍스트까지")
+    fetch.add_argument("url")
+    fetch.add_argument("--name", default="")
+    fetch.add_argument("--chars", type=int, default=2000)
+    fetch.set_defaults(func=cmd_fetch_attachment)
+
+    refine = sub.add_parser("refine", help="스냅샷 다시 가공")
+    refine.add_argument("--in", dest="input", required=True)
+    refine.add_argument("--out", required=True)
+    refine.set_defaults(func=cmd_refine)
+
+    apply = sub.add_parser("apply-refined", help="DB 반영")
+    apply.add_argument("--in", dest="input", required=True)
+    apply.add_argument("--dry-run", action="store_true")
+    apply.set_defaults(func=cmd_apply_refined)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

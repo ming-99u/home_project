@@ -1,0 +1,39 @@
+# 워크플로 파일 — GitHub 에 올리는 방법
+
+GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 하면 403 이 납니다.
+그래서 실제 파일은 여기(`docs/workflows/`)에 두고, **GitHub 웹에서** 옮겨 넣습니다.
+
+| 파일 | 언제 | 하는 일 |
+|---|---|---|
+| `ci.yml` | push·PR | `tsc`, `eslint`, `npm test`, `pytest`, `ruff` |
+| `daily-collect.yml` | 매일 21:30 UTC (06:30 KST) | LH·SH·GH 수집 + 첨부 추출 + 가공 + Supabase 반영 |
+| `refine.yml` | 손으로 | 다시 수집(본문 생략) → `refined.json` artifact |
+| `apply-refined.yml` | 손으로 | `refined.json` artifact → Supabase 반영 |
+| `cloudflare-deploy.yml` | main push(web 변경) | Cloudflare Workers 배포 |
+
+## 옮기는 순서 (GitHub 웹)
+
+1. 저장소 → **Add file → Create new file**
+2. 파일 이름에 `.github/workflows/ci.yml` 을 그대로 입력한다 (`/` 를 치면 폴더가 만들어진다)
+3. 이 폴더의 `ci.yml` 내용을 복사해 붙여 넣고 **Commit changes**
+4. 같은 방법으로 나머지 4개를 옮긴다 (`daily-collect.yml`, `refine.yml`, `apply-refined.yml`, `cloudflare-deploy.yml`)
+5. **Settings → Secrets and variables → Actions**
+   - Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CLOUDFLARE_API_TOKEN`,
+     `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - Variables: `NEXT_PUBLIC_URL=https://home.mmiinngg.com`, `NEXT_PUBLIC_SUPABASE_URL`,
+     `NEXT_PUBLIC_OPERATOR_NAME`, `NEXT_PUBLIC_CONTACT_EMAIL` (+ 애드센스·GA ID)
+6. Actions 탭 → **매일 공공임대 수집** → **Run workflow** 로 한 번 손수 돌려 본다 (`limit=3` 으로 먼저)
+
+## 처음 한 번 (로컬)
+
+```bash
+cd pipeline
+PYTHONPATH=src python -m home_data collect --source gh --limit 2 --out data/programs.json
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... PYTHONPATH=src python -m home_data apply-refined --in data/programs.json
+```
+
+## 수집이 실패하면
+
+- `daily-collect.yml` 은 **첨부 본문을 하나도 못 읽으면 실패**로 끝납니다 — 사이트 구조가 바뀐 신호입니다.
+- 소스 하나만 확인: `PYTHONPATH=src python tools/verify_sources.py --source lh --limit 2`
+- LH가 차단 메시지를 주면 몇 분 뒤 다시 실행하세요(어댑터가 재시도하지만, 같은 IP에서 연속 실행하면 오래 걸립니다).

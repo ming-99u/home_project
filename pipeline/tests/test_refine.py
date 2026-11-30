@@ -1,0 +1,124 @@
+"""2차 가공 — 공고문에 있는 값만 뽑는지 (임대조건·자격·일정·함정·서류)."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
+
+from home_data import refine
+from home_data.models import NormalizedProgram
+
+# LH 2026.11.30 공고문(PDF)에서 실제로 확인한 문장들
+TEXT = """[서울가좌.휘경행복주택_예비자모집(261130공고).pdf]
+서울가좌 ⁃ 휘경 행복주택 입주자 모집
+전년도 도시근로자 가구원수별 가구당 월평균소득의 70% 이하인 자
+무주택세대구성원인 자로서 총자산가액 34,500만원 이하이고, 자동차가액이 4,542만원 이하
+임대보증금 39,900,000원 / 월임대료 150,000원
+전환 가능 보증금 한도액 20,000,000원
+월임대료의 임대보증금으로 전환시 이율 7%, 임대보증금의 월임대료로 전환시 이율 3.5%
+1세대 1주택 신청을 원칙으로 하며, 중복 신청하는 경우 전부 무효처리 합니다.
+소득·자산은 사회보장정보시스템을 통해 확인합니다.
+청약통장 순위(가입)확인서를 제출해야 합니다.
+제출서류: 주민등록등본, 가족관계증명서, 소득증빙서류
+서류제출 대상자로 선정된 후 기한 안에 서류를 내지 않으면 당첨이 취소됩니다.
+"""
+
+
+def program(**kwargs) -> NormalizedProgram:
+    base = dict(
+        source="lh",
+        source_id="2015122300021145",
+        name="서울가좌,휘경 행복주택 예비입주자 모집공고(2026.11.30)",
+        url="https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021145",
+        category="행복주택",
+        region="서울",
+        provider="LH",
+        agency="LH",
+        target="대학생, 청년, 신혼부부",
+        amount="보증금 3,990만원 · 월 15만원",
+        apply_start="2026-12-14",
+        apply_end="2026-12-15",
+        deadline="2026-12-15",
+        attachment_text=TEXT,
+        extra={"schedule": {"접수": "2026.12.14 ~ 2026.12.15", "당첨자발표": "2027.03.31"}},
+        deposit_min=39_900_000,
+        deposit_max=45_000_000,
+        rent_min=120_000,
+        rent_max=150_000,
+    )
+    base.update(kwargs)
+    return NormalizedProgram(**base)
+
+
+class RentTest(unittest.TestCase):
+    def test_deposit_and_monthly(self):
+        guide = refine.refine_program(program())["guide"]
+        self.assertEqual(guide["rent"]["deposit"], "3,990만원 ~ 4,500만원")
+        self.assertEqual(guide["rent"]["monthly"], "12만원 ~ 15만원 (월)")
+
+    def test_conversion_sentence_kept(self):
+        guide = refine.refine_program(program())["guide"]
+        self.assertIn("3.5%", guide["rent"]["conversion"])
+
+
+class QualificationTest(unittest.TestCase):
+    def test_income_asset_vehicle(self):
+        qual = refine.refine_program(program())["guide"]["qualification"]
+        self.assertIn("도시근로자", qual["income"])
+        self.assertIn("34,500", qual["asset"])
+        self.assertIn("4,542", qual["vehicle"])
+
+    def test_no_invention(self):
+        bare = program(attachment_text="공고문입니다.", extra={})
+        guide = refine.refine_program(bare)["guide"]
+        self.assertNotIn("qualification", guide)
+
+
+class ScheduleTest(unittest.TestCase):
+    def test_schedule_from_extra_and_dates(self):
+        schedule = refine.refine_program(program())["guide"]["schedule"]
+        self.assertEqual(schedule["접수"], "2026.12.14 ~ 2026.12.15")
+        self.assertEqual(schedule["당첨자발표"], "2027.03.31")
+        self.assertEqual(schedule["마감"], "2026-12-15")
+
+
+class PitfallTest(unittest.TestCase):
+    def test_top3_with_evidence(self):
+        pitfalls = refine.refine_program(program())["pitfalls"]
+        self.assertLessEqual(len(pitfalls), 3)
+        self.assertGreaterEqual(len(pitfalls), 2)
+        titles = " ".join(p["title"] for p in pitfalls)
+        self.assertIn("중복", titles)
+
+    def test_evidence_is_original_sentence(self):
+        pitfalls = refine.refine_program(program())["pitfalls"]
+        self.assertTrue(any("evidence" in p for p in pitfalls))
+
+
+class DocumentsTest(unittest.TestCase):
+    def test_documents(self):
+        docs = refine.refine_program(program())["guide"]["documents"]
+        joined = " ".join(docs)
+        self.assertIn("주민등록등본", joined)
+
+    def test_checklist(self):
+        items = refine.refine_program(program())["guide"]["checklist"]
+        self.assertTrue(any("무주택" in item for item in items))
+
+
+class FormsTest(unittest.TestCase):
+    def test_forms_only_https(self):
+        p = program(attachments=[
+            {"name": "공고문.pdf", "url": "https://apply.lh.or.kr/lhFile.do?fileid=1"},
+            {"name": "안내.hwp", "url": "http://apply.lh.or.kr/lhFile.do?fileid=2"},
+        ])
+        forms = refine.refine_program(p)["guide"]["forms"]
+        self.assertEqual(len(forms), 1)
+        self.assertTrue(forms[0]["url"].startswith("https://"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,98 @@
+"""Supabase REST 클라이언트 — service_role 키로만 쓴다(공개 anon 키로는 쓰기 불가).
+
+  * POST /rest/v1/rpc/home_upsert_program   — 수집 결과 멱등 적재
+  * POST /rest/v1/rpc/home_apply_refined    — 2차 가공 결과 반영(refined_at 갱신)
+  * GET  /rest/v1/home_refine_queue         — 가공 대기열
+
+키는 환경변수(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)로만 받고, 오류 메시지에도 넣지 않는다.
+"""
+
+from __future__ import annotations
+
+import json
+import urllib.error
+import urllib.parse
+import urllib.request
+from typing import Any
+
+from . import config
+
+USER_AGENT = "home-data/0.1 (+https://home.mmiinngg.com)"
+
+
+class SupabaseError(RuntimeError):
+    pass
+
+
+class Supabase:
+    def __init__(self, url: str, service_key: str, *, timeout: float = 30):
+        self.url = url.rstrip("/")
+        self._key = service_key
+        self.timeout = timeout
+
+    @classmethod
+    def from_env(cls) -> Supabase | None:
+        url = config.get("SUPABASE_URL") or config.get("NEXT_PUBLIC_SUPABASE_URL")
+        key = config.get("SUPABASE_SERVICE_ROLE_KEY")
+        if not url or not key:
+            return None
+        return cls(url, key)
+
+    # ── 저수준 ────────────────────────────────────────────
+    def _request(self, method: str, path: str, payload: Any | None = None, *, prefer: str | None = None) -> Any:
+        url = f"{self.url}/rest/v1/{path.lstrip('/')}"
+        headers = {
+            "apikey": self._key,
+            "Authorization": f"Bearer {self._key}",
+            "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None
+        request = urllib.request.Request(url, data=body, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+        except urllib.error.HTTPError as error:
+            detail = ""
+            try:
+                detail = error.read().decode("utf-8", errors="replace")[:300]
+            except Exception:  # noqa: BLE001
+                pass
+            raise SupabaseError(f"{method} {self._path(path)} 실패(HTTP {error.code}) {detail}".strip()) from error
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            raise SupabaseError(f"{method} {self._path(path)} 실패({type(error).__name__})") from error
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError:
+            return raw
+
+    @staticmethod
+    def _path(path: str) -> str:
+        return urllib.parse.urlsplit(path).path
+
+    # ── 쓰기 ──────────────────────────────────────────────
+    def upsert_program(self, payload: dict[str, Any]) -> str:
+        """멱등 적재 — 'inserted' | 'updated' | 'unchanged'."""
+        result = self._request("POST", "rpc/home_upsert_program", {"payload": payload})
+        return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+    def apply_refined(self, payload: dict[str, Any]) -> str:
+        """2차 가공 반영 — 'applied' | 'stale' | 'missing'."""
+        result = self._request("POST", "rpc/home_apply_refined", {"payload": payload})
+        return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+    def log_run(self, row: dict[str, Any]) -> None:
+        try:
+            self._request("POST", "home_collect_runs", row, prefer="return=minimal")
+        except SupabaseError:
+            pass  # 실행 기록은 없어도 수집을 막지 않는다
+
+    # ── 읽기 ──────────────────────────────────────────────
+    def pending(self, limit: int = 50) -> list[dict[str, Any]]:
+        query = urllib.parse.urlencode({"select": "*", "limit": str(max(1, limit))})
+        rows = self._request("GET", f"home_refine_queue?{query}")
+        return rows if isinstance(rows, list) else []

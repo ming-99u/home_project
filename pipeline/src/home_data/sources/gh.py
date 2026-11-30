@@ -1,0 +1,254 @@
+"""GH — 경기주택도시공사(GH) 임대주택 청약공고.
+
+확인일 2026-11-30 (목록 200 · 상세 200 · 첨부 HWP 1,154,048 bytes · 텍스트 60,001자).
+
+* 목록  https://apply.gh.or.kr/sb/sr/sr7150/selectPbancRentHouseList.do
+        표(board_tbl) 한 줄에 유형·공고명·지역·첨부(아이콘)·게시일·마감일·상태·경쟁률·조회수.
+        공고명 링크의 data-pbancNo·data-pbancKndCd·data-bizTyNm 로 상세를 연다.
+** 상세  .../selectPbancDetailView.do?pbancNo={}&pbancKndCd={}&bizTyNm={}
+        (바로 그 주소로 GET 해도 200 — 브라우저에서 열 수 있는 공개 주소다)
+        공급정보(소재지·전용면적·모집호수·난방·입주예정월), 공급일정(온라인·현장접수·서류제출·
+        당첨자발표·계약), 접수처(주소·전화)가 본문에 그대로 있다.
+* 첨부  https://apply-cdn.gh.or.kr/sr/sr7150/selectFileDown.do?pbancNo={}&atchFileSn={}&atchFileDtlSn={}&mode=1
+        HWP5 로 내려오고 hwp5.py 가 표까지 읽는다.
+"""
+
+from __future__ import annotations
+
+import html as html_lib
+import re
+import urllib.parse
+
+from .. import http, normalize
+from ..models import NormalizedProgram
+from .base import (
+    Attachment,
+    Detail,
+    ListEntry,
+    clean_lines,
+    extract_attachments,
+    fill_amount,
+    is_attachment_name,
+)
+
+BASE = "https://apply.gh.or.kr"
+LIST_PATH = "/sb/sr/sr7150/selectPbancRentHouseList.do"
+DETAIL_PATH = "/sb/sr/sr7150/selectPbancDetailView.do"
+
+_TR = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_TD = re.compile(r"<td\b[^>]*>(.*?)</td>", re.DOTALL | re.IGNORECASE)
+_LINK = re.compile(r"<a\b(?P<attrs>[^>]*data-pbancNo=\"\d+\"[^>]*)>(?P<body>.*?)</a>", re.DOTALL | re.IGNORECASE)
+_DATA = re.compile(r"data-(pbancNo|pbancKndCd|bizTyNm|previewYn)=\"([^\"]*)\"")
+_FILE = re.compile(r"<a\b[^>]*href=\"(?P<url>https://apply-cdn\.gh\.or\.kr/sr/sr7150/selectFileDown\.do[^\"]*)\"[^>]*>(?P<body>.*?)</a>", re.DOTALL | re.IGNORECASE)
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _text(value: str) -> str:
+    return normalize.clean(html_lib.unescape(_TAG.sub(" ", value or "")))
+
+
+class GhSource:
+    code = "gh"
+    agency = "GH"
+    label = "GH 임대주택 청약공고"
+    default_category = "국민임대"
+
+    def __init__(self, *, timeout: float = 40) -> None:
+        self.timeout = timeout
+
+    # ── 목록 ────────────────────────────────────────────────
+    def list(self, *, size: int = 50) -> list[ListEntry]:
+        html = http.get_text(BASE + LIST_PATH, timeout=self.timeout)
+        entries: list[ListEntry] = []
+        for row in _TR.findall(html):
+            link = _LINK.search(row)
+            if not link:
+                continue
+            data = dict(_DATA.findall(link.group("attrs")))
+            pbanc_no = data.get("pbancNo", "")
+            if not pbanc_no:
+                continue
+            tds = [_text(td) for td in _TD.findall(row)]
+            dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
+            status = next((td for td in tds if td in ("공고중", "접수마감", "마감", "접수중")), "")
+            views = next((int(td.replace(",", "")) for td in reversed(tds) if td.replace(",", "").isdigit()), 0)
+            entries.append(
+                ListEntry(
+                    source_id=pbanc_no,
+                    title=_text(link.group("body")),
+                    url=self.detail_url(pbanc_no, data),
+                    posted_at=dates[0] if dates else None,
+                    deadline=dates[1] if len(dates) > 1 else None,
+                    region_raw=tds[3] if len(tds) > 3 else "",
+                    category_raw=tds[1] if len(tds) > 1 else "",
+                    status_raw=status,
+                    views=views,
+                    extra={"pbancKndCd": data.get("pbancKndCd", "01"), "bizTyNm": data.get("bizTyNm", "")},
+                )
+            )
+        return entries[:size]
+
+    @staticmethod
+    def detail_url(pbanc_no: str, data: dict[str, str]) -> str:
+        query = urllib.parse.urlencode(
+            {
+                "pbancNo": pbanc_no,
+                "pbancKndCd": data.get("pbancKndCd", "01"),
+                "bizTyNm": data.get("bizTyNm", ""),
+                "previewYn": data.get("previewYn", "N"),
+            }
+        )
+        return f"{BASE}{DETAIL_PATH}?{query}"
+
+    # ── 상세 ────────────────────────────────────────────────
+    def detail(self, entry: ListEntry) -> Detail:
+        html = http.get_text(entry.url, timeout=self.timeout)
+        body = normalize.html_to_text(html)
+        attachments: list[Attachment] = []
+        for match in _FILE.finditer(html):
+            name = _text(match.group("body"))
+            name = re.sub(r"\s*\(\d[\d,]*\s*Byte\)\s*$", "", name).strip()
+            if not name or not is_attachment_name(name):
+                continue
+            url = html_lib.unescape(match.group("url"))
+            attachments.append(Attachment(name=name, url=url))
+        return Detail(
+            title=entry.title,
+            posted_at=entry.posted_at,
+            body_text=_body_slice(body),
+            attachments=attachments,
+            supply=_supply(body),
+            schedule=_schedule(body),
+            contact=_contact(body),
+        )
+
+    # ── 표준 모델로 ─────────────────────────────────────────
+    def to_program(self, entry: ListEntry, detail: Detail) -> NormalizedProgram:
+        text = detail.body_text + "\n" + _collect_text(detail)
+        region, district = normalize.normalize_region(entry.region_raw, fallback="경기")
+        start, end = normalize.parse_period(text)
+        deadline = entry.deadline or normalize.parse_deadline(text) or end
+        deposit, rent = normalize.rent_money(text)
+        return NormalizedProgram(
+            source=self.code,
+            source_id=entry.source_id,
+            name=entry.title,
+            url=entry.url,
+            category=normalize.classify(entry.title, text, default=entry.category_raw or self.default_category),
+            subcategory=entry.category_raw,
+            region=region,
+            district=district,
+            provider="GH",
+            agency=self.agency,
+            complex_name=detail.supply.get("단지", "") or _complex_name(entry.title),
+            contact=detail.contact or "GH 대표전화 1588-0466",
+            target=_target_text(text),
+            amount=fill_amount(deposit, rent),
+            summary=_summary(text, entry.title),
+            apply_method="GH청약센터 온라인 접수 또는 현장 접수",
+            apply_start=start,
+            apply_end=end or deadline,
+            deadline=deadline,
+            status=normalize.recruit_status(start, end or deadline),
+            views=entry.views,
+            posted_at=entry.posted_at,
+            attachments=[{"name": a.name, "url": a.url} for a in detail.attachments],
+            deposit_min=deposit[0],
+            deposit_max=deposit[1],
+            rent_min=rent[0],
+            rent_max=rent[1],
+            extra={"supply": detail.supply, "schedule": detail.schedule, "status_label": entry.status_raw},
+        )
+
+
+def _body_slice(text: str) -> str:
+    start = text.find("공급정보")
+    end = text.find("개인정보처리방침")
+    if start < 0:
+        return text[:8000]
+    return normalize.clean(text[start: end if end > start else start + 8000])[:8000]
+
+
+def _supply(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    match = re.search(r"지구명\s*([^\n]{2,40})", text)
+    if match:
+        out["단지"] = normalize.clean(match.group(1))
+    for label, key in (("소재지", "소재지"), ("전용면적(m²)", "전용면적"), ("모집호수", "모집호수"),
+                       ("난방방식", "난방"), ("입주예정월", "입주예정")):
+        match = re.search(re.escape(label) + r"\s*(?:\([^)]*\))?\s*([^\n]{1,40})", text)
+        if match:
+            out[key] = normalize.clean(match.group(1))
+    return out
+
+
+def _schedule(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    patterns = (
+        (r"온라인접수기간\s*[:：]\s*([^\n]{6,60})", "접수"),
+        (r"현장접수기간\s*[:：]\s*([^\n]{6,60})", "현장접수"),
+        (r"서류제출대상자\s*발표일\s*[:：]\s*([^\n]{6,60})", "서류제출대상자발표"),
+        (r"서류제출기간\s*[:：]\s*([^\n]{6,60})", "서류제출"),
+        (r"당첨자발표일\s*[:：]\s*([^\n]{6,60})", "당첨자발표"),
+        (r"계약기간\s*[:：]\s*([^\n]{6,60})", "계약"),
+    )
+    for pattern, key in patterns:
+        match = re.search(pattern, text)
+        if match:
+            out[key] = normalize.clean(match.group(1))
+    return out
+
+
+def _contact(text: str) -> str:
+    phone = re.search(r"전화번호\s*[:：]?\s*([0-9]{2,4}-[0-9]{3,4}-[0-9]{4})", text)
+    if phone:
+        return f"GH {phone.group(1)}"
+    return ""
+
+
+def _target_text(text: str) -> str:
+    labels = ("대학생", "청년", "신혼부부", "한부모가족", "고령자", "주거급여수급자", "무주택세대구성원", "일반공급")
+    found = [label for label in labels if label in text[:8000]]
+    return ", ".join(dict.fromkeys(found))
+
+
+def _complex_name(title: str) -> str:
+    match = re.match(r"^(.{2,30}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", title)
+    return normalize.clean(match.group(1)) if match else ""
+
+
+def _summary(text: str, title: str) -> str:
+    for line in clean_lines(text):
+        if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
+            return line
+    return title
+
+
+def _collect_text(detail: Detail) -> str:
+    return "\n".join(f"{k} : {v}" for k, v in {**detail.supply, **detail.schedule}.items())
+
+
+def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = None) -> list[NormalizedProgram]:
+    source = GhSource(timeout=timeout)
+    out: list[NormalizedProgram] = []
+    for entry in source.list()[: limit or None]:
+        try:
+            detail = source.detail(entry)
+        except http.ApiError:
+            continue
+        program = source.to_program(entry, detail)
+        if with_text:
+            text, meta = extract_attachments(detail.attachments, timeout=timeout)
+            program.attachment_text = text
+            program.attachment_meta = meta
+            if text:
+                deposit, rent = normalize.rent_money(text)
+                if deposit[0]:
+                    program.deposit_min, program.deposit_max = deposit
+                if rent[0]:
+                    program.rent_min, program.rent_max = rent
+                program.amount = fill_amount(
+                    (program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max)
+                )
+        out.append(program)
+    return out

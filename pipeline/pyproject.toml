@@ -1,0 +1,37 @@
+[project]
+name = "home-data"
+version = "0.1.0"
+description = "공공임대모아 — LH·SH·GH 공고 수집·정규화·첨부(HWP/HWPX/PDF) 텍스트 추출"
+requires-python = ">=3.11"
+dependencies = [
+  # PDF 공고문 텍스트 추출. 없으면 내장 추출기(ASCII 위주)로 떨어진다.
+  "pypdf>=6.0",
+  # HWP(옛 바이너리 OLE) 스트림 읽기 — 레코드 파서(hwp5.py)가 쓴다.
+  "olefile>=0.46",
+]
+
+[project.scripts]
+home-data = "home_data.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# fixture·테스트는 함수 안에서 import 하는 경우가 있다 (sys.path 조작 뒤)
+"tests/*" = ["E402"]

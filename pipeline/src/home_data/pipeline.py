@@ -1,0 +1,315 @@
+"""파이프라인 — 수집 → 2차 가공 → 스냅샷/DB 반영.
+
+  collect        LH·SH·GH 목록·상세·첨부 → web/data/programs.json (또는 --out)
+  refine         스냅샷을 다시 가공(규칙이 바뀌었거나 첨부가 늘었을 때)
+  apply-refined  Supabase home_upsert_program + home_apply_refined
+
+모든 단계가 멱등이다: 같은 입력을 다시 넣으면 같은 결과가 되고, 글 원문(content_hash)이나
+첨부(attachment_hash)가 바뀌었을 때만 해설을 다시 만든다.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html as html_lib
+import json
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from . import normalize, refine
+from .models import NormalizedProgram
+from .sources import SOURCES, adapter
+from .supabase import Supabase
+
+QUEUE_VERSION = 1
+
+
+# ── 파일 입출력 ─────────────────────────────────────────────
+def load_rows(path: str | Path) -> list[dict[str, Any]]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(data, dict):
+        items = data.get("items") or data.get("programs") or []
+        return [item for item in items if isinstance(item, dict)]
+    if isinstance(data, list):
+        return [item for item in data if isinstance(item, dict)]
+    raise ValueError(f"공고 목록 형식이 아닙니다: {path}")
+
+
+def write_rows(path: str | Path, rows: list[dict[str, Any]]) -> None:
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(rows, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def row_to_program(row: dict[str, Any]) -> NormalizedProgram:
+    """스냅샷·DB 행 → NormalizedProgram (다시 가공할 때 쓰기 위해)."""
+    return NormalizedProgram(
+        source=str(row.get("source") or ""),
+        source_id=str(row.get("source_id") or ""),
+        name=str(row.get("name") or ""),
+        url=str(row.get("url") or ""),
+        category=str(row.get("category") or ""),
+        subcategory=str(row.get("subcategory") or ""),
+        region=str(row.get("region") or "전국"),
+        district=str(row.get("district") or ""),
+        provider=str(row.get("provider_name") or row.get("provider") or ""),
+        agency=str(row.get("managing_agency") or row.get("agency") or ""),
+        complex_name=str(row.get("complex_name") or ""),
+        contact=str(row.get("contact") or ""),
+        target=str(row.get("target") or ""),
+        amount=str(row.get("amount") or ""),
+        summary=str(row.get("summary") or ""),
+        apply_method=str(row.get("apply_method") or ""),
+        apply_start=row.get("apply_start") or row.get("application_start") or None,
+        apply_end=row.get("apply_end") or row.get("application_end") or None,
+        deadline=row.get("deadline") or None,
+        status=str(row.get("status") or "published"),
+        views=int(row.get("views") or 0),
+        posted_at=row.get("posted_at") or None,
+        author=str(row.get("author") or ""),
+        hashtags=list(row.get("hashtags") or []),
+        attachments=[dict(item) for item in row.get("attachments") or []],
+        attachment_text=str(row.get("attachment_text") or ""),
+        attachment_meta=[dict(item) for item in row.get("attachment_meta") or []],
+        deposit_min=row.get("deposit_min"),
+        deposit_max=row.get("deposit_max"),
+        rent_min=row.get("rent_min"),
+        rent_max=row.get("rent_max"),
+        updated_at=row.get("updated_at") or None,
+        extra=dict(row.get("extra") or {}),
+    )
+
+
+def slug_for(source: str, source_id: str) -> str:
+    """URL 슬러그 — `lh-2015122300021145` 처럼 출처와 공고 번호가 남게."""
+    base = re.sub(r"[^a-z0-9]+", "-", (source or "home").lower()).strip("-") or "home"
+    number = re.sub(r"[^0-9a-zA-Z]+", "", str(source_id))[:24] or "post"
+    return f"{base}-{number}"
+
+
+def paragraphs_html(text: str) -> str:
+    """외부 HTML 을 그대로 싣지 않는다 — 글자만 받아 문단으로 다시 만든다."""
+    parts = [p.strip() for p in re.split(r"\n{2,}", normalize.clean((text or "").replace("\r", ""))) if p.strip()]
+    return "\n".join(f"<p>{html_lib.escape(p)}</p>" for p in parts[:80])
+
+
+def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
+    row = program.to_dict()
+    today = dt.date.today().isoformat()
+    row["status"] = "expired" if (program.apply_end and program.apply_end < today) else "published"
+    row["slug"] = slug_for(program.source, program.source_id)
+    row["content_html"] = paragraphs_html(program.extra.get("body_text") or program.summary or "")
+    row["provider_name"] = program.provider
+    row["managing_agency"] = program.agency
+    row["collected_at"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
+    row["source_updated_at"] = program.updated_at or program.posted_at
+    row["registered_at"] = program.posted_at
+    row["application_start"] = program.apply_start
+    row["application_end"] = program.apply_end
+    if refined is not None:
+        row["guide"] = refined.get("guide") or {}
+        row["pitfalls"] = refined.get("pitfalls") or []
+        row["checklist_docs"] = refined.get("checklist_docs") or []
+        row["guide"]["attachment_hash"] = row.get("attachment_hash") or ""
+    return row
+
+
+# ── 수집 ────────────────────────────────────────────────────
+def collect(
+    *,
+    sources: Iterable[str] | None = None,
+    limit: int | None = None,
+    with_text: bool = True,
+    timeout: float = 40,
+    log: Any = None,
+) -> list[dict[str, Any]]:
+    """등록된 공사 소스를 차례로 수집한다. 한 소스가 실패해도 나머지는 계속 간다."""
+    codes = list(sources or SOURCES.keys())
+    rows: list[dict[str, Any]] = []
+    for code in codes:
+        try:
+            source = adapter(code, timeout=timeout)
+        except KeyError:
+            if log:
+                log(f"[{code}] 모르는 소스 — 건너뜁니다")
+            continue
+        if log:
+            log(f"[{code}] {source.label} 수집 시작")
+        try:
+            entries = source.list()
+        except Exception as error:  # noqa: BLE001 — 소스 하나가 죽어도 전체는 계속
+            if log:
+                log(f"[{code}] 목록 실패: {error}")
+            continue
+        picked = entries[: limit or len(entries)]
+        if log:
+            log(f"[{code}] 목록 {len(entries)}건 (수집 {len(picked)}건)")
+        for entry in picked:
+            try:
+                detail = source.detail(entry)
+            except Exception as error:  # noqa: BLE001
+                if log:
+                    log(f"[{code}] 상세 실패 {entry.source_id}: {error}")
+                continue
+            program = source.to_program(entry, detail)
+            if with_text and detail.attachments:
+                from .sources.base import extract_attachments
+
+                text, meta = extract_attachments(detail.attachments, timeout=timeout)
+                program.attachment_text = text
+                program.attachment_meta = meta
+                if text:
+                    _refresh_money(program)
+            if log:
+                log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(program.attachment_text):,}자")
+            rows.append(program_to_row(program, refined=refine.refine_program(program)))
+    rows.sort(key=lambda row: (str(row.get("posted_at") or ""), str(row.get("name") or "")), reverse=True)
+    return rows
+
+
+def _refresh_money(program: NormalizedProgram) -> None:
+    """첨부 본문에서 금액을 다시 뽑는다 — 화면 요약보다 공고문이 정확하다."""
+    from .sources.base import fill_amount
+
+    deposit, rent = normalize.rent_money(program.attachment_text)
+    if deposit[0]:
+        program.deposit_min, program.deposit_max = deposit
+    if rent[0]:
+        program.rent_min, program.rent_max = rent
+    if deposit[0] or rent[0]:
+        program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
+    def same_text(a: str, b: str) -> bool:
+        return normalize.clean(a).replace(" ", "") == normalize.clean(b).replace(" ", "")
+
+    if not program.target:
+        # '공급대상자' 근처에서만 계층 이름을 찾는다 — 본문 어디에나 나오는 단어를 대상으로 쓰지 않게
+        text = program.attachment_text
+        anchor = text.find("공급대상자")
+        scope = text[anchor: anchor + 400] if anchor >= 0 else text[:3000]
+        labels = ("대학생", "청년", "신혼부부", "한부모가족", "주거급여수급자", "고령자", "무주택세대구성원", "무주택 세대구성원")
+        found = [label.replace(" ", "") for label in labels if label in scope]
+        if found:
+            program.target = ", ".join(dict.fromkeys(found))
+
+    if same_text(program.summary, program.name):
+        body = "\n".join(
+            line for line in program.attachment_text.splitlines() if not line.strip().startswith("[")
+        )
+        sentences = normalize.split_sentences(body, 3)
+        def sentence_like(candidate: str) -> bool:
+            text = candidate.strip()
+            if "%" in text or ":" in text or text.startswith("("):
+                return False
+            return len(text) >= 25 and text.endswith(("다.", "요.", "음.", "함.", "습니다.", "입니다."))
+
+        pick = next(
+            (s for s in sentences if not same_text(s, program.name) and sentence_like(s)),
+            "",
+        )
+        # 요약으로 쓸 만한 문장이 없으면 제목을 그대로 두지 않고 비운다 — 카드에서 제목이 두 번 보이지 않게
+        program.summary = pick[:180] if pick else ""
+
+
+# ── 2차 가공 ────────────────────────────────────────────────
+def refine_rows(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
+    """스냅샷 행들을 다시 가공한다 — 가공 결과가 달라진 행 수를 함께 돌려준다."""
+    out: list[dict[str, Any]] = []
+    changed = 0
+    for row in rows:
+        program = row_to_program(row)
+        refined = refine.refine_program(program)
+        new_row = dict(row)
+        new_row["guide"] = refined["guide"]
+        new_row["pitfalls"] = refined["pitfalls"]
+        new_row["checklist_docs"] = refined["checklist_docs"]
+        new_row["guide"]["attachment_hash"] = row.get("attachment_hash") or ""
+        if new_row.get("guide") != row.get("guide") or new_row.get("pitfalls") != row.get("pitfalls"):
+            changed += 1
+        out.append(new_row)
+    return out, changed
+
+
+# ── 반영 ────────────────────────────────────────────────────
+def upsert_payload(row: dict[str, Any]) -> dict[str, Any]:
+    """home_upsert_program(payload) — DB 함수가 읽는 키만 담는다."""
+    return {
+        "id": row.get("id") or "",
+        "slug": row.get("slug") or slug_for(str(row.get("source") or ""), str(row.get("source_id") or "")),
+        "source": row.get("source") or "",
+        "source_id": row.get("source_id") or "",
+        "name": row.get("name") or "",
+        "url": row.get("url") or "",
+        "category": row.get("category") or "",
+        "region": row.get("region") or "전국",
+        "district": row.get("district") or "",
+        "provider_name": row.get("provider_name") or row.get("provider") or "",
+        "managing_agency": row.get("managing_agency") or row.get("agency") or "",
+        "complex_name": row.get("complex_name") or "",
+        "contact": row.get("contact") or "",
+        "target": row.get("target") or "",
+        "amount": row.get("amount") or "",
+        "summary": row.get("summary") or "",
+        "apply_method": row.get("apply_method") or "",
+        "apply_start": row.get("apply_start") or "",
+        "apply_end": row.get("apply_end") or "",
+        "deadline": row.get("deadline") or "",
+        "status": row.get("status") or "published",
+        "views": int(row.get("views") or 0),
+        "posted_at": row.get("posted_at") or "",
+        "hashtags": list(row.get("hashtags") or []),
+        "attachments": list(row.get("attachments") or []),
+        "attachment_text": row.get("attachment_text") or "",
+        "attachment_meta": list(row.get("attachment_meta") or []),
+        "attachment_hash": row.get("attachment_hash") or "",
+        "content_hash": row.get("content_hash") or "",
+        "content_html": row.get("content_html") or "",
+        "deposit_min": row.get("deposit_min"),
+        "deposit_max": row.get("deposit_max"),
+        "rent_min": row.get("rent_min"),
+        "rent_max": row.get("rent_max"),
+        "extra": dict(row.get("extra") or {}),
+        "collected_at": row.get("collected_at") or "",
+        "source_updated_at": row.get("source_updated_at") or "",
+        "registered_at": row.get("registered_at") or "",
+    }
+
+
+def refined_payload(row: dict[str, Any]) -> dict[str, Any]:
+    """home_apply_refined(payload) — 해설 컬럼 + refined_at 갱신."""
+    guide = dict(row.get("guide") or {})
+    guide.setdefault("attachment_hash", row.get("attachment_hash") or "")
+    return {
+        "id": row.get("id") or "",
+        "content_hash": row.get("content_hash") or "",
+        "attachment_hash": row.get("attachment_hash") or "",
+        "target": row.get("target") or "",
+        "amount": row.get("amount") or "",
+        "pitfalls": list(row.get("pitfalls") or []),
+        "checklist_docs": list(row.get("checklist_docs") or []),
+        "guide": guide,
+    }
+
+
+def apply_rows(rows: Iterable[dict[str, Any]], db: Supabase | None, *, dry_run: bool = False) -> dict[str, int]:
+    counts = {"uploaded": 0, "refined": 0, "stale": 0, "missing": 0, "errors": 0}
+    for row in rows:
+        if dry_run or db is None:
+            counts["uploaded"] += 1
+            counts["refined"] += 1
+            continue
+        try:
+            db.upsert_program(upsert_payload(row))
+            result = db.apply_refined(refined_payload(row))
+        except Exception:  # noqa: BLE001 — 호출부에서 요약해 보고한다
+            counts["errors"] += 1
+            continue
+        counts["uploaded"] += 1
+        if result == "applied":
+            counts["refined"] += 1
+        elif result == "stale":
+            counts["stale"] += 1
+        else:
+            counts["missing"] += 1
+    return counts

@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.venv/
+pipeline/data/*.json
+!pipeline/data/.gitkeep
+
+# Node / Next
+node_modules/
+.next/
+out/
+.vercel/
+*.tsbuildinfo
+.env
+.env.local
+.env*.local
+
+# 운영체제·편집기
+.DS_Store
+.idea/
+.vscode/

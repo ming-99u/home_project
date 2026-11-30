@@ -1,0 +1,117 @@
+# 처음 설정 — 공공임대모아
+
+빈 저장소에서 사이트·수집·배포까지 순서대로 이어집니다.
+
+## 0. 준비물
+
+| 무엇 | 어디서 |
+|---|---|
+| Supabase 프로젝트 | https://supabase.com (무료 플랜) |
+| Cloudflare 계정 | Workers 무료 플랜 |
+| GitHub 저장소 | `ming-99u/home_project` (이 저장소) |
+| 도메인 (선택) | `home.mmiinngg.com` 같은 서브도메인 |
+
+## 1. Supabase 스키마
+
+Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여러 번 실행해도 됩니다).
+
+1. `pipeline/sql/001_home_schema.sql`
+2. `pipeline/sql/002_community.sql`
+
+만든 뒤 **Project Settings → API** 에서 세 값을 확인합니다.
+
+- `Project URL` → `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_URL`
+- `anon public` → `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+- `service_role` → `SUPABASE_SERVICE_ROLE_KEY` (**서버·파이프라인 전용, 브라우저에 넣지 않음**)
+
+확인:
+
+```sql
+select count(*) from programs;                            -- 0
+select * from refine_rules where is_current;              -- 초기 규칙 1행
+select proname from pg_proc where proname like 'home_%';  -- home_upsert_program, home_apply_refined
+select * from home_refine_queue limit 1;                  -- 뷰 생성 확인
+```
+
+## 2. 첫 수집 (로컬)
+
+```bash
+cd pipeline
+pip install pypdf olefile
+
+# 1) 소스 하나, 공고 3건만 (첨부까지)
+PYTHONPATH=src python -m home_data collect --source gh --limit 3 --out data/programs.json
+
+# 2) DB 에 넣는다 (키는 셸 환경변수로만)
+SUPABASE_URL=... SUPABASE_SERVICE_ROLE_KEY=... PYTHONPATH=src python -m home_data apply-refined --in data/programs.json
+```
+
+세 소스를 한 번에:
+
+```bash
+PYTHONPATH=src python -m home_data collect --source all --limit 10 --out data/programs.json
+```
+
+> LH는 반복 요청을 잠시 막습니다 — 어댑터가 요청 사이를 띄우므로 10건에 1분 안팎 걸립니다.
+
+## 3. 웹 환경변수
+
+`web/.env.local` (커밋 금지):
+
+```env
+NEXT_PUBLIC_URL=https://home.mmiinngg.com
+NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+SUPABASE_SERVICE_ROLE_KEY=...          # 서버 API 전용
+AUTH_SECRET=...                        # next-auth 세션 서명 (openssl rand -base64 32)
+NEXT_PUBLIC_OPERATOR_NAME=...
+NEXT_PUBLIC_CONTACT_EMAIL=...
+# 애드센스 (승인 뒤에)
+NEXT_PUBLIC_ADSENSE_CLIENT=ca-pub-...
+NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION=...
+NEXT_PUBLIC_NAVER_SITE_VERIFICATION=...
+```
+
+로컬 실행:
+
+```bash
+cd web
+npm ci
+npm run dev          # http://localhost:3003
+```
+
+## 4. 화면 확인
+
+| 주소 | 확인할 것 |
+|---|---|
+| `/` | 공사(LH/SH/GH)·유형·지역 필터, 카드의 임대조건·D-day |
+| `/post/<slug>` | 임대조건·자격·일정 카드, 함정 TOP3, 서류 체크리스트, `공식 문서 다운받기 ↗` |
+| `/post/<slug>/download?i=0` | 다운로드 안내 → 공사 파일 주소 |
+| `/calculator/deposit` | 전환 이율 기본값 3.5%, 한도 적용 |
+| `/calculator/eligibility` | 기준표·초과 금액·근거 공고 링크 |
+| `/community` | 청약 팁·경험(공개) / 건의·제보(작성자·관리자만) |
+| `/about` | 데이터 출처·수집 설명이 **없는지** |
+
+## 5. 배포 (Cloudflare Workers)
+
+`docs/workflows/cloudflare-deploy.yml` 을 GitHub Actions 에 옮긴 뒤(아래 6번), 저장소 Secrets 에
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET` 을 넣습니다. Variables 에 `NEXT_PUBLIC_URL` 등 공개 값을 넣습니다.
+
+도메인을 붙이려면 Cloudflare → Workers → 해당 Worker → **Custom Domains** 에서 `home.mmiinngg.com` 을 추가합니다.
+
+## 6. 워크플로 파일 옮기기
+
+GitHub App 권한 때문에 `.github/workflows/*.yml` 로 바로 push 하면 403 이 납니다.
+`docs/workflows/` 에 있는 파일을 **GitHub 웹에서** `.github/workflows/` 로 옮겨 넣습니다(순서는 `docs/workflows/README.md`).
+
+## 7. 매일 자동 수집
+
+`daily-collect.yml` 은 매일 06:30 KST(21:30 UTC)에 돕니다. 한 번 손으로 돌려 확인하세요:
+**Actions → 매일 공공임대 수집 → Run workflow** (`limit=3` 으로 먼저).
+
+## 8. 기준표 갱신 (해마다)
+
+- `web/lib/rental-standards.ts` — 유형별 소득%·총자산·자동차 한도, `STANDARDS_AS_OF`
+- `web/lib/rental-calc.ts` — 도시근로자 월평균소득 표
+- 새해 공고문에서 확인한 값으로 바꾸고, 근거 공고 링크도 함께 고칩니다.
