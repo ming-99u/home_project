@@ -11,8 +11,9 @@ from __future__ import annotations
 import argparse
 import sys
 
+from home_data import normalize
 from home_data.sources import SOURCES, adapter
-from home_data.sources.base import extract_attachments
+from home_data.sources.base import extract_attachments, fill_amount
 
 
 def verify(code: str, *, limit: int, timeout: float) -> bool:
@@ -38,9 +39,12 @@ def verify(code: str, *, limit: int, timeout: float) -> bool:
             ok = False
             continue
         program = source.to_program(entry, detail)
-        print(f"    유형 {program.category} · 지역 {program.region} {program.district} · 일정 {program.apply_start}~{program.apply_end} · 금액 {program.amount or '(없음)'}")
+        print(f"    유형 {program.category} · 지역 {program.region} {program.district} · 일정 {program.apply_start}~{program.apply_end}")
         print(f"    첨부 {len(detail.attachments)}건: " + ", ".join(a.name[:36] for a in detail.attachments[:3]))
         text, meta = extract_attachments(detail.attachments, timeout=timeout)
+        deposit, rent = normalize.rent_money(text) if text else ((None, None), (None, None))
+        amount = fill_amount(deposit, rent) if text else program.amount
+        print(f"    금액 {amount or '(공고문에서 못 찾음)'}")
         chars = len(text)
         print(f"    본문 {chars:,}자 " + " ".join(f"[{m.get('ok')} {m.get('method') or m.get('error', '')}]" for m in meta[:2]))
         if chars < 200:
