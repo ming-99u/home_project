@@ -1,0 +1,355 @@
+"""2차 가공 — 공고문·첨부 본문에서 임차인이 먼저 찾는 값을 뽑아 해설(guide)로 만든다.
+
+공공임대 공고문은 30~60쪽 PDF/HWP 이고, 같은 말이 표·각주로 반복된다. 여기서 뽑는 것:
+
+  quick         누가 · 보증금·월세 · 언제 · 어디서 (상단 4칸)
+  rent          임대보증금·월임대료 범위와 전환 조건
+  qualification 소득·자산·자동차 기준 (원문 문장 그대로, 추측하지 않는다)
+  schedule      접수·서류제출·당첨자발표·계약·입주
+  checklist     자격 확인 질문 (원문 조건을 질문으로)
+  documents     준비서류
+  mistakes      놓치기 쉬운 점 (무효·취소·불이익 문장)
+  pitfalls      함정 TOP 3 {title, detail} — 상세 페이지 상단 카드
+  forms         첨부 서식 다운로드 링크 (guide.forms)
+
+규칙 기반이라 키 없이 CI 에서 돈다. 못 뽑은 칸은 비워 두고 화면에서 숨긴다 — 추측값을 만들지 않는다.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+
+from . import normalize
+from .models import NormalizedProgram
+
+GUIDE_VERSION = 1
+
+_SPACES = re.compile(r"[ \t\u00a0]+")
+_BULLET = re.compile(r"^(?:[○◦❍•·∙▶▷❏☞◇◆□■◈※*\-–—✔✓‣ㅁ]|[①-⑳]|[가-하][.)]|\d{1,2}[.)])\s*")
+_PAGE_NO = re.compile(r"^(?:-\s*\d+\s*-|\d+\s*/\s*\d+|page\s*\d+|\d{1,3})$", re.IGNORECASE)
+_PLACEHOLDER = {"첨부파일", "첨부파일없음", "첨부없음", "해당없음", "없음", "서식", "붙임", "별첨"}
+_FORM_EXT = (".hwp", ".hwpx", ".hml", ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".alz")
+
+_WON = r"([\d,]+\s*(?:억\s*)?[\d,]*\s*만?\s*원?)"
+
+
+def _clean(value: object) -> str:
+    return _SPACES.sub(" ", str(value or "")).strip()
+
+
+def _lines(text: str) -> list[str]:
+    out: list[str] = []
+    for raw in (text or "").splitlines():
+        line = _clean(raw)
+        if not line or _PAGE_NO.match(line):
+            continue
+        out.append(line)
+    return out
+
+
+def _strip_bullet(line: str) -> str:
+    return _BULLET.sub("", line).strip()
+
+
+def _sentence_with(text: str, *keywords: str, limit: int = 220) -> str:
+    """키워드가 들어간 첫 문장을 원문 그대로 잘라 온다."""
+    for line in _lines(text):
+        plain = _strip_bullet(line)
+        if all(k in plain for k in keywords) and 8 <= len(plain):
+            return plain[:limit]
+    return ""
+
+
+def _first_match(text: str, pattern: str, *, limit: int = 160) -> str:
+    match = re.search(pattern, text)
+    if not match:
+        return ""
+    return _clean(" ".join(match.groups()))[:limit] if match.groups() else _clean(match.group(0))[:limit]
+
+
+# ── 원문에서 값 뽑기 ──────────────────────────────────────
+
+def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
+    """임대보증금·월임대료 범위와 전환 조건."""
+    out: dict[str, str] = {}
+    if program.deposit_min and program.deposit_max:
+        from .sources.base import krw_text
+
+        lo, hi = krw_text(program.deposit_min), krw_text(program.deposit_max)
+        out["deposit"] = lo if lo == hi else f"{lo} ~ {hi}"
+    if program.rent_min and program.rent_max:
+        from .sources.base import krw_text
+
+        lo, hi = krw_text(program.rent_min), krw_text(program.rent_max)
+        out["monthly"] = (lo if lo == hi else f"{lo} ~ {hi}") + " (월)"
+    sentence = _sentence_with(text, "전환", "이율")
+    if not sentence:
+        sentence = _sentence_with(text, "전환보증금")
+    if sentence:
+        out["conversion"] = sentence
+    note = _sentence_with(text, "임대조건")
+    if note:
+        out["note"] = note
+    return out
+
+
+def qualification(text: str) -> dict[str, str]:
+    """소득·자산·자동차 기준 — 원문 문장. 숫자는 표에서 확인한 값만."""
+    out: dict[str, str] = {}
+
+    income = _income_sentence(text)
+    if income:
+        out["income"] = income
+
+    # 총자산 한도는 계층마다 다르다(대학생 1억 800만 ~ 신혼부부 3억 4,500만) — 여러 개면 범위로 적는다
+    assets = re.findall(r"총\s*자산\s*(?:가액|기준)?[^\d]{0,20}" + _WON + r"\s*이하", text)
+    asset_values = list(dict.fromkeys(_clean(a) for a in assets))[:4]
+    if len(asset_values) == 1:
+        out["asset"] = f"총자산 {asset_values[0]} 이하"
+    elif len(asset_values) > 1:
+        out["asset"] = f"총자산 계층별 {asset_values[0]} ~ {asset_values[-1]} 이하"
+
+    vehicles = re.findall(r"자동차\s*(?:가액)?[^\d]{0,20}" + _WON + r"\s*이하", text)
+    vehicle_values = list(dict.fromkeys(_clean(v) for v in vehicles))[:3]
+    if vehicle_values:
+        out["vehicle"] = f"자동차 {vehicle_values[0]} 이하" if len(vehicle_values) == 1 else f"자동차 {vehicle_values[0]} ~ {vehicle_values[-1]} 이하"
+    note = _sentence_with(text, "무주택세대")
+    if note:
+        out["note"] = note[:200]
+    return out
+
+
+def _income_sentence(text: str) -> str:
+    """'전년도 도시근로자 … 70% 이하' 문장 — 계층 설명문(대학생·청년 …)이 먼저 걸리지 않게."""
+    for line in _lines(text):
+        plain = _strip_bullet(line)
+        if "도시근로자" not in plain or ("%" not in plain and "이하" not in plain):
+            continue
+        if len(plain) > 160 or any(mark in plain for mark in ("㉮", "㉯", "①-", "대학생", "청년 계층")):
+            continue
+        return plain[:200]
+    return ""
+
+
+def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
+    out: dict[str, str] = {}
+    raw = {k: _clean(v) for k, v in (program.extra.get("schedule") or {}).items() if _clean(v)}
+    out.update({k: v for k, v in raw.items() if v})
+    if program.apply_start and program.apply_end and "접수" not in out:
+        out["접수"] = f"{program.apply_start} ~ {program.apply_end}"
+    if program.deadline:
+        out["마감"] = program.deadline
+    supply = program.extra.get("supply") or {}
+    if supply.get("입주예정"):
+        out["입주예정"] = _clean(supply["입주예정"])
+    return out
+
+
+DOCUMENT_KEYWORDS = (
+    "주민등록등본", "주민등록초본", "신분증", "주민등록증", "여권", "가족관계증명서",
+    "혼인관계증명서", "재학증명서", "졸업증명서", "소득증빙", "건강보험", "원천징수",
+    "사업자등록증", "청약통장", "예금잔액증명", "자동차등록증", "장애인등록증",
+    "수급자증명", "차상위", "한부모가족증명", "임신진단서", "출생증명서", "서약서", "동의서",
+)
+
+
+def documents(text: str) -> list[str]:
+    """제출서류 — '제출서류' 머리말 아래 목록을 먼저 보고, 없으면 서류 이름만 짧게 뽑는다.
+
+    자격 설명문("…제출하지 않을 경우")을 서류로 올리지 않도록, 목록 줄은 짧고
+    문장으로 끝나지 않는 것만 쓴다.
+    """
+    lines = _lines(text)
+    found: list[str] = []
+
+    def looks_like_doc(line: str) -> bool:
+        plain = _strip_bullet(line)
+        if not (2 <= len(plain) <= 40):
+            return False
+        if any(end in plain for end in ("다.", "요.", "경우", "때문", "합니다", "입니다")) or "|" in plain:
+            return False
+        doc_suffix = ("증명서", "확인서", "등본", "초본", "사본", "신분증", "계약서", "동의서", "서약서", "통장", "진단서", "증명")
+        if plain.endswith(doc_suffix):
+            return True
+        return len(plain) <= 30 and any(keyword in plain for keyword in DOCUMENT_KEYWORDS)
+
+    # 1) '제출서류' 머리말 아래 20줄
+    for index, line in enumerate(lines):
+        plain = _strip_bullet(line)
+        if plain.startswith("제출서류") or plain.startswith("구비서류"):
+            for candidate in lines[index + 1: index + 21]:
+                if looks_like_doc(candidate):
+                    item = _strip_bullet(candidate)[:60]
+                    if item not in found:
+                        found.append(item)
+            if found:
+                return found[:10]
+
+    # 2) 머리말이 없으면 서류 이름이 들어간 짧은 줄
+    for line in lines:
+        if looks_like_doc(line):
+            item = _strip_bullet(line)[:60]
+            if item not in found:
+                found.append(item)
+        if len(found) >= 10:
+            break
+    return found
+
+
+def mistakes(text: str) -> list[str]:
+    out: list[str] = []
+    for line in _lines(text):
+        plain = _strip_bullet(line)
+        if len(plain) < 12 or len(plain) > 220:
+            continue
+        if any(word in plain for word in ("무효", "취소", "불이익", "제외", "부적합", "당첨 취소")):
+            if plain not in out:
+                out.append(plain)
+        if len(out) >= 5:
+            break
+    return out
+
+
+def checklist(program: NormalizedProgram, qual: dict[str, str], text: str) -> list[str]:
+    items: list[str] = []
+    if "무주택" in text:
+        items.append("세대 구성원 전원이 무주택인가요? (분양권·입주권 포함)")
+    if program.category in ("국민임대", "행복주택"):
+        items.append("청약통장 가입 기간과 납입 횟수가 기준을 넘나요?")
+    if "도시근로자" in text:
+        items.append("가구원 수에 맞는 소득 기준을 넘지 않나요?")
+    if qual.get("asset"):
+        items.append("부동산·자동차·금융자산을 합친 총자산이 기준 이하인가요?")
+    if qual.get("vehicle"):
+        items.append("보유한 자동차 가액이 기준 이하인가요?")
+    if "1세대 1주택" in text or "중복" in text:
+        items.append("같은 기간 다른 공공임대에 중복 신청하지 않았나요?")
+    if any(word in text for word in ("우선공급", "1순위", "2순위")):
+        items.append("우선공급·순위 요건(거주지·연령·장애 등)에 해당하나요?")
+    return list(dict.fromkeys(items))[:8]
+
+
+PITFALL_RULES = (
+    (
+        ("중복", "무효"),
+        "같은 기간 중복 신청은 전부 무효",
+        "1세대 1주택 원칙이라 같은 기간 다른 공공임대에 함께 신청하면 모두 무효 처리될 수 있어요. 접수 전에 다른 공고에 넣었는지 확인하세요.",
+    ),
+    (
+        ("사회보장정보시스템",),
+        "소득·자산은 당첨 뒤에 검증돼요",
+        "신청 때 적은 소득·자산을 사회보장정보시스템으로 다시 확인합니다. 기준을 넘으면 당첨이 취소될 수 있어요.",
+    ),
+    (
+        ("청약통장",),
+        "청약통장 순위·납입 횟수 확인",
+        "국민임대 등은 청약통장 순위(가입 기간·납입 횟수)로 당첨자를 정합니다. 통장 순위확인서를 미리 발급해 확인하세요.",
+    ),
+    (
+        ("예비입주자",),
+        "예비입주자는 바로 입주가 아니에요",
+        "예비 순번을 받아도 앞선 신청자가 계약하면 차례가 돌아오지 않을 수 있습니다. 순위와 유효기간을 함께 보세요.",
+    ),
+    (
+        ("불법", "전대"),
+        "불법 전대·양도는 재입주 제한",
+        "과거 불법양도·전대 이력이 있으면 4년간 공공임대 신청이 제한됩니다.",
+    ),
+    (
+        ("서류", "미제출"),
+        "기한 안에 서류를 내지 않으면 탈락",
+        "서류제출 대상자로 뽑혀도 기한 안에 서류를 내지 않으면 당첨이 취소됩니다. 제출 기간과 방법을 달력에 적어 두세요.",
+    ),
+)
+
+
+def pitfalls(text: str) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for keywords, title, detail in PITFALL_RULES:
+        if not all(word in text for word in keywords):
+            continue
+        evidence = _sentence_with(text, *keywords, limit=140)
+        out.append({"title": title, "detail": detail, "evidence": evidence} if evidence else {"title": title, "detail": detail})
+        if len(out) >= 3:
+            break
+    if len(out) < 3 and "입주자모집공고일" in text:
+        out.append(
+            {
+                "title": "기준일은 공고일이에요",
+                "detail": "무주택·나이·혼인 기간 같은 자격은 공고일 기준으로 판단합니다. 공고일 이후에 바뀐 상황은 반영되지 않아요.",
+            }
+        )
+    if len(out) < 3 and "소인" in text:
+        out.append(
+            {
+                "title": "우편은 소인일 기준",
+                "detail": "우편 접수는 도착일이 아니라 우체국 소인일로 판단합니다. 마지막 날 소인을 놓치면 접수되지 않아요.",
+            }
+        )
+    return out[:3]
+
+
+def forms(program: NormalizedProgram) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for item in program.attachments:
+        name = _clean(item.get("name"))
+        url = _clean(item.get("url"))
+        if not name or not url.startswith("https://") or url in seen:
+            continue
+        if name.strip().lower() in _PLACEHOLDER and not any(name.lower().endswith(ext) for ext in _FORM_EXT):
+            continue
+        seen.add(url)
+        out.append({"name": name[:100], "url": url})
+        if len(out) >= 8:
+            break
+    return out
+
+
+def quick_facts(program: NormalizedProgram, rent: dict[str, str], when: dict[str, str]) -> dict[str, str]:
+    who = program.target or _first_match(program.attachment_text, r"신청자격\s*[:：]?\s*([^.\n]{5,120})")
+    amount = program.amount or (f"보증금 {rent['deposit']} · 월 {rent['monthly']}" if rent.get("deposit") else "")
+    period = when.get("접수") or (f"{program.apply_start} ~ {program.apply_end}" if program.apply_start else "")
+    where = program.apply_method or ""
+    return {k: v for k, v in {"who": who, "amount": amount, "when": period, "where": where}.items() if v}
+
+
+def refine_program(program: NormalizedProgram) -> dict[str, Any]:
+    """공고 하나 → {guide, pitfalls, checklist_docs}. 값이 없으면 그 칸은 비운다."""
+    text = "\n".join(part for part in (program.attachment_text, program.summary, program.target) if part)
+    rent = rent_facts(text, program)
+    qual = qualification(text)
+    when = schedule_facts(program)
+    guide: dict[str, Any] = {
+        "quick": quick_facts(program, rent, when),
+        "rent": rent,
+        "qualification": qual,
+        "schedule": when,
+        "checklist": checklist(program, qual, text),
+        "documents": documents(text),
+        "mistakes": mistakes(text),
+        "forms": forms(program),
+        "checklist_mode": "all",
+    }
+    guide = {k: v for k, v in guide.items() if v not in ({}, [], None, "")}
+    if isinstance(guide.get("quick"), dict) and len(guide["quick"]) < 3:
+        guide.pop("quick", None)
+    return {
+        "guide": guide,
+        "pitfalls": pitfalls(text),
+        "checklist_docs": guide.get("documents", []),
+    }
+
+
+def apply_refined(program: NormalizedProgram, refined: dict[str, Any]) -> NormalizedProgram:
+    """가공 결과를 프로그램에 다시 채운다 — 요약·대상·금액이 비었을 때만 원문에서 보강."""
+    guide = refined.get("guide") or {}
+    program.extra = dict(program.extra or {})
+    program.extra["guide"] = guide
+    program.extra["pitfalls"] = refined.get("pitfalls") or []
+    if not program.target and guide.get("quick", {}).get("who"):
+        program.target = guide["quick"]["who"]
+    if not program.summary and program.attachment_text:
+        program.summary = normalize.split_sentences(program.attachment_text, 1)[0] if normalize.split_sentences(program.attachment_text, 1) else program.name
+    return program

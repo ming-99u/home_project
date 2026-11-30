@@ -1,0 +1,168 @@
+"""수집 어댑터가 공통으로 쓰는 값·도우미.
+
+각 공사 사이트는 목록·상세·첨부의 모양이 달라도, 파이프라인에는 같은 모양으로 넘긴다:
+
+    ListEntry  목록 한 줄 (번호·제목·게시일·마감일·지역·유형·상태·상세 주소)
+    Attachment 첨부 (이름·내려받을 주소)
+    Detail     상세 한 건 (본문 텍스트·첨부·공급정보·일정·문의처)
+
+첨부 본문에서 텍스트를 뽑는 일은 `home_data.attachments`(HWP/HWPX/HWPML/PDF)가 맡는다 —
+gov_project·biz_project·edu_project 와 같은 파일이다.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Any
+
+from .. import attachments, normalize
+
+# 자리표시 파일명 — 실제 서식이 아니라 안내 문구만 있는 첨부
+PLACEHOLDER_NAMES = {
+    "첨부파일", "첨부파일없음", "첨부없음", "해당없음", "없음", "서식", "붙임", "별첨", "파일없음",
+}
+ALLOWED_EXT = (".hwp", ".hwpx", ".hml", ".hwpx", ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".alz", ".txt")
+SKIP_EXT = (".jpg", ".jpeg", ".png", ".gif", ".bmp", ".tif", ".tiff", ".svg", ".mp4", ".mp3")
+
+
+@dataclass
+class ListEntry:
+    source_id: str
+    title: str
+    url: str = ""
+    posted_at: str | None = None
+    deadline: str | None = None
+    region_raw: str = ""
+    category_raw: str = ""
+    status_raw: str = ""
+    views: int = 0
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class Attachment:
+    name: str
+    url: str
+
+
+@dataclass
+class Detail:
+    title: str = ""
+    posted_at: str | None = None
+    body_text: str = ""
+    attachments: list[Attachment] = field(default_factory=list)
+    supply: dict[str, str] = field(default_factory=dict)      # 소재지·전용면적·세대수·난방·입주예정월
+    schedule: dict[str, str] = field(default_factory=dict)    # 접수·서류제출·당첨자발표·계약
+    contact: str = ""
+    extra: dict[str, Any] = field(default_factory=dict)
+
+
+def is_attachment_name(name: str) -> bool:
+    lower = (name or "").strip().lower()
+    if not lower:
+        return False
+    if lower in PLACEHOLDER_NAMES:
+        return False
+    if any(lower.endswith(ext) for ext in SKIP_EXT):
+        return False
+    if re.fullmatch(r"[.\-_()\[\]\s]*", lower):
+        return False
+    return True
+
+
+def is_supported_attachment(name: str) -> bool:
+    lower = (name or "").lower()
+    return any(lower.endswith(ext) for ext in ALLOWED_EXT)
+
+
+def pick_text_attachments(items: list[Attachment], *, limit: int = 3) -> list[Attachment]:
+    """본문을 뽑을 첨부 고르기 — 공고문(HWP/PDF)을 먼저, 안내문·서식은 뒤로.
+
+    같은 문서가 hwp·pdf 로 같이 오는 경우가 많아 첫 두 개만 쓴다. 본문 텍스트가
+    길게 뽑히는 한 개면 충분하고, 3개를 넘기면 호출 시간만 늘어난다.
+    """
+    usable = [a for a in items if is_attachment_name(a.name) and is_supported_attachment(a.name)]
+    usable.sort(key=lambda a: 0 if ("공고" in a.name or "모집" in a.name) else 1)
+    return usable[:limit]
+
+
+def extract_attachments(items: list[Attachment], *, limit: int = 3, timeout: float = 40) -> tuple[str, list[dict[str, Any]]]:
+    """첨부를 내려받아 본문 텍스트를 뽑는다. 실패한 첨부는 meta 에 이유를 남기고 계속 간다."""
+    texts: list[str] = []
+    meta: list[dict[str, Any]] = []
+    for item in pick_text_attachments(items, limit=limit):
+        record: dict[str, Any] = {"name": item.name, "url": item.url}
+        try:
+            downloaded = attachments.fetch_attachment(item.url, timeout=timeout)
+            extraction = attachments.extract_text(downloaded.name or item.name, downloaded.data)
+            record.update(extraction.to_meta())
+            record["method"] = extraction.method
+            if extraction.warnings:
+                record["warnings"] = extraction.warnings[:3]
+            if extraction.ok:
+                texts.append(f"[{downloaded.name or item.name}]\n{extraction.text}")
+        except attachments.AttachmentError as error:
+            record.update({"ok": False, "error": str(error)[:200]})
+        meta.append(record)
+    return "\n\n".join(texts), meta
+
+
+def krw_text(value: int | None) -> str:
+    """39000000 → '3,900만원' (카드·요약에 쓰는 짧은 표기)."""
+    if not value:
+        return ""
+    if value >= 100_000_000:
+        eok, man = divmod(value, 100_000_000)
+        man //= 10_000
+        return f"{eok}억 {man:,}만원" if man else f"{eok}억원"
+    man = value // 10_000
+    if man:
+        return f"{man:,}만원"
+    return f"{value:,}원"
+
+
+def fill_amount(deposit: tuple[int | None, int | None], rent: tuple[int | None, int | None]) -> str:
+    """'보증금 3,900만원 · 월 15만원' — 값이 없으면 빈 문자열(화면에서 숨긴다)."""
+    parts: list[str] = []
+    d_lo, d_hi = deposit
+    if d_lo and d_hi:
+        parts.append("보증금 " + (krw_text(d_lo) if d_lo == d_hi else f"{krw_text(d_lo)}~{krw_text(d_hi)}"))
+    r_lo, r_hi = rent
+    if r_lo and r_hi:
+        # krw_text 가 이미 '원'을 붙인다 (37만원) — 여기서 또 붙이지 않는다
+        parts.append("월 " + (krw_text(r_lo) if r_lo == r_hi else f"{krw_text(r_lo)}~{krw_text(r_hi)}"))
+    return " · ".join(parts)
+
+
+def clean_lines(text: str) -> list[str]:
+    return [line.strip() for line in (text or "").splitlines() if line.strip()]
+
+
+def between(text: str, start: str, end: str) -> str:
+    """start 다음부터 end 앞까지 — 없으면 빈 문자열."""
+    i = text.find(start)
+    if i < 0:
+        return ""
+    i += len(start)
+    j = text.find(end, i)
+    return text[i:] if j < 0 else text[i:j]
+
+
+def is_recruit_notice(title: str) -> bool:
+    """모집공고인지 — 게시판에는 공사 공지(공기질 측정, 채용, 시스템 점검)도 섞여 있다.
+
+    모집과 무관한 공지를 상세에 올리면 보증금·자격 칸이 비고, 검색 결과만 늘어난다.
+    """
+    text = (title or "").strip()
+    if not text:
+        return False
+    if "모집" in text or "입주자" in text or "공급" in text or "분양" in text:
+        return True
+    if "공고" in text and not any(word in text for word in ("채용", "점검", "공지")):
+        return True
+    return False
+
+
+def region_pair(raw: object) -> tuple[str, str]:
+    return normalize.normalize_region(raw)

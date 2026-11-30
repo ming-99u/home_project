@@ -1,0 +1,61 @@
+# 수집 소스 — 실제 구조와 검증 결과
+
+확인일: **2026-11-30**. 아래 결과는 모두 실제 요청으로 확인한 것입니다(HTTP 상태·응답 크기·첨부 텍스트 글자수).
+
+## 검증 명령
+
+```bash
+cd pipeline
+PYTHONPATH=src python tools/verify_sources.py            # 소스별 목록→상세→첨부→텍스트
+PYTHONPATH=src python tools/verify_sources.py --source gh --limit 2
+```
+
+## 1. LH — 한국토지주택공사 (LH청약플러스)
+
+| 단계 | 주소 | 결과 |
+|---|---|---|
+| 목록 | `https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancList.do?mi=1026` | 200 · 222KB · 50건 (유형·공고명·지역·게시일·마감일·상태·조회수) |
+| 상세 | `…/selectWrtancInfo.do?panId={panId}&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd={aisTpCd}&mi=1026` | 200 · 공급정보(소재지·전용면적·세대수·난방·입주예정월), 공급일정(접수·서류접수·당첨자발표), 접수처(1600-1004) |
+| 첨부 목록 | `POST …/wrtFileDownl.do` (`uppAisTpCd1·aisTpCd1·ccrCnntSysDsCd1·lsSst1·panId1`) | 200 · JSON 배열 (`cmnAhflSn`, `cmnAhflNm`, `slPanAhflDsCdNm`) |
+| 첨부 파일 | `https://apply.lh.or.kr/lhapply/lhFile.do?fileid={cmnAhflSn}` | 200 · PDF 625,458 bytes → **50,266자** / HWPX 1,035,805 bytes |
+| 공식 API | `https://apis.data.go.kr/B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1` (15058530) | 키 없이는 `403 SERVICE_KEY_IS_NULL`. **목록 필드만 제공**(UPP_AIS_TP_NM·AIS_TP_CD_NM·PAN_NM·CNP_CD_NM·PAN_SS·DTL_URL) — 첨부 없음 |
+
+주의
+
+- 목록 공고명 링크는 `data-id1(panId)`, `data-id2(ccrCnntSysDsCd)`, `data-id3(uppAisTpCd)`, `data-id4(aisTpCd)` 를 씁니다. 첨부 목록 POST 는 **`X-Requested-With: XMLHttpRequest` 헤더가 없으면 오류 페이지**를 돌려줍니다.
+- 같은 IP의 반복 요청을 잠시 막습니다("반복된 요청으로 차단되었습니다"). 어댑터는 요청 간 2초를 두고, 막히면 20·40·60초 쉬었다 다시 보냅니다. 하루 50건 수집이면 3~5분 걸립니다.
+- 공고데이터 API 활용신청은 공공데이터포털에서 자동승인입니다(개발계정 1일 10,000회). `DATA_GO_KR_API_KEY` 를 넣어 두면 `--source lh_api` 로 목록 교차 확인이 가능합니다(본문은 여전히 청약플러스 화면에서).
+
+## 2. SH — 서울주택도시개발공사
+
+| 단계 | 주소 | 결과 |
+|---|---|---|
+| 목록 | `https://www.i-sh.co.kr/main/lay2/program/S1T294C297/www/brd/m_247/list.do` (주택임대) · `…/S1T294C295/www/brd/m_241/list.do` (장기안심·영구임대) | 200 · 222KB · 글 10건 |
+| 상세 | `…/brd/m_247/view.do?seq={seq}` | 200 · 본문에 모집공고일·공급호수·신청자격·접수일·서류심사 발표일 |
+| 첨부 | `https://www.i-sh.co.kr/main/com/file/innoFD.do?brdId=GS0401&seq={seq}&fileTp=A&fileSeq={0,1,2…}` | 200 · PDF 1,041,861 bytes → **34,327자** |
+
+주의
+
+- 화면의 다운로드 버튼은 Innorix 클라이언트를 부르지만, 위 `innoFD.do` 주소는 **HTTP 로 바로 내려받힙니다**(`Content-Disposition` 에 원래 파일 이름).
+- `htmlConverter.do` 미리보기는 PDF를 **이미지 페이지**로 바꿔 주기 때문에 텍스트를 뽑을 수 없습니다. 원본 파일을 받아야 합니다.
+- 서울주거포털(`housing.seoul.go.kr/site/main/sh/publicLease/list?supplyType=publicLease`)은 같은 공고의 모집상태·발표일을 보여 주지만 본문·첨부는 i-sh 로 넘깁니다. 수집은 i-sh 한 곳만 봅니다.
+
+## 3. GH — 경기주택도시공사
+
+| 단계 | 주소 | 결과 |
+|---|---|---|
+| 목록 | `https://apply.gh.or.kr/sb/sr/sr7150/selectPbancRentHouseList.do` | 200 · 68KB · 글 10건 (유형·지역·첨부·게시일·마감일·상태·조회수) |
+| 상세 | `…/selectPbancDetailView.do?pbancNo={}&pbancKndCd={}&bizTyNm={}` | 200 · 공급정보(지구명·소재지·전용면적·모집호수·난방·입주예정월), 공급일정(온라인·현장접수·서류제출대상자 발표·서류제출·당첨자발표·계약), 접수처(주소·전화) |
+| 첨부 | `https://apply-cdn.gh.or.kr/sr/sr7150/selectFileDown.do?pbancNo={}&atchFileSn={}&atchFileDtlSn={}&mode=1` | 200 · HWP 1,154,048 bytes → **60,001자**(표 133개) / PDF 동시 제공 |
+
+주의
+
+- 원래 화면은 폼 POST 로 상세를 열지만, 위 주소로 **GET 해도 200** 입니다 — 그대로 공개 링크로 씁니다.
+- 첨부는 HWP5 와 PDF 를 함께 주는 공고가 많습니다. `pick_text_attachments` 가 "공고/모집"이 들어간 파일을 먼저 고릅니다.
+
+## 새 공사를 붙이는 법
+
+1. `pipeline/src/home_data/sources/<code>.py` 에 `list()·detail()·to_program()` 을 구현합니다 (`lh.py` 를 본보기로).
+2. `sources/__init__.py` 의 `SOURCES` 에 등록합니다.
+3. `tools/verify_sources.py --source <code> --limit 2` 로 목록→상세→첨부→텍스트를 확인합니다.
+4. `web/lib/regions.ts` 의 `AGENCIES`·`AGENCY_NAMES` 에 코드와 이름을 추가합니다(카드 배지·필터).

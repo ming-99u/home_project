@@ -1,0 +1,519 @@
+<html><body>{line-height: 2.1em;}
+}
+</style> -->
+	<script type="text/javascript">
+		//<![CDATA[
+//		document.title = "2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26. 11. 30.)" + " < " + vTitle;
+
+		function goList() {
+			var f = document.mainform;
+			var notVal = $('#notType2').val();
+			if(notVal != ''){
+				$('#itm_seq_2').val(notVal);
+			}
+			f.submit();
+		}
+
+		/**메뉴 만족도 Script **/
+		
+
+		$(document).ready(function(){
+			
+			/*
+			* 이노릭스 시작
+			*/
+			
+			initParam = {"allowExt":["HWP","hwp","PDF","pdf","PPT","ppt","PPTX","pptx","DOC","doc","DOCX","docx","DWG","dwg","JPG","jpg","BMP","bmp","TIF","tif","TIFF","tiff","GIF","gif","TXT","txt","AVI","avi","ASF","asf","MPEG","mpeg","MOV","mov","WMV","wmv","MP4","mp4","SKM","skm","K3G","k3g","MP3","mp3","WAV","wav","ZIP","zip","AI","ai","M4A","m4a","HWPX","hwpx","ODT","odt","ODS","ods"],"fileSize":"5242880","fileCnt":"30","width":"710","height":"200","type":"I","downList":"","callBackFunction":"FSubmit()"};
+			initParam.downList = [{"brdId":"GS0401","seq":"314144","fileSeq":"1","fileSize":"1041861","oriFileNm":"[공고문] 2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26_11_30_).pdf","fileTp":"A"}];
+			initInnorix();
+			
+			/*
+			* 이노릭스 끝
+			*/
+			
+			$(window).bind("pageshow", function(event) {
+		     if (event.originalEvent && event.originalEvent.persisted) {
+		          window.location.reload(); 
+		     }
+			});
+			
+			if (matchMedia("screen and (max-width: 767px)").matches) {	//767이하 부터는 colspan 2 적용
+				$('.gs0401td').attr('colspan', '2');
+				
+				$('.gs0401Table .cont').attr('colspan', '3');
+				//$('.tableNav th').attr('colspan', '2');				
+			}
+						
+		});
+		
+		function biznsImg(flag, fileNm, no){
+			var imgPath = "";
+			imgPath += '<div class="tabContent">';
+			imgPath += '		<div class="imgWrap">';
+			imgPath += "			<img src=\"/main/upload/biznsmng/thumbnail/" + fileNm + "\" alt=\"단지 관련 이미지\" onError=\"this.src='/main/images/www/common/img_noimg01.gif'\"/>";
+			imgPath += '		</div>';
+			imgPath += '</div>';
+			
+			$('.bizns_lnb ul li').removeClass('curr');
+			
+			$('#li_'+flag).addClass('curr');
+						
+			$('#imgLayer' + no).html(imgPath);
+		}
+		
+		function goPage(gubun){
+			if(gubun == 'P'){
+				window.open("/main/lay2/program/S1T1645C348/www/brd/m_135/list.do?itm_seq_1=1", "_blank");
+			}else if(gubun == 'C'){
+				window.open("/main/lay2/S1T1642C1643/contents.do", "_blank");
+			}
+		}
+		
+		function showMap(addr){
+			if($('#biznsMap').css('display') == 'block'){
+				$('#biznsMap').css('display', 'none');
+				$('#biznsMap').html();
+			}else{
+				$('#biznsMap').css('display', 'block');
+				
+				var address = addr;
+				var map = createMap("biznsMap"); // 지도 생성
+			
+				buildMarker(map, address);
+			}
+		}
+		
+	 	/**
+	 	 * 지도를 생성한다.
+	 	 */
+	 	function createMap(elId) {
+	 		var map = new daum.maps.Map(document.getElementById(elId), { // 지도를 생성할 때 필요한 기본 옵션
+	 			center : new daum.maps.LatLng(37.6, 127), // 지도의 중심좌표
+	 			level : 6
+	 		// 지도의 레벨(확대, 축소 정도)
+	 		}); // 지도 생성 및 객체 리턴
+	 		map.addControl(new daum.maps.MapTypeControl(), daum.maps.ControlPosition.TOPRIGHT); // 일반 지도와 스카이뷰로 지도 타입을 전환할 수 있는 지도타입 컨트롤을 생성합니다.
+	 		map.addControl(new daum.maps.ZoomControl(), daum.maps.ControlPosition.RIGHT); // 지도 확대 축소를 제어할 수 있는  줌 컨트롤을 생성합니다.
+
+	 		return map;
+	 	}
+
+	 	/**
+	 	 * 마커를 생성한다.
+	 	 */
+	 	function buildMarker(map, addr) {
+	 		var geocoder = new daum.maps.services.Geocoder(); // 주소-좌표 변환 객체를 생성합니다.
+	 		
+	 		geocoder.addressSearch(addr, function(result, status) { // 주소로 좌표를 검색합니다.
+				if (status === daum.maps.services.Status.OK) { // 정상적으로 검색이 완료됐으면
+					//var coords = new daum.maps.LatLng(result.addr[0].lat, result.addr[0].lng);
+					var coords = new daum.maps.LatLng(result[0].y, result[0].x);
+					
+					var toolTip = '<div class="blue_box j-tooltip" padding: 10px; width: 168px; text-align: center;">'
+				                + '<p class="mb10">'+addr+'</p>'
+				                + '</div>';
+
+					var customOverlay = new daum.maps.CustomOverlay({ // 커스텀 오버레이를 생성합니다.
+						content : toolTip,
+						map : map,
+						position : coords,
+						xAnchor : -0.1,
+						yAnchor : 1
+					});
+					customOverlay.setVisible(false);
+
+					daum.maps.event.addListener(new daum.maps.Marker({ // 결과값으로 받은 위치를 마커로 표시합니다.
+						clickable : true,// 마커를 클릭했을 때 지도의 클릭 이벤트가 발생하지 않도록 설정합니다.
+						map : map,
+						position : coords
+					}), 'click', function() { // 마커에 클릭이벤트를 등록합니다.
+						customOverlay.setVisible(!customOverlay.getVisible());
+					});
+					map.setCenter(coords);
+				}
+			});
+	 	}	
+		
+		/** 상세 이동 */
+		function getDetailView(seq){
+			var f = document.mainform;
+			f.seq.value = seq;
+			f.action = "view.do";
+			f.submit();
+		}
+		
+		$(window).on('resize', function(){
+			if (matchMedia("screen and (max-width: 767px)").matches) {	//767이하 부터는 colspan 2 적용
+				$('.gs0401td').attr('colspan', '2');				
+			 }else{
+				$('.gs0401td').attr('colspan', '1');
+			}
+		});
+
+		//]]>
+	</script>
+	
+
+
+				<!-- 테이블 영역 -->
+				<div class="detailTable gs0401Table firgs0401Table">
+					<div id="fileControl" style="display: none"></div>
+					<table>
+						<caption>2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26. 11. 30.)</caption>
+						<colgroup>							
+							<col style="width:auto">
+							<col style="width:auto">
+							<col style="width:auto">
+						</colgroup>
+						<thead>
+							<tr>
+								<th scope="col" colspan="3">2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26. 11. 30.)</th>
+							</tr>
+						</thead>
+						<tbody>
+							<tr>
+								<td colspan="3">
+																		
+									<ul>
+									
+									
+									
+									
+										<!-- 등록일 -->
+										<li>
+											<strong>등록일 : </strong>
+											
+												
+													2026-11-30
+												
+												
+											
+										</li>
+										<!-- 조회수 -->
+										<li><strong>조회수 : </strong>2,130</li>
+									
+
+									</ul>
+								</td>
+							</tr>
+							
+					<!-- 첨부파일 Start -->
+											
+						
+							
+								<tr class="gs0401tr">
+									<th class="gs0401th">첨부</th>
+									<td class="gs0401td">										
+										<!--
+										파일 확장자에 따른 아이콘입니다.
+										<a href="#" class="btnAttach v1">.pdf</a>
+										<a href="#" class="btnAttach v2">.hwp</a>
+										<a href="#" class="btnAttach v3">.xls</a>
+										<a href="#" class="btnAttach v4">.ppt</a>
+										<a href="#" class="btnAttach v5">.doc</a>
+										<a href="#" class="btnAttach v6">.txt</a>
+										<a href="#" class="btnAttach v7">.png</a>
+										<a href="#" class="btnAttach v8">.mp4</a>
+										<a href="#" class="btnAttach v9">.mp3</a>
+										<a href="#" class="btnAttach v10">.zip</a>
+										<a href="#" class="btnAttach v11">.etc</a>
+										-->
+										
+										
+											
+											
+											
+											
+											
+											
+											
+											
+											
+											
+											
+										
+										<a href="#" class="btnAttach v1" onclick="existFile('0'); return false;">
+											
+											[공고문] 2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26_11_30_).pdf
+										</a>							
+									</td>
+									<td>
+										
+										
+											<a href="/main/com/util/htmlConverter.do?brd_id=GS0401&amp;seq=314144&amp;data_tp=A&amp;file_seq=1" class="btn btnWhite h32 icoView" target="_blank" title="새창으로 열기"><span>미리보기</span></a>
+										
+									</td>
+								</tr>
+							
+						
+					
+					<!-- 첨부파일 End -->
+					
+
+							
+								<tr>
+									<td colspan="3" class="cont">										
+										
+											
+												<p style="text-align: center; line-height: 200%;"><span style="font-size: 16pt;">2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26. 11. 30.)&nbsp;</span></p>
+<p style="line-height: 200%;"><br/></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;"><br/></span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 모집공고일: 2026년 11월 30일 월요일</span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 공급호수 : 13호</span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;○ 단지 및 공급호수 등 자세한 사항은 공고문을 확인하여 주시기 바랍니다.</span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 신청자격:&nbsp;</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;○</span><span style="font-size: 14pt;">&nbsp;</span><span style="font-size: 14pt;">일반공급</span><span style="font-size: 14pt;">: 입주자 모집공고일(26. 11. 30.) 현재 서울특별시(중랑구 이외 배정호수)</span><span style="font-size: 14pt;">&nbsp;또는 서울특별시&nbsp;</span><span style="font-size: 14pt;">중랑구(중랑구 배정호수)</span><span style="font-size: 14pt;">에 거주하는 1~2인가구 무주택세대 구성원으로서 <span style="font-weight: bold;">의료욕구판정대상자(1순위) 또는 만50세이상~만65세미만(2순위)</span>이며,&nbsp;소득 및 자산, 무주택기준을 충족하는 자</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;○ 우선공급: 입주자 모집공고일(26. 11. 30.) </span><span style="font-size: 14pt;">현재 서울특별시 중랑구에 거주하는 1~2인가구 무주택세대 구성원으로서 <span style="font-weight: bold;">휠체어를 사용하며 지체, 뇌병변 장애인 등록증이 교부된 자 또는 휠체어 사용 장애인으로서 장애인보장구(휠체어관련) 구입 관련 급여수급자</span>이며, 소득 및 자산, 무주택기준을 충족하는 자</span></p>
+<p style="line-height: 200%;"><span style="font-weight: bold; color: rgb(255, 0, 0); font-size: 14pt;">&nbsp; * 자세한 신청자격은 공고문을 필히 참고하여주시기 바랍니다.</span><br/></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 접수일</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt; font-weight: bold;">&nbsp;○ 인터넷접수: 2026. 12. 15.(화) 10:00 ~ 2026. 12. 17.(목) 17:00&nbsp;<br/></span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt; font-weight: bold;">&nbsp;○ 방문접수: 2026. 12. 15.(화) ~ 2026. 12. 16.(수) 10:00 ~ 17:00 (점심시간 12:00 ~ 13:00 제외)</span></p>
+<p style="line-height: 200%;"><span style="font-weight: bold; color: rgb(255, 0, 0); font-size: 14pt;">&nbsp; * 방문접수는 우선공급 대상자 및 일반공급 1순위(의료욕구판정대상자)만 가능하며, 대상자가 아니신 분(일반공급 2순위)이 방문시 어떠한 경우에도 접수받지 않습니다.</span><br/></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 서류심사대상자 발표: 2026. 12. 28.(월) 17:00 이후<br/></span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 심사대상자 서류제출</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;- 서류제출 기간: 2027. 1. 4.(월) ~ 2027. 1. 7.(목)&nbsp;</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp; * 2027. 1. 7.(목) 우체국 소인분, 2027. 1. 11.(월) 도착분까지 유효하게 접수처리</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;- 서류제출 장소: (06336) 서울특별시 강남구 개포로 621, 서울주택도시개발공사 1층 맞춤주택공급부 신내의료안심주택 담당자 앞<br/></span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;"><br/></span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 당첨자발표: 2027. 3. 16.(화) 17:00 이후<br/></span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 기타</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;">&nbsp;○ 기타 자세한 사항은 첨부된 공고문을 확인하여 주시기 바랍니다.</span></p><br/>
+
+<p style="line-height: 200%;"><span style="font-size: 14pt;">■ 신청문의(서울주택도시개발공사 콜센터 T.1600-3456)</span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;"><br/></span></p>
+<p style="text-align: center; line-height: 200%;"><span style="font-size: 12pt;"><br/></span></p>
+<p style="text-align: center; line-height: 200%;"><span style="font-size: 12pt;">2026. 11. 30.</span></p>
+<p style="text-align: center; line-height: 200%;"><span style="font-size: 12pt;">서울주택도시개발공사 맞춤주택공급부<br/></span></p>
+<p style="line-height: 200%;"><span style="font-size: 14pt;"><br/></span></p>
+											
+											
+																				
+										
+										
+											
+												
+													
+														<div class="btnCenter mt30">
+															<a href="#" class="btn btnGreen2 v2" onclick="selectHouseList(1,'202620827',null,null,'main','314144');" >
+																주택정보 보러가기
+															</a>															
+														</div>
+														<div class="txtC">
+														</br>
+														※SH주택정보 홈페이지의 내용은 참고사항으로 반드시 공고문 등을 확인하시기 바랍니다.
+														</div>
+													
+												 
+											
+										
+										
+									</td>
+								</tr>
+							
+						</tbody>
+					</table>
+				</div>
+				
+					
+				
+				<div class="detailTable"> 
+					<table>
+						<caption>이전글/다음글</caption>
+						<colgroup>							
+							<col style="width:85px">
+							<col style="width:auto">							
+														
+						</colgroup>
+						<tbody>
+							
+								
+								
+								<tr class="tableNav">
+									<th><a href="#" class="btnPrev">이전글</a></th>
+									<td>이전글이 없습니다.</td>
+								</tr>
+								
+							
+							
+								
+								<tr class="tableNav">
+									<th><a href="#" class="btnNext"  onclick="javascript:getDetailView('314173');return false;">다음글</a></th>
+									<td><a href="#" onclick="javascript:getDetailView('314173');return false;">(고덕강일3단지)실내공기질 측정계획 공지</a><span>2026-11-30</span></td>
+								</tr>
+								
+								
+							
+						</tbody>
+					</table>
+				</div>
+				<div class="btnRight">
+					<a href="#" class="btn btnGreen" onclick="javascript:goList();return false;">목록</a>
+				</div>
+				<!--// 테이블 영역 -->
+				
+				
+
+	<form name="mainform" id="mainform" action="./list.do" method="post">
+		<input type="hidden" name="page" id="page" value="1" />
+		<input type="hidden" name="srchFr" id="srchFr" value="" />
+		<input type="hidden" name="srchTo" id="srchTo" value="" />
+		<input type="hidden" name="srchWord" id="srchWord" value="" />
+		<input type="hidden" name="srchTp" id="srchTp" value="" />
+		<input type="hidden" name="splyTy" id="splyTy" value="" />
+		<input type="hidden" name="itm_seq_1" id="itm_seq_1" value="0" />
+		<input type="hidden" name="itm_seq_2" id="itm_seq_2" value="0" />
+		<input type="hidden" name="multi_itm_seq" id="multi_itm_seq" value="0" />
+		<input type="hidden" name="multi_itm_seqs" id="multi_itm_seqs" value="" />
+		
+		
+		<!-- 공고및 공지 검색옵션용 추가 hidden -->
+		<input type="hidden" name="isRecrnoti" id="isRecrnoti" value="" />
+		<input id="recSrchFr" name="recSrchFr" type="hidden"  >
+        <input id="recSrchTo" name="recSrchTo" type="hidden" >  
+		<input id="recrnotiState" name="recrnotiState" type="hidden" value=""/> 
+		<input id="notType2"      name="notType2"      type="hidden" value=""/>
+		
+		
+		<input type="hidden" name="seq" id="seq" value="" />
+	</form>
+	
+	
+
+				<!-- 박스 영역 -->
+				<ul class="personInfo">
+					<li><span>담당부서</span> : 맞춤주택공급부</li>
+					<li><span>전화번호</span> : 02-3410-8546</li>
+				</ul>
+				<!--// 박스 영역 -->
+
+
+
+	
+
+<script type="text/javascript">
+	$(document).ready(function(){	
+		/* NetFunnel_Complete(); */
+		nfStop({
+			projectKey: "service_1",
+			segmentKey: "main"
+		});
+	});
+</script>
+			
+
+
+
+
+			<!-- <div class="mSnsShare">
+				<div class="snsShare">
+					<p class="btnArea"><a href="#">SNS 공유열기</a></p>
+					<ul>
+						<li><a href="javascript:void(0);" onClick="kakaoShare();" title="카카오 새창열림"><img src="/main/images/sub/m_nIco_kks.png" alt="카카오스토리 공유"></a></li>
+						<li><a href="javascript:void(0);" onClick="blogShare();" title="블로그 새창열림"><img src="/main/images/sub/m_nIco_blg.png" alt="블로그 공유"></a></li>
+						<li><a href="javascript:void(0);" onClick="twitterShare();" title="트위터 새창열림"><img src="/main/images/sub/m_nIco_twt.png" alt="트위터 공유"></a></li>
+						<li><a href="javascript:void(0);" onClick="facebookShare();" title="페이스북 새창열림"><img src="/main/images/sub/m_nIco_fb.png" alt="페이스북 공유"></a></li>
+					</ul>
+				</div>
+			</div> -->
+			
+		</div>		
+	</div>
+
+	
+
+
+
+
+
+
+
+<script type="text/javascript" src="/main/js/sh/netfunnel.js" charset="UTF-8"></script>
+<script>
+
+	$(document).ready(function(){	
+		NetFunnel_Complete();
+		
+	});
+
+	
+	function goNoticeQuicklink(){	//공고및 공지 퀵링크 
+    	NetFunnel_Action({action_id:'main'}, function(ev,ret){ 
+			var f = document.quickForm;
+			f.action = "/main/lay2/program/S1T294C295/www/brd/m_241/list.do?multi_itm_seqs=1,2,4,8,16,32,64,128,256,512,1024";
+			f.submit();
+		});
+    } 
+
+	// 첨부파일 프로그램 
+	function fileProgram(){
+		var filter = "win16|win32|win64|mac";
+
+		if(navigator.platform){
+			if(0 > filter.indexOf(navigator.platform.toLowerCase())){		// 모바일
+				alert("PC에서 이용 가능한 서비스 입니다.");
+				return false; 
+			}else{		// PC
+				location.href = "/main/lay2/S1T1272C1405/contents.do";
+			}
+		}
+	}		
+
+	function paymentForm(){
+		if("true" == "true" && "true" == "true"){
+			location.href="/main/lay2/program/S1T1260C1270/www/m_459/mypage/pay/paymentForm.do";
+		}else if("false" == "true"){
+			location.href="/main/lay2/program/S1T1260C1270/www/m_459/mypage/pay/paymentForm.do";
+		}else if("false" == "true"){
+			var $hmis = $('#hmis');
+			openWindow('hmisPopup', 'about:blank', {
+				centerScreen : true,
+				width : 1100,
+				height : 800
+			});			
+			tps://www.i-sh.co.kr/main/lay2/program/S1T1260C1270/www/m_459/mypage/pay/aptpayGateway.do
+			formSubmit('/main/lay2/program/S1T2C6695/www/certi/pay/certiAptpayGateway.do', $hmis.serializeObject(), {
+				target : 'hmisPopup'
+			});					
+		}
+	}
+
+</script>
+		<form id="quickForm" name="quickForm" method="post">
+		
+		</form>
+	<!-- quick-area -->
+		<div class="quick-area">
+			<p class="tit"><span>퀵링크</span></p>
+			<ul>
+				<li><a href="javascript:goNoticeQuicklink();">공고 및 공지</a></li>
+
+				<li><a href="/main/lay2/S1T243C1043/contents.do">공급계획</a></li>
+				<li><a href="/app/lay2/program/S48T1620C1499/m_53/appNoti/appUser_winResult.do">당첨자 발표</a></li>
+				<li><a href="/app/lay2/program/S48T1620C1498/m_74/appNoti/appUser_docResult.do">서류심사 대상자 조회</a></li>
+				<li><a href="#" onclick="paymentForm();">납부금 조회</a></li>
+				<li><a href="/main/lay2/program/S1T1260C2351/www/m_710/mypage/repairProc/repairProcForm.do">보수처리 조회</a></li>
+				<li><a href="/main/lay2/program/S1T357C3960/www/m_2361/onlineapply/onlineApplyList.do">온라인 신청</a></li>
+
+				<li><a href="/main/lay2/program/S1T357C6713/www/m_2422/electrocontract/electroContractList.do">전자계약서 원본확인</a></li>
+				<li><a href="/main/lay2/program/S1T447C452/www/brd/m_287/list.do">공사사규 공개</a></li>
+				<li><a href="/main/lay2/program/S1T447C454/www/brd/m_608/list.do">사규 제·개정 예고</a></li>
+
+				<li><a href="/main/lay2/S1T6073C276/contents.do">불법전대 신고</a></li>
+			</ul>
+		</div>
+		<!--// quick-area -->
+<!-- S : footer -->
+<!-- footer -->
+		<div id="footer">
+			<div class="footer-menu">
+				<div class="n-inner">
+					<ul class="menu">
+						<li><a href="/main/lay2/S1T1272C1409/contents.do">이용안내</a></li>
+						<li><a href="/main/lay2/program/S1T1272C1384/www/m_503/wpge/etc/etc_privacy_policy.do"><strong></body></html>

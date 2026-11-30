@@ -1,0 +1,263 @@
+"""SH — 서울주택도시개발공사(SH) 주택임대 공고.
+
+확인일 2026-11-30 (목록 200 · 상세 200 · 첨부 PDF 1,041,861 bytes · 텍스트 34,327자).
+
+* 목록  https://www.i-sh.co.kr/main/lay2/program/S1T294C297/www/brd/m_247/list.do   (주택임대)
+        https://www.i-sh.co.kr/main/lay2/program/S1T294C295/www/brd/m_241/list.do   (장기안심·영구임대 등)
+        번호·제목·담당부서·등록일·조회수. 제목 링크는 javascript:getDetailView('<seq>') 다.
+* 상세  .../brd/m_247/view.do?seq={seq}
+        본문에 모집공고일·공급호수·신청자격·접수일·서류심사 발표일이 요약돼 있고,
+        첨부는 [공고문] ….pdf 같은 이름으로 붙는다.
+* 첨부  GET /main/com/file/innoFD.do?brdId=GS0401&seq={seq}&fileTp=A&fileSeq={0,1,2…}
+        Innorix 클라이언트를 거치지 않고 HTTP 로 바로 내려받힌다(Content-Disposition 에 원래 이름).
+
+서울주거포털(housing.seoul.go.kr)의 공공임대 목록은 같은 공고의 모집상태·발표일을 보여 주지만
+본문·첨부는 i-sh 로 넘긴다. 수집은 i-sh 한 곳만 본다.
+"""
+
+from __future__ import annotations
+
+import html as html_lib
+import re
+import urllib.parse
+
+from .. import http, normalize
+from ..models import NormalizedProgram
+from .base import (
+    Attachment,
+    Detail,
+    ListEntry,
+    clean_lines,
+    extract_attachments,
+    fill_amount,
+    is_attachment_name,
+    is_recruit_notice,
+)
+
+BASE = "https://www.i-sh.co.kr"
+DOWNLOAD = BASE + "/main/com/file/innoFD.do"
+BRD_ID = "GS0401"
+
+# 게시판 두 곳 — m_247(주택임대) · m_241(장기안심·영구임대)
+BOARDS = (
+    ("m_247", "/main/lay2/program/S1T294C297/www/brd/m_247/list.do"),
+    ("m_241", "/main/lay2/program/S1T294C295/www/brd/m_241/list.do"),
+)
+
+_TR = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
+_TD = re.compile(r"<td\b[^>]*>(.*?)</td>", re.DOTALL | re.IGNORECASE)
+_DETAIL = re.compile(r"getDetailView\('(\d+)'\)")
+_ATTACH = re.compile(
+    r"<a\b(?P<attrs>[^>]*class=\"[^\"]*btnAttach[^\"]*\"[^>]*)>(?P<body>.*?)</a>", re.DOTALL | re.IGNORECASE
+)
+_FILE_SEQ = re.compile(r"existFile\('(\d+)'\)")
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _text(value: str) -> str:
+    return normalize.clean(html_lib.unescape(_TAG.sub(" ", value or "")))
+
+
+class ShSource:
+    code = "sh"
+    agency = "SH"
+    label = "SH 주택임대 공고"
+    default_category = "국민임대"
+
+    def __init__(self, *, timeout: float = 40) -> None:
+        self.timeout = timeout
+
+    # ── 목록 ────────────────────────────────────────────────
+    def list(self, *, size: int = 50) -> list[ListEntry]:
+        entries: dict[str, ListEntry] = {}
+        for board, path in BOARDS:
+            try:
+                html = http.get_text(BASE + path, timeout=self.timeout)
+            except http.ApiError:
+                continue
+            for row in _TR.findall(html):
+                match = _DETAIL.search(row)
+                if not match:
+                    continue
+                seq = match.group(1)
+                tds = [_text(td) for td in _TD.findall(row)]
+                if len(tds) < 4:
+                    continue
+                title = re.sub(r"^NEW\s+", "", tds[1]).strip()
+                if not title or not is_recruit_notice(title):
+                    continue
+                dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
+                views = next((int(td.replace(",", "")) for td in reversed(tds) if td.replace(",", "").isdigit()), 0)
+                entries.setdefault(
+                    seq,
+                    ListEntry(
+                        source_id=seq,
+                        title=title,
+                        url=f"{BASE}{path.replace('list.do', 'view.do')}?seq={seq}",
+                        posted_at=dates[0] if dates else None,
+                        views=views,
+                        region_raw="서울특별시",
+                        extra={"board": board},
+                    ),
+                )
+        return list(entries.values())[:size]
+
+    # ── 상세 ────────────────────────────────────────────────
+    def detail(self, entry: ListEntry) -> Detail:
+        html = http.get_text(entry.url, timeout=self.timeout)
+        body = normalize.html_to_text(html)
+        attachments = self._files(html, entry.source_id)
+        return Detail(
+            title=entry.title,
+            posted_at=entry.posted_at,
+            body_text=_body_slice(body, entry.title),
+            attachments=attachments,
+            supply=_supply(body),
+            schedule=_schedule(body),
+            contact=_contact(body),
+        )
+
+    @staticmethod
+    def _files(html: str, seq: str) -> list[Attachment]:
+        out: list[Attachment] = []
+        for match in _ATTACH.finditer(html):
+            name = _text(match.group("body"))
+            index = _FILE_SEQ.search(match.group("attrs"))
+            if not name or not index or not is_attachment_name(name):
+                continue
+            # 화면의 existFile('0') 은 0부터 세지만 서버의 fileSeq 는 1부터다 (0을 보내면 HTTP 500)
+            file_seq = str(int(index.group(1)) + 1)
+            url = f"{DOWNLOAD}?{urllib.parse.urlencode({'brdId': BRD_ID, 'seq': seq, 'fileTp': 'A', 'fileSeq': file_seq})}"
+            out.append(Attachment(name=name, url=url))
+        return out
+
+    # ── 표준 모델로 ─────────────────────────────────────────
+    def to_program(self, entry: ListEntry, detail: Detail) -> NormalizedProgram:
+        text = detail.body_text + "\n" + _collect_text(detail)
+        region, district = normalize.normalize_region(entry.region_raw, fallback="서울")
+        start, end = normalize.parse_period(text)
+        deadline = entry.deadline or normalize.parse_deadline(text) or end
+        deposit, rent = normalize.rent_money(text)
+        return NormalizedProgram(
+            source=self.code,
+            source_id=entry.source_id,
+            name=entry.title,
+            url=entry.url,
+            category=normalize.classify(entry.title, text, default=self.default_category),
+            subcategory="",
+            region=region,
+            district=district,
+            provider="SH",
+            agency=self.agency,
+            complex_name=_complex_name(entry.title),
+            contact=detail.contact or "SH 맞춤주택공급부 1600-3456",
+            target=_target_text(text),
+            amount=fill_amount(deposit, rent),
+            summary=_summary(text, entry.title),
+            apply_method="SH 인터넷청약시스템 또는 현장 접수",
+            apply_start=start,
+            apply_end=end or deadline,
+            deadline=deadline,
+            status=normalize.recruit_status(start, end or deadline),
+            views=entry.views,
+            posted_at=entry.posted_at,
+            attachments=[{"name": a.name, "url": a.url} for a in detail.attachments],
+            deposit_min=deposit[0],
+            deposit_max=deposit[1],
+            rent_min=rent[0],
+            rent_max=rent[1],
+            extra={"supply": detail.supply, "schedule": detail.schedule},
+        )
+
+
+def _body_slice(text: str, title: str) -> str:
+    # 본문은 제목 다음부터 시작한다 — 제목이 두 번 나오면 두 번째부터
+    first = text.find(title)
+    start = text.find(title, first + 1) if first >= 0 else 0
+    if start < 0:
+        start = max(first, 0)
+    piece = text[start: start + 8000]
+    return normalize.clean(piece)
+
+
+def _supply(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    match = re.search(r"공급호수\s*[:：]\s*([0-9,]+)\s*호", text)
+    if match:
+        out["모집호수"] = f"{match.group(1)}호"
+    match = re.search(r"모집공고일\s*[:：]\s*([^\n]{6,30})", text)
+    if match:
+        out["공고일"] = normalize.clean(match.group(1))
+    return out
+
+
+def _schedule(text: str) -> dict[str, str]:
+    out: dict[str, str] = {}
+    patterns = (
+        (r"인터넷\s*접수\s*[:：]?\s*([^\n]{6,60})", "접수"),
+        (r"방문\s*접수\s*[:：]?\s*([^\n]{6,60})", "방문접수"),
+        (r"서류심사\s*대상자\s*발표\s*[:：]?\s*([^\n]{6,60})", "서류심사발표"),
+        (r"서류제출\s*기간\s*[:：]?\s*([^\n]{6,60})", "서류제출"),
+        (r"당첨자\s*발표\s*[:：]?\s*([^\n]{6,60})", "당첨자발표"),
+    )
+    for pattern, key in patterns:
+        match = re.search(pattern, text)
+        if match:
+            out[key] = normalize.clean(match.group(1))
+    return out
+
+
+def _contact(text: str) -> str:
+    match = re.search(r"(0\d{1,2}[-)\s]\d{3,4}[-\s]?\d{4})", text)
+    if match:
+        return f"SH {match.group(1)}"
+    return ""
+
+
+def _target_text(text: str) -> str:
+    labels = ("무주택세대", "1~2인가구", "1,2인가구", "고령자", "장애인", "청년", "신혼부부", "수급자", "차상위")
+    found = [label for label in labels if label in text[:6000]]
+    normalized = ["1~2인가구" if label in ("1,2인가구", "1~2인가구") else label for label in found]
+    return ", ".join(dict.fromkeys(normalized))
+
+
+def _complex_name(title: str) -> str:
+    match = re.match(r"^(?:\d{4}[-년]\s*\d*차?\s*)?(.{2,30}?(?:안심주택|행복주택|국민임대|영구임대|매입임대|전세임대|장기전세))", title)
+    return normalize.clean(match.group(1)) if match else ""
+
+
+def _summary(text: str, title: str) -> str:
+    for line in clean_lines(text):
+        if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
+            return line
+    return title
+
+
+def _collect_text(detail: Detail) -> str:
+    return "\n".join(f"{k} : {v}" for k, v in {**detail.supply, **detail.schedule}.items())
+
+
+def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = None) -> list[NormalizedProgram]:
+    source = ShSource(timeout=timeout)
+    out: list[NormalizedProgram] = []
+    for entry in source.list()[: limit or None]:
+        try:
+            detail = source.detail(entry)
+        except http.ApiError:
+            continue
+        program = source.to_program(entry, detail)
+        if with_text:
+            text, meta = extract_attachments(detail.attachments, timeout=timeout)
+            program.attachment_text = text
+            program.attachment_meta = meta
+            if text:
+                deposit, rent = normalize.rent_money(text)
+                if deposit[0]:
+                    program.deposit_min, program.deposit_max = deposit
+                if rent[0]:
+                    program.rent_min, program.rent_max = rent
+                program.amount = fill_amount(
+                    (program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max)
+                )
+        out.append(program)
+    return out

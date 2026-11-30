@@ -1,0 +1,128 @@
+/**
+ * 공공임대 상세의 '임대조건 · 자격 기준 · 모집 일정' 카드.
+ *
+ * 파이프라인(refine.py)이 공고문에서 뽑은 값만 보여 준다. 없는 칸은 그리지 않는다.
+ * 임대보증금·월임대료는 공고마다 주택형이 여러 개라 범위로 온다 — 정확한 금액은 공고문 표에 있다.
+ */
+import { Card } from "@astryxdesign/core/Card";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Badge } from "@astryxdesign/core/Badge";
+import type { ProgramGuide } from "@/lib/program-guide";
+
+const SCHEDULE_LABEL: Record<string, string> = {
+  접수: "접수 기간",
+  방문접수: "방문 접수",
+  현장접수: "현장 접수",
+  서류심사발표: "서류심사 대상자 발표",
+  서류제출대상자발표: "서류제출 대상자 발표",
+  서류제출: "서류 제출",
+  당첨자발표: "당첨자 발표",
+  계약: "계약 기간",
+  입주예정: "입주 예정",
+  마감: "접수 마감",
+};
+
+export default function RentalFacts({
+  guide,
+  color,
+  agency,
+  complex,
+}: {
+  guide: ProgramGuide | null | undefined;
+  color?: string;
+  /** 공사 코드 (LH/SH/GH) */
+  agency?: string;
+  complex?: string;
+}) {
+  if (!guide) return null;
+  const { rent, qualification, schedule } = guide;
+  const hasRent = rent && (rent.deposit || rent.monthly || rent.conversion);
+  const hasQual = qualification && (qualification.income || qualification.asset || qualification.vehicle);
+  const scheduleRows = schedule ? Object.entries(schedule).filter(([, v]) => !!v) : [];
+  if (!hasRent && !hasQual && scheduleRows.length === 0) return null;
+
+  return (
+    <section aria-label="임대조건과 자격" className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        <Heading level={2} className="text-lg">임대조건 · 자격 · 일정</Heading>
+        {agency && <Badge label={agency} />}
+        {complex && <span className="text-sm text-[var(--text-subtle)]">{complex}</span>}
+      </div>
+
+      <div className="grid gap-4 md:grid-cols-2">
+        {hasRent && (
+          <Card elevation="low" className="p-5">
+            <Heading level={3} className="text-base">임대조건</Heading>
+            <dl className="mt-3 space-y-2 text-sm">
+              {rent?.deposit && (
+                <div className="flex gap-3">
+                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">임대보증금</dt>
+                  <dd className="min-w-0 font-semibold" style={color ? { color } : undefined}>{rent.deposit}</dd>
+                </div>
+              )}
+              {rent?.monthly && (
+                <div className="flex gap-3">
+                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">월임대료</dt>
+                  <dd className="min-w-0 font-semibold" style={color ? { color } : undefined}>{rent.monthly}</dd>
+                </div>
+              )}
+              {rent?.conversion && (
+                <div className="flex gap-3">
+                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">전환</dt>
+                  <dd className="min-w-0 leading-relaxed">{rent.conversion}</dd>
+                </div>
+              )}
+            </dl>
+            <p className="mt-3 text-xs text-[var(--text-subtle)]">
+              주택형마다 보증금·월세가 달라요. 정확한 금액과 전환 한도는 공고문의 임대조건 표를 보세요.
+            </p>
+          </Card>
+        )}
+
+        {hasQual && (
+          <Card elevation="low" className="p-5">
+            <Heading level={3} className="text-base">소득·자산 기준</Heading>
+            <dl className="mt-3 space-y-2 text-sm">
+              {qualification?.income && (
+                <div className="flex gap-3">
+                  <dt className="w-16 shrink-0 text-[var(--text-subtle)]">소득</dt>
+                  <dd className="min-w-0 leading-relaxed">{qualification.income}</dd>
+                </div>
+              )}
+              {qualification?.asset && (
+                <div className="flex gap-3">
+                  <dt className="w-16 shrink-0 text-[var(--text-subtle)]">자산</dt>
+                  <dd className="min-w-0 leading-relaxed">{qualification.asset}</dd>
+                </div>
+              )}
+              {qualification?.vehicle && (
+                <div className="flex gap-3">
+                  <dt className="w-16 shrink-0 text-[var(--text-subtle)]">자동차</dt>
+                  <dd className="min-w-0 leading-relaxed">{qualification.vehicle}</dd>
+                </div>
+              )}
+            </dl>
+            <p className="mt-3 text-xs text-[var(--text-subtle)]">
+              공고일 기준이며, 소득·자산은 당첨 뒤 사회보장정보시스템으로 확인해요.
+            </p>
+          </Card>
+        )}
+      </div>
+
+      {scheduleRows.length > 0 && (
+        <Card elevation="low" className="p-5">
+          <Heading level={3} className="text-base">모집 일정</Heading>
+          <dl className="mt-3 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            {scheduleRows.map(([key, value]) => (
+              <div key={key} className="flex gap-3">
+                <dt className="w-28 shrink-0 text-[var(--text-subtle)]">{SCHEDULE_LABEL[key] ?? key}</dt>
+                <dd className="min-w-0">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-3 text-xs text-[var(--text-subtle)]">공고문에 적힌 일정이에요. 공사 사정으로 바뀔 수 있어요.</p>
+        </Card>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,376 @@
+"""1차 가공 — HTML 정리, 날짜 파싱, 공급 유형 판정, 지역 표기 통일, 모집 상태.
+
+공사마다 공고문 제목·표기·날짜 형식이 조금씩 다르다. 여기서 확실한 것만 만든다:
+
+* 제목·본문 → 공급 유형(6종)
+* "서울특별시" · "경기도" · "안양시" 같은 표기 → 시·도 약칭(web/lib/regions.ts 와 같은 값)
+* 게시일·접수기간·마감일 → YYYY-MM-DD, 모집 상태(open/soon/closed)
+* 본문의 "임대보증금 3,900만원" 같은 값 → 원 단위 숫자 범위
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import html
+import re
+from collections.abc import Iterable
+
+CATEGORIES = ("행복주택", "국민임대", "영구임대", "매입·전세임대", "장기전세·안심주택", "신혼희망타운")
+
+# 유형별 키워드 — (단어, 가중치). 제목 3배, 본문 1배.
+CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
+    "행복주택": (("행복주택", 6), ("행복 주택", 6)),
+    "신혼희망타운": (("신혼희망타운", 6), ("신혼 희망타운", 6)),
+    "영구임대": (("영구임대", 6), ("영구 임대", 5)),
+    "국민임대": (("국민임대", 6), ("국민 임대", 5)),
+    "장기전세·안심주택": (
+        ("장기전세", 6), ("장기안심", 5), ("안심주택", 5), ("보증금지원형", 4), ("전세형", 2),
+    ),
+    "매입·전세임대": (
+        ("매입임대", 6), ("전세임대", 6), ("매입 임대", 5), ("전세 임대", 5),
+        ("다가구 매입", 4), ("수선유지", 2), ("기존주택", 3),
+    ),
+}
+
+# 같은 점수일 때 더 구체적인 유형을 먼저 (예: "행복주택 매입임대" → 행복주택)
+PRIORITY = ("신혼희망타운", "행복주택", "국민임대", "영구임대", "장기전세·안심주택", "매입·전세임대")
+
+_WS = re.compile(r"[\s\u00a0]+")
+_TAGS = re.compile(r"<[^>]+>")
+_DATE = re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
+_PERIOD = re.compile(
+    r"(?:접수|신청)\s*(?:기간|일정)?\s*[:：]?\s*"
+    r"(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\.?)\s*(?:\([^)]{0,12}\))?\s*(?:10:00)?\s*[~∼\-–]\s*"
+    r"(?:(20\d{2})[.\-/년]\s*)?(\d{1,2})[.\-/월]\s*(\d{1,2})"
+)
+_DEADLINE = re.compile(
+    r"(?:(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\.?)\s*(?:\([^)]{0,8}\))?\s*(?:\d{2}:\d{2})?\s*(?:까지|마감)"
+    r"|(?:마감일|공고마감일|접수\s*마감)\s*[:：]?\s*(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}))"
+)
+
+# 시·도 약칭과 표기 — web/lib/regions.ts 의 SIDO_ALIASES 와 같은 값이어야 한다
+SIDO_ALIASES: dict[str, tuple[str, ...]] = {
+    "서울": ("서울", "서울특별시", "서울시"),
+    "부산": ("부산", "부산광역시"),
+    "대구": ("대구", "대구광역시"),
+    "인천": ("인천", "인천광역시"),
+    "광주": ("광주", "광주광역시", "전남광주통합특별시"),
+    "대전": ("대전", "대전광역시"),
+    "울산": ("울산", "울산광역시"),
+    "세종": ("세종", "세종특별자치시"),
+    "경기": ("경기", "경기도"),
+    "강원": ("강원", "강원도", "강원특별자치도"),
+    "충북": ("충북", "충청북도"),
+    "충남": ("충남", "충청남도"),
+    "전북": ("전북", "전라북도", "전북특별자치도"),
+    "전남": ("전남", "전라남도"),
+    "경북": ("경북", "경상북도"),
+    "경남": ("경남", "경상남도"),
+    "제주": ("제주", "제주도", "제주특별자치도"),
+}
+
+# 시·군·구 이름 → 시·도. GH 는 "안양시", SH 는 "중랑구"처럼 시군구로만 적는다.
+CITY_TO_SIDO: dict[str, str] = {
+    # 경기 (31개 시군)
+    "수원": "경기", "성남": "경기", "고양": "경기", "용인": "경기", "부천": "경기", "안산": "경기",
+    "안양": "경기", "남양주": "경기", "화성": "경기", "평택": "경기", "의정부": "경기", "시흥": "경기",
+    "파주": "경기", "광명": "경기", "김포": "경기", "군포": "경기", "광주시": "경기", "이천": "경기",
+    "양주": "경기", "오산": "경기", "구리": "경기", "안성": "경기", "포천": "경기", "의왕": "경기",
+    "하남": "경기", "여주": "경기", "동두천": "경기", "과천": "경기", "양평": "경기", "고양시": "경기",
+    "가평": "경기", "연천": "경기",
+    # 서울 자치구
+    "종로": "서울", "중구": "서울", "용산": "서울", "성동": "서울", "광진": "서울", "동대문": "서울",
+    "중랑": "서울", "성북": "서울", "강북": "서울", "도봉": "서울", "노원": "서울", "은평": "서울",
+    "서대문": "서울", "마포": "서울", "양천": "서울", "강서": "서울", "구로": "서울", "금천": "서울",
+    "영등포": "서울", "동작": "서울", "관악": "서울", "서초": "서울", "강남": "서울", "송파": "서울",
+    "강동": "서울",
+    # 광역시
+    "부산진": "부산", "해운대": "부산", "사상": "부산", "기장": "부산",
+    "수성": "대구", "달서": "대구", "달성": "대구",
+    "미추홀": "인천", "연수": "인천", "남동": "인천", "부평": "인천", "계양": "인천",
+    "유성": "대전", "대덕": "대전",
+    "울주": "울산",
+    "청주": "충북", "충주": "충북", "제천": "충북",
+    "천안": "충남", "아산": "충남", "서산": "충남", "당진": "충남",
+    "전주": "전북", "익산": "전북", "군산": "전북",
+    "목포": "전남", "순천": "전남", "여수": "전남",
+    "포항": "경북", "구미": "경북", "경주": "경북",
+    "창원": "경남", "김해": "경남", "진주": "경남", "양산": "경남",
+    "제주시": "제주", "서귀포": "제주",
+}
+
+
+def clean(value: object) -> str:
+    if value is None:
+        return ""
+    return _WS.sub(" ", str(value)).strip()
+
+
+def strip_tags(value: object) -> str:
+    if value is None:
+        return ""
+    text = re.sub(r"(?i)<br\s*/?>", "\n", str(value))
+    text = re.sub(r"(?i)</(p|li|tr|div|h[1-6]|td|th)\s*>", "\n", text)
+    text = _TAGS.sub("", text)
+    text = html.unescape(text).replace("\u00a0", " ")
+    lines = [re.sub(r"[ \t]+", " ", line).strip() for line in text.splitlines()]
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(line for line in lines if line)).strip()
+
+
+def html_to_text(value: object, *, limit: int | None = None) -> str:
+    out = strip_tags(value)
+    if limit and len(out) > limit:
+        out = out[: limit - 1].rstrip() + "…"
+    return out
+
+
+def ymd(value: object) -> str | None:
+    """'2026.03.31.' / '2026-11-30' / '2026년 3월 5일' → 'YYYY-MM-DD'."""
+    if not value:
+        return None
+    match = _DATE.search(str(value))
+    if not match:
+        return None
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        return dt.date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def all_dates(value: object) -> list[str]:
+    if not value:
+        return []
+    out: list[str] = []
+    for match in _DATE.finditer(str(value)):
+        try:
+            out.append(dt.date(*(int(p) for p in match.groups())).isoformat())
+        except ValueError:
+            continue
+    return out
+
+
+def parse_period(text: object) -> tuple[str | None, str | None]:
+    """본문에서 '접수기간 2026. 12. 07. ~ 2026. 12. 09.' 같은 구간을 찾는다."""
+    body = clean(text)
+    match = _PERIOD.search(body)
+    if not match:
+        return None, None
+    start = ymd(match.group(1))
+    year = match.group(2) or (start[:4] if start else "")
+    end = ymd(f"{year}.{match.group(3)}.{match.group(4)}") if year else None
+    return start, end
+
+
+def parse_deadline(text: object) -> str | None:
+    body = clean(text)
+    match = _DEADLINE.search(body)
+    if not match:
+        return None
+    return ymd(match.group(1) or match.group(2) or "")
+
+
+def recruit_status(start: str | None, end: str | None, today: dt.date | None = None) -> str:
+    """open(모집중) · soon(7일 안 마감) · closed(마감) · unknown(기간 없음)."""
+    today = today or dt.date.today()
+    if start and today < dt.date.fromisoformat(start):
+        return "soon" if (dt.date.fromisoformat(start) - today).days <= 7 else "unknown"
+    if end:
+        end_date = dt.date.fromisoformat(end)
+        if today > end_date:
+            return "closed"
+        return "soon" if (end_date - today).days <= 7 else "open"
+    return "open"
+
+
+def classify(title: str, body: str = "", default: str = "") -> str:
+    """제목·본문 키워드 점수로 공급 유형 하나. 단서가 없으면 default, 그것도 없으면 행복주택."""
+    title_text = clean(title)
+    body_text = clean(body)[:4000]
+    scores: dict[str, int] = {}
+    for category, words in CATEGORY_KEYWORDS.items():
+        score = 0
+        for word, weight in words:
+            if word in title_text:
+                score += weight * 3
+            elif word in body_text:
+                score += weight
+        if score:
+            scores[category] = score
+    if not scores:
+        return default or "행복주택"
+    best = max(scores.values())
+    for category in PRIORITY:
+        if scores.get(category) == best:
+            return category
+    return default or "행복주택"
+
+
+def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
+    """'서울특별시 중랑구' · '경기도 안양시' · '안양시' → (시도 약칭, 시군구).
+
+    알 수 없으면 (fallback, 원문) 을 돌려준다 — 지역을 지어내지 않는다.
+    """
+    text = clean(raw)
+    if not text:
+        return fallback, ""
+    # 긴 표기부터 본다 — "서울특별시"가 "서울"로 잘려 남은 "특별시"가 시군구가 되지 않게
+    aliases_flat = [(alias, short) for short, aliases in SIDO_ALIASES.items() for alias in aliases]
+    for alias, short in sorted(aliases_flat, key=lambda pair: -len(pair[0])):
+        if text.startswith(alias):
+            district = text[len(alias):].strip(" ,·/()")
+            return short, district
+        if alias in text:
+            return short, ""
+    # 시·군·구 이름만 있는 경우
+    for city, short in sorted(CITY_TO_SIDO.items(), key=lambda kv: -len(kv[0])):
+        if text.startswith(city):
+            return short, text
+    if "전국" in text:
+        return "전국", ""
+    return fallback, text
+
+
+_MONEY = re.compile(r"([\d,]{3,})\s*(억|만)?\s*원?")
+
+
+def won(value: object) -> int | None:
+    """'39,900,000원' · '3억 9,900만원' · '15만원' → 원 단위 정수."""
+    text = clean(value)
+    if not text:
+        return None
+    think = text.replace(" ", "")
+    m = re.search(r"(\d+)\s*억\s*(\d[\d,]*)?\s*만?", think)
+    if m:
+        eok = int(m.group(1))
+        man = int((m.group(2) or "0").replace(",", "")) if m.group(2) else 0
+        return eok * 100_000_000 + man * 10_000
+    m = re.search(r"([\d,]+)\s*만\s*원?", think)
+    if m:
+        return int(m.group(1).replace(",", "")) * 10_000
+    m = re.search(r"([\d,]{3,})", think)
+    if m:
+        digits = m.group(1).replace(",", "")
+        if len(digits) >= 5:  # '150,000' 같은 원 단위 표기
+            return int(digits)
+    return None
+
+
+def money_values(text: object, *, labels: tuple[str, ...], lo: int, hi: int, limit: int = 60) -> list[int]:
+    """라벨 뒤에 오는 금액들을 모아 상식 범위(lo~hi) 안의 값만 돌려준다."""
+    body = clean(text)
+    out: list[int] = []
+    for label in labels:
+        for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body):
+            value = won(match.group(1))
+            if value is not None and lo <= value <= hi:
+                out.append(value)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def money_range(values: Iterable[int]) -> tuple[int | None, int | None]:
+    items = sorted(values)
+    if not items:
+        return None, None
+    return items[0], items[-1]
+
+
+def split_sentences(text: str, limit: int = 3) -> list[str]:
+    """줄바꿈·문장부호로 나눈 짧은 문장 — 요약 재료."""
+    lines: list[str] = []
+    for chunk in re.split(r"(?<=[.다요음임함])\s+|\n+", text):
+        line = clean(chunk)
+        if 12 <= len(line) <= 180 and not line.startswith(("|", "○", "❍", "-")):
+            lines.append(line)
+        if len(lines) >= limit:
+            break
+    return lines
+
+
+def unique(items: Iterable[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in items:
+        key = clean(item)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
+# ── 임대조건 표 ─────────────────────────────────────────────
+# LH·GH 공고문의 임대조건 표는 임대보증금을 **천원** 단위로 적는다:
+#   37,400  1,870  35,530  155,830   → 보증금 37,400천원 · 계약금 1,870 · 잔금 35,530 · 월임대료 155,830원
+# 표를 그대로 읽지 않으면 "100만원 단위" 같은 문장의 숫자를 보증금으로 잘못 집는다.
+_NUM = re.compile(r"\d[\d,]{2,}")
+
+
+def _numbers(text: str) -> list[int]:
+    out: list[int] = []
+    for match in _NUM.finditer(text):
+        try:
+            out.append(int(match.group(0).replace(",", "")))
+        except ValueError:
+            continue
+    return out
+
+
+def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """임대조건 표의 (보증금 천원, 계약금, 잔금, 월임대료 원) 네 칸을 찾아 범위를 만든다.
+
+    네 칸이 산술적으로 맞는 줄만 쓴다(계약금+잔금≈보증금, 월임대료는 원 단위 범위) —
+    표가 두 칸씩 겹쳐 인쇄된 공고에서도 엉뚱한 숫자를 집지 않게.
+    """
+    values = _numbers(text)
+    deposits: list[int] = []
+    rents: list[int] = []
+    for i in range(len(values) - 3):
+        n1, n2, n3, n4 = values[i : i + 4]
+        # 공고마다 단위가 다르다 — 어떤 곳은 천원(85,680), 어떤 곳은 원(15,762,000)
+        if 5_000 <= n1 <= 400_000:
+            deposit = n1 * 1_000
+            tolerance = max(3, n1 * 0.02)
+        elif 5_000_000 <= n1 <= 900_000_000:
+            deposit = n1
+            tolerance = max(1_000, n1 * 0.02)
+        else:
+            continue
+        if not (0 < n2 < n1 and 0 < n3 < n1):
+            continue
+        if abs((n2 + n3) - n1) > tolerance:   # 계약금+잔금 = 보증금
+            continue
+        if not (10_000 <= n4 <= 3_000_000):   # 월임대료 1만 ~ 300만원
+            continue
+        deposits.append(deposit)
+        rents.append(n4)
+    return money_range(deposits), money_range(rents)
+
+
+def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """보증금·월세 범위 — 표를 먼저 읽고, 표가 없으면 '임대보증금 …' 문장에서 읽는다."""
+    deposit, rent = money_table(text)
+    if deposit[0] and rent[0]:
+        return deposit, rent
+    body = clean(text)
+    deposit_values = [
+        value
+        for label in ("임대보증금", "보증금")
+        for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
+        # "100만원 단위로" 처럼 금액이 아닌 문장은 건너뛴다
+        if "단위" not in body[match.end(): match.end() + 8]
+        for value in [won(match.group(1))]
+        if value is not None and 100_000 <= value <= 900_000_000
+    ]
+    rent_values = [
+        value
+        for label in ("월임대료", "월 임대료", "임대료")
+        for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
+        if "단위" not in body[match.end(): match.end() + 8]
+        for value in [won(match.group(1))]
+        if value is not None and 10_000 <= value <= 3_000_000
+    ]
+    return (deposit[0] or money_range(deposit_values)[0], deposit[1] or money_range(deposit_values)[1]), (
+        rent[0] or money_range(rent_values)[0], rent[1] or money_range(rent_values)[1]
+    )

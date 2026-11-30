@@ -1,0 +1,160 @@
+"use client";
+
+import { useState, useMemo } from "react";
+import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
+import { Card } from "@astryxdesign/core/Card";
+import { Banner } from "@astryxdesign/core/Banner";
+import { Button } from "@astryxdesign/core/Button";
+import { TextInput } from "@astryxdesign/core/TextInput";
+import { Badge } from "@astryxdesign/core/Badge";
+import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { convertRent, formatKrw, maxMonthlyCut, type ConversionMode } from "@/lib/rental-calc";
+
+const comma = (raw: string) => {
+  const v = raw.replace(/[^0-9]/g, "");
+  return v ? Number(v).toLocaleString("ko-KR") : "";
+};
+const toNum = (s: string) => Number((s || "0").replace(/[^0-9]/g, "")) || 0;
+
+export default function DepositClient() {
+  const [deposit, setDeposit] = useState("190,000,000");
+  const [monthly, setMonthly] = useState("150,000");
+  const [move, setMove] = useState("10,000,000");
+  const [rate, setRate] = useState("3.5");
+  const [limit, setLimit] = useState("");
+  const [mode, setMode] = useState<ConversionMode>("toMonthly");
+
+  const result = useMemo(
+    () =>
+      convertRent({
+        deposit: toNum(deposit),
+        monthly: toNum(monthly),
+        moveAmount: toNum(move),
+        rate: parseFloat(rate.replace(",", ".")) || 0,
+        mode,
+        maxTransfer: toNum(limit) || undefined,
+      }),
+    [deposit, monthly, move, rate, limit, mode]
+  );
+
+  const depositNum = toNum(deposit);
+  const monthlyNum = toNum(monthly);
+  const cut = maxMonthlyCut(depositNum, monthlyNum, parseFloat(rate.replace(",", ".")) || 0);
+  const valid = depositNum > 0 && monthlyNum >= 0 && toNum(move) > 0 && (parseFloat(rate.replace(",", ".")) || 0) > 0;
+
+  const savingNow = result.yearlySaving > 0;
+  return (
+    <div className="mx-auto max-w-2xl px-4 py-10">
+      <Button variant="ghost" size="sm" href="/calculator" label="← 계산기 목록" className="mb-4" />
+      <Heading level={1}>보증금 ↔ 월세 전환 계산기</Heading>
+      <Text as="p" color="secondary" className="mt-2">
+        공고문의 전환 이율을 넣으면, 보증금을 올렸을 때 월세가 얼마나 줄어드는지 바로 나옵니다.
+        (예: GH 국민임대 2026년 공고 — 보증금 → 월세 3.5%, 월세 → 보증금 7%)
+      </Text>
+
+      <Card elevation="low" className="mt-6 p-5">
+        <SegmentedControl
+          label="전환 방향"
+          layout="fill"
+          size="lg"
+          value={mode}
+          onChange={(key) => setMode(key as ConversionMode)}
+        >
+          <SegmentedControlItem value="toMonthly" label="보증금 올리고 월세 낮추기" />
+          <SegmentedControlItem value="toDeposit" label="월세 낮추고 보증금 올리기" />
+        </SegmentedControl>
+
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <TextInput
+            label="현재 임대보증금 (원)"
+            value={deposit}
+            onChange={(v: string) => setDeposit(comma(v))}
+            inputMode="numeric"
+            description="공고문의 임대보증금"
+          />
+          <TextInput
+            label="현재 월임대료 (원)"
+            value={monthly}
+            onChange={(v: string) => setMonthly(comma(v))}
+            inputMode="numeric"
+            description="관리비는 빼고"
+          />
+          <TextInput
+            label={mode === "toMonthly" ? "올릴 보증금 (원)" : "낮출 월세 (원)"}
+            value={move}
+            onChange={(v: string) => setMove(comma(v))}
+            inputMode="numeric"
+          />
+          <TextInput
+            label="전환이율 (연 %)"
+            value={rate}
+            onChange={setRate}
+            inputMode="decimal"
+            description="공고문 '전환' 항목의 이율"
+          />
+          <TextInput
+            label="전환 한도 (원, 선택)"
+            value={limit}
+            onChange={(v: string) => setLimit(comma(v))}
+            inputMode="numeric"
+            description="공고문의 '전환 가능 보증금 한도'"
+          />
+        </div>
+      </Card>
+
+      {!valid ? (
+        <Banner status="info" title="값을 입력하면 결과가 나와요" description="보증금·월세·옮길 금액·전환 이율을 넣어 주세요." className="mt-4" />
+      ) : (
+        <Card elevation="low" className="mt-4 p-5" aria-live="polite">
+          <div className="flex flex-wrap items-baseline gap-2">
+            <Heading level={2} className="text-base">계산 결과</Heading>
+            {result.capped && <Badge label="전환 한도 적용" variant="warning" />}
+          </div>
+          <dl className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div>
+              <dt className="text-xs text-[var(--text-subtle)]">옮긴 금액</dt>
+              <dd className="text-lg font-semibold">{formatKrw(result.moved)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--text-subtle)]">바뀐 보증금</dt>
+              <dd className="text-lg font-semibold">{formatKrw(result.newDeposit)}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-[var(--text-subtle)]">바뀐 월세</dt>
+              <dd className="text-lg font-semibold">{formatKrw(result.newMonthly)}</dd>
+            </div>
+          </dl>
+          <div className={`mt-4 rounded-[var(--r-md)] p-4 ${savingNow ? "bg-[var(--accent-soft)]" : "bg-[var(--bg-subtle)]"}`}>
+            <Text as="p" size="sm" color="secondary">월 임대료 변화</Text>
+            <Text as="p" className="text-2xl font-bold">
+              {result.monthlyDelta === 0
+                ? "변화 없음"
+                : result.monthlyDelta < 0
+                  ? `월 ${formatKrw(-result.monthlyDelta)} 절감`
+                  : `월 ${formatKrw(result.monthlyDelta)} 증가`}
+            </Text>
+            <Text as="p" size="sm" color="secondary" className="mt-1">
+              연 {formatKrw(Math.abs(result.yearlySaving))} {savingNow ? "절감" : result.yearlySaving === 0 ? "" : "증가"}
+            </Text>
+          </div>
+          {result.invalid && <Banner status="warning" title="참고" description={result.invalid} className="mt-3" />}
+          <Text as="p" size="sm" color="secondary" className="mt-3">
+            지금 조건에서 월세를 없앨 수 있는 보증금은 약 {formatKrw(cut)} 이에요(같은 이율 기준).
+            실제 전환 가능 금액은 공고문의 한도와 공사 기준을 따릅니다.
+          </Text>
+        </Card>
+      )}
+
+      <Card elevation="low" className="mt-6 p-5">
+        <Heading level={2} className="text-base">이렇게 계산했어요</Heading>
+        <ul className="mt-2 space-y-1 text-sm text-[var(--text-secondary)]">
+          <li>· 보증금 → 월세: 옮긴 금액 × 연 이율 ÷ 12 = 매달 줄어드는 월세</li>
+          <li>· 월세 → 보증금: 낮출 월세 × 12 ÷ 연 이율 = 필요한 보증금</li>
+          <li>· 1만원 단위로 반올림했어요. 실제 고지서와 몇 천원 차이가 날 수 있어요.</li>
+          <li>· 전환 이율은 공고마다 달라요(LH·SH·GH, 연도별로 다름). 공고문 &lsquo;임대조건&rsquo;을 꼭 확인하세요.</li>
+        </ul>
+      </Card>
+    </div>
+  );
+}

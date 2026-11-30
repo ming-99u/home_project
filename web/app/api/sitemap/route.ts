@@ -1,0 +1,92 @@
+import { NextResponse } from "next/server";
+import { countVisibleProgramsByCategory, fetchProgramStats, listPublishedPosts, listSitemapPrograms } from "@/lib/db";
+import { isThinListing } from "@/lib/ad-policy";
+import { normalizeSido } from "@/lib/regions";
+import { SITE_URL, SIDO_LIST, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
+
+// /sitemap.xml → 이 라우트 (next.config.js rewrites)
+// 15분마다 한 번만 새로 만들고 그 사이에는 만들어 둔 XML 을 그대로 보낸다 (Workers CPU 절약).
+export const revalidate = 900;
+
+type Entry = { url: string; priority: string; changefreq: string; lastmod?: string };
+
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const isoDate = (s?: string | null) => (s ? s.slice(0, 10) : undefined);
+
+export async function GET() {
+  // 분류 건수는 분류 페이지(noindex 판단)와 똑같은 함수로 센다 — 사이트맵과 페이지의 기준이 어긋나면
+  // 색인 요청과 noindex 가 서로 다른 말을 하게 된다.
+  const [programs, posts, stats] = await Promise.all([
+    listSitemapPrograms().catch(() => []),
+    listPublishedPosts().catch(() => []),
+    fetchProgramStats().catch(() => []),
+  ]);
+  const categoryCounts = Object.fromEntries(
+    await Promise.all(
+      CATEGORY_PAGES.map((c) =>
+        countVisibleProgramsByCategory(c.category)
+          .then((n) => [c.slug, n] as const)
+          .catch(() => [c.slug, 0] as const)
+      )
+    )
+  ) as Record<string, number>;
+  // 지역별 건수 — 페이지(hubIsThin)와 같은 기준으로 얇은 지역은 넣지 않는다
+  const regionCounts = stats.reduce<Record<string, number>>((acc, row) => {
+    const sido = row.region ? normalizeSido(row.region) : null;
+    if (sido) acc[sido] = (acc[sido] ?? 0) + (Number(row.cnt) || 0);
+    return acc;
+  }, {});
+  const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10); // 목록 페이지는 매일 바뀐다 (KST)
+
+  const staticPages: Entry[] = [
+    { url: SITE_URL, priority: "1.0", changefreq: "daily", lastmod: today },
+    { url: `${SITE_URL}/latest`, priority: "0.7", changefreq: "daily", lastmod: today },
+    // 후기·꿀팁 게시판 — 검색 유입 입구
+    { url: `${SITE_URL}/community`, priority: "0.5", changefreq: "daily", lastmod: today },
+    ...TRUST_PAGES.map((p) => ({ url: `${SITE_URL}${p.href}`, priority: "0.3", changefreq: "yearly" })),
+    // 유형·지역 페이지는 건수가 MIN_LISTING_ITEMS 미만이면 noindex 라 사이트맵에도 넣지 않는다
+    ...CATEGORY_PAGES.filter((c) => !isThinListing(categoryCounts[c.slug] ?? 0)).map((c) => ({
+      url: `${SITE_URL}/category/${c.slug}`,
+      priority: "0.8",
+      changefreq: "daily",
+      lastmod: today,
+    })),
+    ...SIDO_LIST.filter((sido) => !isThinListing(regionCounts[sido] ?? 0)).map((sido) => ({
+      url: `${SITE_URL}/region/${encodeURIComponent(sido)}`,
+      priority: "0.7",
+      changefreq: "daily",
+      lastmod: today,
+    })),
+  ];
+
+  // 자료 상세 — 검색 유입의 핵심
+  const seen = new Set<string>();
+  const detailPages: Entry[] = [];
+  for (const p of [...programs, ...posts.map((b) => ({ slug: b.slug, lastmod: b.published_at }))]) {
+    if (!p.slug || seen.has(p.slug)) continue;
+    seen.add(p.slug);
+    detailPages.push({
+      url: `${SITE_URL}/post/${encodeURIComponent(p.slug)}`,
+      priority: "0.8",
+      changefreq: "weekly",
+      lastmod: isoDate(p.lastmod),
+    });
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${[...staticPages, ...detailPages]
+  .map(
+    (p) =>
+      `  <url><loc>${esc(p.url)}</loc>${p.lastmod ? `<lastmod>${p.lastmod}</lastmod>` : ""}<changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`
+  )
+  .join("\n")}
+</urlset>`;
+
+  return new NextResponse(xml, {
+    headers: {
+      "Content-Type": "application/xml; charset=utf-8",
+      "Cache-Control": "public, max-age=0, s-maxage=900, stale-while-revalidate=86400",
+    },
+  });
+}
