@@ -113,7 +113,7 @@ export default function ProgramCard({ data }: ProgramCardProps) {
         <span className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
           {/* 후기가 쌓인 사업만 — "실제로 신청해 본 사람이 있다" 는 신호가 상세로 들어갈 이유가 된다 */}
           {reviewCount > 0 && (
-            <Badge variant="info" label={`후기 ${reviewCount}`} />
+            <Badge variant="info" label={`팁 ${reviewCount}`} />
           )}
           <span className="min-w-0 truncate text-right">{deadline}</span>
         </span>
@@ -152,8 +152,8 @@ export default function ProgramCard({ data }: ProgramCardProps) {
         <span className="flex min-w-0 items-center gap-2">
           {/* 후기 쓰기 — 그 사업을 물고 게시판 작성 폼으로 (링크 안 링크가 되지 않게 형제로 두고 위로 띄운다) */}
           {writeHref && (
-            <Button href={writeHref} label={`${f.사업명} 후기 쓰기`} variant="secondary" size="sm" className="relative z-20 shrink-0">
-              후기 쓰기
+            <Button href={writeHref} label={`${f.사업명} 청약 팁 쓰기`} variant="secondary" size="sm" className="relative z-20 shrink-0">
+              팁 쓰기
             </Button>
           )}
           <span className="flex items-center gap-0.5 text-[13px] font-bold text-[var(--text-subtle)] transition-colors group-hover:text-[var(--accent-dark)]">

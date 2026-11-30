@@ -7,7 +7,7 @@
  * 그래서 이 파일에는 "무엇을 가릴지" 정하는 규칙이 없다. 가리는 규칙이 다시 생기면
  * 서버(API)와 화면이 같은 함수를 보게 여기에 둔다.
  *
- * 분류는 `후기·꿀팁`과 `건의·제보` 둘이다. `question`(질문)은 2026-11-30 에 없앤 옛 분류로,
+ * 분류는 `청약 팁·경험`과 `건의·제보` 둘이다. `question`(질문)은 2026-11-30 에 없앤 옛 분류로,
  * 그 전에 남은 글이 있어도 읽을 때 깨지지 않게 타입·라벨에만 남겨 둔다(새로 쓰지는 못한다).
  *
  * 이 파일은 import 가 없다(tests/community-rules.test.cjs 가 그대로 실행한다).
@@ -19,17 +19,17 @@ export type CommunityCategory = "review" | "question" | "suggestion";
 export type WritableCategory = Exclude<CommunityCategory, "question">;
 
 export const COMMUNITY_CATEGORIES: { value: WritableCategory; label: string; short: string; hint: string }[] = [
-  { value: "review", label: "후기·꿀팁", short: "후기", hint: "직접 신청해 본 결과·소요기간·막혔던 점" },
+  { value: "review", label: "청약 팁·경험", short: "팁", hint: "직접 청약해 본 결과·소요기간·막혔던 점" },
   { value: "suggestion", label: "건의·제보", short: "건의", hint: "잘못된 정보 제보, 사이트에 바라는 점 — 작성한 본인과 관리자만 봐요" },
 ];
 
 export const CATEGORY_LABEL: Record<CommunityCategory, string> = {
-  review: "후기·꿀팁",
+  review: "청약 팁·경험",
   question: "질문",
   suggestion: "건의·제보",
 };
 
-/** 후기 결과 선택지 — 자유 입력도 받는다(tip_outcome). 화면에서 빠른 선택으로 보여 준다 */
+/** 청약 결과 선택지 — 자유 입력도 받는다(tip_outcome). 화면에서 빠른 선택으로 보여 준다 */
 export const OUTCOME_CHOICES = ["승인", "진행중", "보류", "탈락"] as const;
 
 export const LIMITS = {
@@ -46,7 +46,7 @@ export function isCategory(v: unknown): v is CommunityCategory {
   return v === "review" || v === "question" || v === "suggestion";
 }
 
-/** 쓰기용 — 질문 분류는 없앴다. 새 글은 후기·꿀팁과 건의·제보 둘뿐 */
+/** 쓰기용 — 질문 분류는 없앴다. 새 글은 청약 팁·경험과 건의·제보 둘뿐 */
 export function isWritableCategory(v: unknown): v is WritableCategory {
   return v === "review" || v === "suggestion";
 }
@@ -156,7 +156,7 @@ export type Validated<T> = { ok: true; value: T } | { ok: false; error: string }
 
 /**
  * 글 작성·수정 입력 검증 — 서버에서만 부른다(클라이언트 검증은 안내용).
- * 후기(review)가 아니면 tip_* 는 버린다 — 건의·제보에 결과 칸이 붙지 않게.
+ * 청약 팁(review)이 아니면 tip_* 는 버린다 — 건의·제보에 결과 칸이 붙지 않게.
  */
 export function validatePostInput(raw: unknown): Validated<PostInput> {
   const body = (raw ?? {}) as Record<string, unknown>;
@@ -252,7 +252,7 @@ export function parseCategoryParam(search: string): WritableCategory | null {
  * 글을 볼 수 있는 사람 — `건의·제보` 는 **작성한 본인과 운영자**만 읽는다(2026-11-30).
  *
  * 건의·제보에는 개인 사정(계정·신청 상황·연락처)이 적히기 쉬워서 공개 목록에 두지 않는다.
- * 후기·꿀팁과 옛 질문(question) 글은 지금처럼 누구나 읽는다.
+ * 청약 팁·경험과 옛 질문(question) 글은 지금처럼 누구나 읽는다.
  * 화면·API·목록 필터가 모두 이 판단 하나를 보게 여기에 둔다(서버와 클라이언트 둘 다 임포트 없는 순수 함수).
  */
 export function canReadPost(
@@ -267,7 +267,7 @@ export function canReadPost(
 /**
  * 목록 쿼리에 걸 "볼 수 있는 글" 조건 — canReadPost 와 같은 판단을 SQL 필터로 옮긴 것.
  *  - 운영자: 조건 없음(null)
- *  - 로그인 회원: 후기·질문 전부 + 내가 쓴 건의·제보
+ *  - 로그인 회원: 청약 팁·질문 전부 + 내가 쓴 건의·제보
  *  - 비로그인: 건의·제보 제외
  * PostgREST 의 or 식이므로 회원 id 는 UUID 모양일 때만 넣고, 아니면 비로그인과 같게 본다.
  */
@@ -275,6 +275,6 @@ export function visibleFilter(viewer: { memberId: string | null; isAdmin?: boole
   if (viewer.isAdmin) return null;
   const me = viewer.memberId && isUuid(viewer.memberId) ? viewer.memberId : null;
   if (!me) return { notCategory: "suggestion" };
-  // "후기·질문이거나, 내가 쓴 글" — 건의·제보 중에서는 내 글만 남는다(중첩 and 없이 단순한 모양)
+  // "청약 팁·질문이거나, 내가 쓴 글" — 건의·제보 중에서는 내 글만 남는다(중첩 and 없이 단순한 모양)
   return { or: `category.neq.suggestion,member_id.eq.${me}` };
 }

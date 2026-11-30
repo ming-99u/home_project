@@ -188,6 +188,7 @@ export function isCashBenefit(benefitType?: string | null): boolean {
   return true;
 }
 
+// eslint-disable-next-line @typescript-eslint/no-unused-vars -- 호출부가 예전 인자를 그대로 넘긴다
 export function programTitle(name: string, checkedAt?: string | null, _benefitType?: string | null): string {
   const n = plainText(name);
   const tail = "대상·기간·보증금";

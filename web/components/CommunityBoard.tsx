@@ -106,10 +106,10 @@ export default function CommunityBoard({ initial }: Props) {
       <Card elevation="low" padding={5}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <VStack gap={1.5}>
-            <Heading level={1}>회원 후기·꿀팁 &amp; 건의</Heading>
+            <Heading level={1}>청약 팁·경험 &amp; 건의</Heading>
             <Text as="p" display="block" size="sm" color="secondary">
-              자료를 보며 겪은 결과·소요기간·막혔던 점을 모은 후기·꿀팁과, 잘못된 정보 제보·바라는 점을 받는
-              건의·제보가 있어요. 후기·꿀팁은 누구나 끝까지 읽을 수 있고, 건의·제보는 작성한 본인과 관리자만 봐요.
+              공고를 보며 청약해 본 결과·소요기간·막혔던 점을 모은 팁·경험과, 잘못된 정보 제보·바라는 점을 받는
+              건의·제보가 있어요. 팁·경험은 누구나 끝까지 읽을 수 있고, 건의·제보는 작성한 본인과 관리자만 봐요.
               글쓰기는 로그인하면 됩니다.
             </Text>
           </VStack>
@@ -156,13 +156,13 @@ export default function CommunityBoard({ initial }: Props) {
       {writeIntent && status === "unauthenticated" && (
         <Banner
           status="info"
-          title={`‘${programLabel}’ 후기를 쓰려면 로그인해 주세요`}
+          title={`‘${programLabel}’ 청약 팁을 쓰려면 로그인해 주세요`}
           description={
             <>
               <span className="block">
-                로그인하면 방금 누른 사업이 그대로 선택된 후기 작성 화면으로 이어져요. 글·댓글 읽기는 로그인하지 않아도 됩니다.
+                로그인하면 방금 누른 공고가 그대로 선택된 작성 화면으로 이어져요. 글·댓글 읽기는 로그인하지 않아도 됩니다.
               </span>
-              <Button className="mt-3" label="로그인하고 후기 쓰기" variant="primary" href={loginHref} />
+              <Button className="mt-3" label="로그인하고 팁 쓰기" variant="primary" href={loginHref} />
             </>
           }
         />
