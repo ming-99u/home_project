@@ -1,7 +1,7 @@
 /**
  * Cloudflare 지표 — /admin 의 "Cloudflare" 칸. GraphQL Analytics API 를 읽기 전용 토큰으로 부른다.
  *
- *   CLOUDFLARE_ANALYTICS_TOKEN  Account Analytics Read + mmiinngg.com Zone Analytics Read (토큰 gov-project-analytics-read)
+ *   CLOUDFLARE_ANALYTICS_TOKEN  Account Analytics Read + mmooaa.com Zone Analytics Read (토큰 home-project-analytics-read)
  *
  * Worker 별 요청·오류·CPU 시간(오늘)과 도메인 전체 요청(최근 7일)을 보여 준다.
  * 무료 플랜 한도(요청 10만 건/일, CPU 10ms/요청)와 견줘서 유료로 올릴 때를 판단하려는 것.
@@ -9,6 +9,7 @@
  */
 
 export const CF_ACCOUNT_ID = "85f3233a755ca20261742bdf3a5302b6";
+// mmiinngg.com 존 ID — mmooaa.com 으로 옮길 때 Cloudflare 대시보드의 mmooaa.com Zone ID 로 바꾼다
 export const CF_ZONE_ID = "7394cd56dafb37ad8f61bf515f20989a";
 /** Workers 무료 플랜 한도 */
 export const FREE_DAILY_REQUESTS = 100_000;
@@ -45,8 +46,8 @@ export interface CfMetrics {
 }
 
 const LABELS: Record<string, string> = {
-  "gov-project": "운영",
-  "gov-project-preview": "미리보기",
+  "home-project": "운영",
+  "home-project-preview": "미리보기",
   __unknown__: "정적 파일·기타",
 };
 
@@ -74,7 +75,7 @@ export function summarize(rows: WorkerRow[], zoneRows: ZoneRow[], today: string,
       w.today.problems[status] = (w.today.problems[status] ?? 0) + r.sum.requests;
     }
   }
-  const order = (n: string) => (n === "gov-project" ? 0 : n === "gov-project-preview" ? 1 : n === "__unknown__" ? 3 : 2);
+  const order = (n: string) => (n === "home-project" ? 0 : n === "home-project-preview" ? 1 : n === "__unknown__" ? 3 : 2);
   const workers = [...by.values()].sort((a, b) => order(a.name) - order(b.name) || b.week.requests - a.week.requests);
   return {
     fetchedAt,

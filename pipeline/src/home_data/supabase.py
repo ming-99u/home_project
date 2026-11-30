@@ -17,7 +17,7 @@ from typing import Any
 
 from . import config
 
-USER_AGENT = "home-data/0.1 (+https://home.mmiinngg.com)"
+USER_AGENT = "home-data/0.1 (+https://home.mmooaa.com)"
 
 
 class SupabaseError(RuntimeError):

@@ -8,7 +8,7 @@ pipeline/data/*.json
 !pipeline/data/.gitkeep
 
 # Node / Next
-node_modules/
+node_modules
 .next/
 out/
 .vercel/

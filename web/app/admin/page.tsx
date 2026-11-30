@@ -232,7 +232,7 @@ function CloudflarePanel({ cf }: { cf: CfResult }) {
           </div>
           {cf.metrics.zone.daily.length > 0 && (
             <>
-              <Heading level={4} accessibilityLevel={3} className="mt-4 mb-1">mmiinngg.com 도메인 전체 (최근 7일)</Heading>
+              <Heading level={4} accessibilityLevel={3} className="mt-4 mb-1">도메인 전체 (최근 7일)</Heading>
               <div className="overflow-x-auto">
                 <Table className="w-full text-[14px]">
                   <TableHeader>

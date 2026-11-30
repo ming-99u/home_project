@@ -9,7 +9,7 @@
 | Supabase 프로젝트 | https://supabase.com (무료 플랜) |
 | Cloudflare 계정 | Workers 무료 플랜 |
 | GitHub 저장소 | `ming-99u/home_project` (이 저장소) |
-| 도메인 (선택) | `home.mmiinngg.com` 같은 서브도메인 |
+| 도메인 (선택) | `home.mmooaa.com` 같은 서브도메인 |
 
 ## 1. Supabase 스키마
 
@@ -59,7 +59,7 @@ PYTHONPATH=src python -m home_data collect --source all --limit 10 --out data/pr
 `web/.env.local` (커밋 금지):
 
 ```env
-NEXT_PUBLIC_URL=https://home.mmiinngg.com
+NEXT_PUBLIC_URL=https://home.mmooaa.com
 NEXT_PUBLIC_SUPABASE_URL=https://xxxx.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=...
 SUPABASE_SERVICE_ROLE_KEY=...          # 서버 API 전용
@@ -98,7 +98,7 @@ npm run dev          # http://localhost:3003
 `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET` 을 넣습니다. Variables 에 `NEXT_PUBLIC_URL` 등 공개 값을 넣습니다.
 
-도메인을 붙이려면 Cloudflare → Workers → 해당 Worker → **Custom Domains** 에서 `home.mmiinngg.com` 을 추가합니다.
+도메인을 붙이려면 Cloudflare → Workers → 해당 Worker → **Custom Domains** 에서 `home.mmooaa.com` 을 추가합니다.
 
 ## 6. 워크플로 파일 옮기기
 

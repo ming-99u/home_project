@@ -84,10 +84,10 @@ assert.equal(shiftDate('2026-11-01', -1), '2026-10-31');
 assert.equal(shiftDate('2026-12-31', 1), '2027-01-01');
 
 // ── 사이트 필터: URL 로 나갈 때 == 가 %3D%3D 로 인코딩된다 ──────────────────────
-assert.equal(siteFilter('gov.mmiinngg.com'), 'OWNED_SITE_DOMAIN_NAME==gov.mmiinngg.com');
+assert.equal(siteFilter('home.mmooaa.com'), 'OWNED_SITE_DOMAIN_NAME==home.mmooaa.com');
 const q = new URLSearchParams();
-q.append('filters', siteFilter('gov.mmiinngg.com'));
-assert.equal(q.toString(), 'filters=OWNED_SITE_DOMAIN_NAME%3D%3Dgov.mmiinngg.com');
+q.append('filters', siteFilter('home.mmooaa.com'));
+assert.equal(q.toString(), 'filters=OWNED_SITE_DOMAIN_NAME%3D%3Dhome.mmooaa.com');
 
 // ── 계정 이름 찾기: ADSENSE_ACCOUNT_ID → NEXT_PUBLIC_ADSENSE_ID(ca-pub-…) ──────
 assert.equal(accountFromEnv({ accountId: 'pub-123' }), 'accounts/pub-123');
@@ -119,14 +119,14 @@ const built = buildReport({
   countries: report(['COUNTRY_NAME'], ['ESTIMATED_EARNINGS', 'IMPRESSIONS', 'CLICKS'], [['대한민국', 200, 1000, 13]]),
   platforms: report(['PLATFORM_TYPE_NAME'], ['ESTIMATED_EARNINGS', 'IMPRESSIONS', 'CLICKS'], [['휴대전화', 120, 800, 8], ['컴퓨터', 80, 200, 5]]),
   account: 'accounts/pub-123',
-  domain: 'gov.mmiinngg.com',
+  domain: 'home.mmooaa.com',
   siteFiltered: true,
   fetchedAt: 'T',
 });
 
 assert.equal(built.currency, 'KRW');
 assert.equal(built.account, 'accounts/pub-123');
-assert.equal(built.domain, 'gov.mmiinngg.com');
+assert.equal(built.domain, 'home.mmooaa.com');
 assert.equal(built.siteFiltered, true);
 assert.equal(built.fetchedAt, 'T');
 
@@ -160,7 +160,7 @@ const empty = buildReport({
   countries: {},
   platforms: {},
   account: 'accounts/pub-123',
-  domain: 'gov.mmiinngg.com',
+  domain: 'home.mmooaa.com',
   siteFiltered: false,
 });
 assert.equal(empty.periods.last30.earnings, 0);

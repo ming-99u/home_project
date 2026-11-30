@@ -42,7 +42,7 @@ export default function ContactPage() {
 
       <h2>오류 신고할 때 적어 주시면 좋은 것</h2>
       <ol>
-        <li>제목에 페이지 주소 (예: home.mmiinngg.com/post/…)</li>
+        <li>제목에 페이지 주소 (예: home.mmooaa.com/post/…)</li>
         <li>틀린 부분 (예: &ldquo;신청 기간이 12월 31일까지로 바뀌었어요&rdquo;)</li>
         <li>바른 정보를 확인한 곳 (공고문 링크, 담당 기관 안내 등)</li>
       </ol>

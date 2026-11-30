@@ -15,12 +15,12 @@ const row = (date, scriptName, status, requests, errors = 0, p50 = 0, p99 = 0) =
   dimensions: { date, scriptName, status }, sum: { requests, errors }, quantiles: { cpuTimeP50: p50, cpuTimeP99: p99 },
 });
 const rows = [
-  row('2026-11-24', 'gov-project', 'success', 500, 1, 9000, 200000),
-  row('2026-11-25', 'gov-project', 'success', 734, 0, 11672, 362046),
-  row('2026-11-25', 'gov-project', 'clientDisconnected', 7),
-  row('2026-11-25', 'gov-project', 'exceededCpu', 3, 3),
+  row('2026-11-24', 'home-project', 'success', 500, 1, 9000, 200000),
+  row('2026-11-25', 'home-project', 'success', 734, 0, 11672, 362046),
+  row('2026-11-25', 'home-project', 'clientDisconnected', 7),
+  row('2026-11-25', 'home-project', 'exceededCpu', 3, 3),
   row('2026-11-25', '__unknown__', 'success', 928, 0, 665, 1825),
-  row('2026-11-25', 'gov-project-preview', 'success', 8, 0, 96754, 278075),
+  row('2026-11-25', 'home-project-preview', 'success', 8, 0, 96754, 278075),
 ];
 const zone = [
   { dimensions: { date: '2026-11-25' }, sum: { requests: 357, cachedRequests: 62, pageViews: 27, threats: 2 }, uniq: { uniques: 22 } },
@@ -29,7 +29,7 @@ const zone = [
 const m = summarize(rows, zone, '2026-11-25', 'T');
 
 // 운영 → 미리보기 → 정적 순서, 사람이 읽는 이름
-assert.deepEqual(m.workers.map((w) => w.name), ['gov-project', 'gov-project-preview', '__unknown__']);
+assert.deepEqual(m.workers.map((w) => w.name), ['home-project', 'home-project-preview', '__unknown__']);
 assert.equal(m.workers[0].label, '운영');
 assert.equal(m.workers[2].label, '정적 파일·기타');
 

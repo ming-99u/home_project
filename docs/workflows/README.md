@@ -20,7 +20,7 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 5. **Settings → Secrets and variables → Actions**
    - Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CLOUDFLARE_API_TOKEN`,
      `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
-   - Variables: `NEXT_PUBLIC_URL=https://home.mmiinngg.com`, `NEXT_PUBLIC_SUPABASE_URL`,
+   - Variables: `NEXT_PUBLIC_URL=https://home.mmooaa.com`, `NEXT_PUBLIC_SUPABASE_URL`,
      `NEXT_PUBLIC_OPERATOR_NAME`, `NEXT_PUBLIC_CONTACT_EMAIL` (+ 애드센스·GA ID)
 6. Actions 탭 → **매일 공공임대 수집** → **Run workflow** 로 한 번 손수 돌려 본다 (`limit=3` 으로 먼저)
 

@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-USER_AGENT = "home-data/0.1 (+https://home.mmiinngg.com)"
+USER_AGENT = "home-data/0.1 (+https://home.mmooaa.com)"
 REDACT_KEYS = ("crtfcKey", "serviceKey", "auth", "key")
 
 DEFAULT_HEADERS = {

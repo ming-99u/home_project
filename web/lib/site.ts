@@ -1,7 +1,7 @@
 import { categoryLabel } from "./constants";
 
 /** 사이트 기본 정보 — URL·이름을 한 곳에서 관리 */
-export const SITE_URL = (process.env.NEXT_PUBLIC_URL || "https://home.mmiinngg.com").replace(/\/$/, "");
+export const SITE_URL = (process.env.NEXT_PUBLIC_URL || "https://home.mmooaa.com").replace(/\/$/, "");
 export const SITE_NAME = "공공임대모아";
 export const SITE_DESCRIPTION =
   "LH·SH·GH 공공임대주택 모집공고를 한곳에 모아, 보증금·월세와 신청 자격을 쉬운 말로 정리했어요.";

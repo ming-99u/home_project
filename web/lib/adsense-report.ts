@@ -9,9 +9,9 @@
  * 선택
  *   ADSENSE_ACCOUNT_ID      accounts/pub-1234567890123456 — 없으면 NEXT_PUBLIC_ADSENSE_ID(ca-pub-…)로 찾고,
  *                           그것도 없으면 accounts.list 의 첫 계정을 쓴다
- *   ADSENSE_SITE_DOMAIN     사이트 필터에 쓸 도메인 (기본 edu.mmiinngg.com)
+ *   ADSENSE_SITE_DOMAIN     사이트 필터에 쓸 도메인 (기본 home.mmooaa.com)
  *
- * 지표는 전부 "edu.mmiinngg.com" 사이트 기준이다 (filters=OWNED_SITE_DOMAIN_NAME==edu.mmiinngg.com).
+ * 지표는 전부 "home.mmooaa.com" 사이트 기준이다 (filters=OWNED_SITE_DOMAIN_NAME==home.mmooaa.com).
  * CTR·페이지 RPM·CPC 는 기간끼리 더할 수 없는 비율·평균이라 합계에서 다시 계산한다
  * (CTR = 클릭/노출, RPM = 수익/페이지뷰×1000, CPC = 수익/클릭).
  * 값이 하나도 없으면(환경변수 미설정) 화면이 깨지지 않도록 { ok:false, reason:"not_configured", configured:false } 를 준다.
@@ -24,7 +24,7 @@ const CACHE_MS = 10 * 60 * 1000;
 const TREND_DAYS = 14;
 const REQUEST_TIMEOUT_MS = 8000;
 
-export const DEFAULT_SITE_DOMAIN = "edu.mmiinngg.com";
+export const DEFAULT_SITE_DOMAIN = "home.mmooaa.com";
 /** 기간끼리 더할 수 있는 지표 — 비율(RPM·CTR·CPC)은 이것들에서 계산한다 */
 const BASE_METRICS = ["ESTIMATED_EARNINGS", "PAGE_VIEWS", "IMPRESSIONS", "CLICKS"];
 /** 광고 단위·국가·기기 표 — 페이지뷰는 페이지 수준 차원에서만 의미가 있어 뺀다 */
