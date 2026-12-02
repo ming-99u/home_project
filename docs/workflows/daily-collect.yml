@@ -10,6 +10,9 @@ on:
       limit:
         description: "소스별 최대 공고 수"
         default: "30"
+      max_new:
+        description: "오늘 새로 공개할 최대 건수 (0 이면 제한 없음)"
+        default: "30"
       no_text:
         description: "첨부 본문 추출 생략 (1 이면 생략)"
         default: "0"
@@ -60,11 +63,13 @@ jobs:
           PY
 
       - name: Supabase 반영 (멱등)
+        # 하루 새 글은 최대 30건까지 (--max-new). 이미 있는 글의 갱신은 제한 없다.
+        # 반영이 끝나면 마감일 지난 글은 status='expired' 로 내려 목록에서 빠진다(home_close_expired).
         env:
           PYTHONPATH: src
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: python -m home_data apply-refined --in data/programs.json
+        run: python -m home_data apply-refined --in data/programs.json --max-new "${{ github.event.inputs.max_new || '30' }}"
 
       - name: 스냅샷 보관
         uses: actions/upload-artifact@v4

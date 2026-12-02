@@ -161,13 +161,13 @@ for (const file of ['app/about/page.tsx', 'app/contact/page.tsx', 'app/privacy/p
 // ── 마이그레이션: RLS 켜고 정책 없음 ──────────────────────────
 const sql = fs.readFileSync(path.join(root, '..', 'pipeline', 'sql', '002_community.sql'), 'utf8');
 const sqlCode = sql.replace(/--.*$/gm, '');
-assert.ok(/CREATE TABLE IF NOT EXISTS community_posts/.test(sqlCode), '글 테이블');
-assert.ok(/CREATE TABLE IF NOT EXISTS community_comments/.test(sqlCode), '댓글 테이블');
-assert.ok(/ALTER TABLE community_posts\s+ENABLE ROW LEVEL SECURITY/.test(sqlCode), '글 테이블 RLS');
-assert.ok(/ALTER TABLE community_comments\s+ENABLE ROW LEVEL SECURITY/.test(sqlCode), '댓글 테이블 RLS');
+assert.ok(/CREATE TABLE IF NOT EXISTS home_community_posts/.test(sqlCode), '글 테이블');
+assert.ok(/CREATE TABLE IF NOT EXISTS home_community_comments/.test(sqlCode), '댓글 테이블');
+assert.ok(/ALTER TABLE home_community_posts\s+ENABLE ROW LEVEL SECURITY/.test(sqlCode), '글 테이블 RLS');
+assert.ok(/ALTER TABLE home_community_comments\s+ENABLE ROW LEVEL SECURITY/.test(sqlCode), '댓글 테이블 RLS');
 assert.equal(/CREATE\s+POLICY/i.test(sqlCode), false, '정책을 두지 않아 service_role 전용이 된다');
 assert.ok(/CHECK \(category IN \('review', 'question', 'suggestion'\)\)/.test(sqlCode), '옛 글(question)은 DB 에 남아 있다 — 읽기 호환이 필요하다');
-assert.ok(/program_id\s+TEXT\s+REFERENCES programs\(id\) ON DELETE SET NULL/.test(sqlCode), '사업이 내려가도 회원 글은 남긴다');
+assert.ok(/program_id\s+TEXT\s+REFERENCES home_programs\(id\) ON DELETE SET NULL/.test(sqlCode), '사업이 내려가도 회원 글은 남긴다');
 
 // ── 서버 라우트: 읽기는 누구나, 쓰기는 로그인 확인 ────────────
 const postsRoute = read('app/api/community/posts/route.ts');

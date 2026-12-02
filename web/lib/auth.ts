@@ -123,12 +123,12 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     },
 
     async jwt({ token, user, account }) {
-      // ── 1) members.id 확보 ──
-      // Credentials 로그인은 user.id 가 곧 members.id
+      // ── 1) home_members.id 확보 ──
+      // Credentials 로그인은 user.id 가 곧 home_members.id
       if (user && (!account || !SOCIAL_PROVIDERS.has(account.provider))) {
         token.memberId = user.id;
       } else if (account && SOCIAL_PROVIDERS.has(account.provider)) {
-        // 소셜은 로그인 직후 한 번만 members.id 를 찾아 토큰에 심는다
+        // 소셜은 로그인 직후 한 번만 home_members.id 를 찾아 토큰에 심는다
         try {
           const socialId = account.providerAccountId || "";
           const email = user?.email || token.email || null;

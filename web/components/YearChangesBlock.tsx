@@ -1,7 +1,7 @@
 /**
  * 전년 대비 바뀐 기준 (최신화 포인트).
  *
- * programs.year_changes (migration 022) 를 2차 가공이 채운다 — 금액·소득 기준·기간·대상이 해마다 바뀌는
+ * home_programs.year_changes (migration 022) 를 2차 가공이 채운다 — 금액·소득 기준·기간·대상이 해마다 바뀌는
  * 사업에서 "작년 기준으로 알고 있으면 떨어지는" 지점을 표로 보여 준다. 값이 없으면 블록을 그리지 않는다.
  */
 import { Table, TableBody, TableCell, TableHeader, TableHeaderCell, TableRow } from "@astryxdesign/core/Table";

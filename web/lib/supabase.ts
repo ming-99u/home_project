@@ -26,7 +26,7 @@ const _publicClients = new Map<number, SupabaseClient>();
 export const PUBLIC_REVALIDATE = 1800;
 
 /**
- * 후기·게시판(`community_posts`·`community_comments`) 공개 읽기 캐시 시간(초).
+ * 후기·게시판(`home_community_posts`·`home_community_comments`) 공개 읽기 캐시 시간(초).
  *
  * 2026-11-26: 지원사업 공고(하루 1회 갱신)와 달리 후기는 회원이 수시로 쓰므로 5분이면 충분하고,
  * 새 후기가 목록·개수 배지에 30분씩 늦게 뜨지 않게 한다.

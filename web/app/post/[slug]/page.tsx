@@ -92,7 +92,7 @@ function splitRefinedHtml(html: string, hasContact = false): [string, string] {
 }
 
 interface PostData {
-  /** programs.id — 찜하기용 (blog_posts 는 없음) */
+  /** home_programs.id — 찜하기용 (home_blog_posts 는 없음) */
   id?: string;
   제목: string;
   슬러그: string;
@@ -102,7 +102,7 @@ interface PostData {
   지원대상?: string;
   신청방법?: string;
   마감일?: string;
-  /** programs.application_end — D-day 계산용 */
+  /** home_programs.application_end — D-day 계산용 */
   신청마감일?: string;
   /** 공고 원문(출처 사이트) 주소 */
   공식URL?: string;
@@ -127,7 +127,7 @@ interface PostData {
   공사?: string;
   /** 단지명 */
   단지?: string;
-  /** 자가진단·서류·함정·기준 변경의 재료 (programs row — 없으면 guide 로만 대체) */
+  /** 자가진단·서류·함정·기준 변경의 재료 (home_programs row — 없으면 guide 로만 대체) */
   상세?: DetailSource;
   /** 마감 정리가 내린 글(status='expired') — 목록에는 없고 주소로만 들어올 수 있다. "마감" 안내를 띄운다 */
   마감?: boolean;
@@ -138,7 +138,7 @@ interface PostData {
 const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source: string } | null> => {
   const slug = decodeURIComponent(rawSlug);
 
-  // 1순위: blog_posts
+  // 1순위: home_blog_posts
   try {
     const post = await findPostBySlug(slug);
     if (post) {
@@ -160,10 +160,10 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
       };
     }
   } catch (err) {
-    console.error("[getPost] blog_posts 조회 실패:", err);
+    console.error("[getPost] home_blog_posts 조회 실패:", err);
   }
 
-  // 2순위: programs
+  // 2순위: home_programs
   try {
     // 마감으로 내려간 글도 읽는다 — 주소는 살아 있고 "신청 기간이 지난 자료" 안내를 보여 준다 (유예 30일 뒤엔 행이 없어 404)
     const program = await findProgramForDetail(slug);
@@ -208,7 +208,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
       source: "program",
     };
   } catch (err) {
-    console.error("[getPost] programs 조회 실패:", err);
+    console.error("[getPost] home_programs 조회 실패:", err);
     return null;
   }
 });

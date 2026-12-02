@@ -1,7 +1,7 @@
 /**
  * 시·도 표기 — 키·표시 순서·DB 표기 변형을 한 곳에서 관리한다.
  *
- * 키(약칭)는 URL(/region/경기)·화면·DB `programs.region` 에 쓰고, aliases 로
+ * 키(약칭)는 URL(/region/경기)·화면·DB `home_programs.region` 에 쓰고, aliases 로
  * LH 공고의 "서울특별시"·"전남광주통합특별시", 경기주택도시공사의 "안양시" 같은 표기를 받는다.
  * 수집 파이프라인(`pipeline/src/home_data/sources`)도 같은 약칭을 `region` 에 넣는다.
  *

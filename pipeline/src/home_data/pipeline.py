@@ -292,24 +292,54 @@ def refined_payload(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def apply_rows(rows: Iterable[dict[str, Any]], db: Supabase | None, *, dry_run: bool = False) -> dict[str, int]:
-    counts = {"uploaded": 0, "refined": 0, "stale": 0, "missing": 0, "errors": 0}
+def apply_rows(
+    rows: Iterable[dict[str, Any]],
+    db: Supabase | None,
+    *,
+    dry_run: bool = False,
+    max_new: int = 30,
+    close_expired: bool = True,
+) -> dict[str, int]:
+    """스냅샷을 DB 에 반영한다.
+
+    max_new     : 오늘(KST) 새로 공개할 수 있는 최대 건수(기본 30, 0 이면 제한 없음).
+                  새 글만 막는다 — 이미 있는 글의 갱신은 몇 건이든 그대로 반영한다.
+    close_expired: 반영이 끝나면 마감일 지난 글을 status='expired' 로 내린다.
+                   (수집이 매일 30건뿐이라, 수집에서 밀려난 글은 마감이 지나도 목록에 남는다)
+    """
+    counts = {"uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0}
     for row in rows:
         if dry_run or db is None:
             counts["uploaded"] += 1
             counts["refined"] += 1
             continue
         try:
-            db.upsert_program(upsert_payload(row))
-            result = db.apply_refined(refined_payload(row))
+            upserted = db.upsert_program(upsert_payload(row), max_new=max_new)
         except Exception:  # noqa: BLE001 — 호출부에서 요약해 보고한다
             counts["errors"] += 1
             continue
         counts["uploaded"] += 1
+        if upserted == "skipped":
+            # 하루 상한을 넘은 새 글 — 넣지 않았으니 해설도 반영하지 않는다
+            counts["skipped"] += 1
+            continue
+        if upserted == "inserted":
+            counts["inserted"] += 1
+        try:
+            result = db.apply_refined(refined_payload(row))
+        except Exception:  # noqa: BLE001
+            counts["errors"] += 1
+            continue
         if result == "applied":
             counts["refined"] += 1
         elif result == "stale":
             counts["stale"] += 1
         else:
             counts["missing"] += 1
+
+    if not dry_run and db is not None and close_expired:
+        try:
+            counts["closed"] = db.close_expired()
+        except Exception:  # noqa: BLE001 — 마감 정리는 실패해도 반영 결과를 버리지 않는다
+            counts["errors"] += 1
     return counts

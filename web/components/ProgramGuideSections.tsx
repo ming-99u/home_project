@@ -1,5 +1,5 @@
 /**
- * 상세 페이지 해설 칸 — programs.guide 에 내용이 있는 칸만 그린다.
+ * 상세 페이지 해설 칸 — home_programs.guide 에 내용이 있는 칸만 그린다.
  * 상단 4문장(GuideQuick)과 본문 아래 칸들(ProgramGuideSections)로 나뉜다.
  */
 import { Collapsible } from "@astryxdesign/core/Collapsible";
@@ -169,7 +169,7 @@ export default function ProgramGuideSections({
         </Card></section>
       )}
 
-      {/* 함정·탈락 사유 — programs.pitfalls 가 있으면 그걸, 없으면 guide.mistakes 를 같은 모양으로 */}
+      {/* 함정·탈락 사유 — home_programs.pitfalls 가 있으면 그걸, 없으면 guide.mistakes 를 같은 모양으로 */}
       {interactivePitfalls && detail ? (
         <PitfallsBlock pitfalls={detail.pitfalls} source={detail.pitfallsSource} color={color} />
       ) : guide.mistakes && (

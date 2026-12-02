@@ -10,6 +10,7 @@
   python -m home_data refine --in ../web/data/programs.json --out ../web/data/programs.json
   python -m home_data apply-refined --in ../web/data/programs.json            # SUPABASE 키 필요
   python -m home_data apply-refined --in ../web/data/programs.json --dry-run  # 키 없이 확인
+  python -m home_data apply-refined --in ../web/data/programs.json --max-new 30  # 하루 신규 상한(기본 30)
 
 환경변수
   SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY   — DB 반영에만 쓴다
@@ -102,11 +103,15 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
         print("SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY 가 없습니다 — --dry-run 으로 확인만 하세요", file=sys.stderr)
         return 2
     try:
-        counts = pipeline.apply_rows(rows, db, dry_run=args.dry_run)
+        counts = pipeline.apply_rows(
+            rows, db, dry_run=args.dry_run, max_new=args.max_new, close_expired=not args.no_close
+        )
     except SupabaseError as error:
         print(f"DB 반영 실패: {error}", file=sys.stderr)
         return 1
     print(" · ".join(f"{key} {value}" for key, value in counts.items()))
+    if counts.get("skipped"):
+        print(f"  상한(--max-new {args.max_new})을 넘어 오늘 넣지 않은 새 글 {counts['skipped']}건 — 내일 수집에서 다시 시도된다")
     return 0
 
 
@@ -143,6 +148,13 @@ def build_parser() -> argparse.ArgumentParser:
     apply = sub.add_parser("apply-refined", help="DB 반영")
     apply.add_argument("--in", dest="input", required=True)
     apply.add_argument("--dry-run", action="store_true")
+    apply.add_argument(
+        "--max-new",
+        type=int,
+        default=30,
+        help="오늘(KST) 새로 공개할 최대 건수 — 0 이면 제한 없음 (기본 30). 기존 글 갱신은 제한 없음",
+    )
+    apply.add_argument("--no-close", action="store_true", help="마감일 지난 글 내리기를 건너뛴다")
     apply.set_defaults(func=cmd_apply_refined)
     return parser
 

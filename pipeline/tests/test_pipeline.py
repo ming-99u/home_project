@@ -94,5 +94,68 @@ class RefineRowsTest(unittest.TestCase):
         self.assertIsInstance(refined[0]["pitfalls"], list)
 
 
+class ApplyRowsTest(unittest.TestCase):
+    """apply_rows — 하루 신규 상한(건너뜀)과 마감 내림을 호출부까지 전달하는지."""
+
+    class FakeDb:
+        def __init__(self, results, closed=0):
+            self.results = list(results)
+            self.closed = closed
+            self.upserts = []
+            self.refined = 0
+            self.close_calls = 0
+
+        def upsert_program(self, payload, max_new=30):
+            self.upserts.append((payload["id"], max_new))
+            return self.results.pop(0) if self.results else "updated"
+
+        def apply_refined(self, payload):
+            self.refined += 1
+            return "applied"
+
+        def close_expired(self):
+            self.close_calls += 1
+            return self.closed
+
+    def _rows(self, count):
+        return [pipeline.upsert_payload(pipeline.program_to_row(program(source_id=str(900 + i)))) for i in range(count)]
+
+    def test_max_new_is_passed_to_every_row(self):
+        db = self.FakeDb(["inserted", "updated", "unchanged"])
+        pipeline.apply_rows(self._rows(3), db, max_new=7)
+        self.assertEqual([m for _, m in db.upserts], [7, 7, 7])
+
+    def test_skipped_row_is_not_refined(self):
+        db = self.FakeDb(["inserted", "skipped", "updated"])
+        counts = pipeline.apply_rows(self._rows(3), db)
+        self.assertEqual(counts["skipped"], 1)
+        self.assertEqual(counts["inserted"], 1)
+        self.assertEqual(db.refined, 2)  # 건너뛴 새 글은 해설도 반영하지 않는다
+
+    def test_default_cap_is_30(self):
+        db = self.FakeDb(["inserted"])
+        pipeline.apply_rows(self._rows(1), db)
+        self.assertEqual(db.upserts[0][1], 30)
+
+    def test_closed_sweep_runs_after_apply(self):
+        db = self.FakeDb(["inserted"], closed=4)
+        counts = pipeline.apply_rows(self._rows(1), db)
+        self.assertEqual(db.close_calls, 1)
+        self.assertEqual(counts["closed"], 4)
+
+    def test_close_can_be_skipped(self):
+        db = self.FakeDb(["inserted"], closed=4)
+        counts = pipeline.apply_rows(self._rows(1), db, close_expired=False)
+        self.assertEqual(db.close_calls, 0)
+        self.assertEqual(counts["closed"], 0)
+
+    def test_dry_run_touches_nothing(self):
+        db = self.FakeDb([], closed=4)
+        counts = pipeline.apply_rows(self._rows(2), db, dry_run=True)
+        self.assertEqual(db.upserts, [])
+        self.assertEqual(db.close_calls, 0)
+        self.assertEqual(counts["uploaded"], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

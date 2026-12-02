@@ -6,7 +6,7 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 | 파일 | 언제 | 하는 일 |
 |---|---|---|
 | `ci.yml` | push·PR | `tsc`, `eslint`, `npm test`, `pytest`, `ruff` |
-| `daily-collect.yml` | 매일 21:30 UTC (06:30 KST) | LH·SH·GH 수집 + 첨부 추출 + 가공 + Supabase 반영 |
+| `daily-collect.yml` | 매일 21:30 UTC (06:30 KST) | LH·SH·GH 수집 + 첨부 추출 + 가공 + Supabase 반영 (하루 새 글 30건 상한, 마감 글 자동 내림) |
 | `refine.yml` | 손으로 | 다시 수집(본문 생략) → `refined.json` artifact |
 | `apply-refined.yml` | 손으로 | `refined.json` artifact → Supabase 반영 |
 | `cloudflare-deploy.yml` | main push(web 변경) | Cloudflare Workers 배포 |
@@ -20,6 +20,8 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 5. **Settings → Secrets and variables → Actions**
    - Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CLOUDFLARE_API_TOKEN`,
      `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+   - 선택: `PII_ENC_KEY`, `PII_INDEX_KEY`(`openssl rand -base64 32`). 비워 두면 배포가 Worker 에만 한 번 만들어 넣는다.
+     두 열쇠가 없으면 가입·로그인이 500 으로 막힌다 — 이미 넣은 값은 배포가 덮어쓰지 않는다
    - Variables: `NEXT_PUBLIC_URL=https://home.mmooaa.com`, `NEXT_PUBLIC_SUPABASE_URL`,
      `NEXT_PUBLIC_OPERATOR_NAME`, `NEXT_PUBLIC_CONTACT_EMAIL` (+ 애드센스·GA ID)
 6. Actions 탭 → **매일 공공임대 수집** → **Run workflow** 로 한 번 손수 돌려 본다 (`limit=3` 으로 먼저)

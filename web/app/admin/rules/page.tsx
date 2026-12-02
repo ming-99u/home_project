@@ -1,6 +1,6 @@
 /**
  * 운영자 화면 — 2차 가공 규칙 편집 (/admin/rules)
- * 규칙은 Supabase refine_rules 에 있고, gov-data MCP 와 이 화면이 같은 행을 읽고 쓴다.
+ * 규칙은 Supabase home_refine_rules 에 있고, gov-data MCP 와 이 화면이 같은 행을 읽고 쓴다.
  * 색인·광고 없음 (lib/ad-policy.ts 의 /admin 규칙, robots noindex).
  */
 import { Breadcrumbs, BreadcrumbItem } from "@astryxdesign/core/Breadcrumbs";

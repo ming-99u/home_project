@@ -1,7 +1,8 @@
 """Supabase REST 클라이언트 — service_role 키로만 쓴다(공개 anon 키로는 쓰기 불가).
 
-  * POST /rest/v1/rpc/home_upsert_program   — 수집 결과 멱등 적재
+  * POST /rest/v1/rpc/home_upsert_program   — 수집 결과 멱등 적재(하루 신규 상한 포함)
   * POST /rest/v1/rpc/home_apply_refined    — 2차 가공 결과 반영(refined_at 갱신)
+  * POST /rest/v1/rpc/home_close_expired    — 마감일 지난 글 내리기
   * GET  /rest/v1/home_refine_queue         — 가공 대기열
 
 키는 환경변수(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)로만 받고, 오류 메시지에도 넣지 않는다.
@@ -75,15 +76,29 @@ class Supabase:
         return urllib.parse.urlsplit(path).path
 
     # ── 쓰기 ──────────────────────────────────────────────
-    def upsert_program(self, payload: dict[str, Any]) -> str:
-        """멱등 적재 — 'inserted' | 'updated' | 'unchanged'."""
-        result = self._request("POST", "rpc/home_upsert_program", {"payload": payload})
+    def upsert_program(self, payload: dict[str, Any], max_new: int = 30) -> str:
+        """멱등 적재 — 'inserted' | 'updated' | 'unchanged' | 'skipped'.
+
+        max_new 는 오늘(KST) 새로 넣을 수 있는 최대 건수다. 0 이면 제한 없음.
+        이미 있는 글의 갱신은 상한과 상관없이 반영되고, 상한을 넘은 새 글만 'skipped' 가 된다.
+        """
+        result = self._request(
+            "POST", "rpc/home_upsert_program", {"payload": payload, "max_new": int(max_new)}
+        )
         return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
     def apply_refined(self, payload: dict[str, Any]) -> str:
         """2차 가공 반영 — 'applied' | 'stale' | 'missing'."""
         result = self._request("POST", "rpc/home_apply_refined", {"payload": payload})
         return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
+    def close_expired(self) -> int:
+        """마감일이 지난 공개 글을 status='expired' 로 내린다 — 내린 건수를 돌려준다."""
+        result = self._request("POST", "rpc/home_close_expired", {})
+        try:
+            return int(result) if result is not None else 0
+        except (TypeError, ValueError):
+            return 0
 
     def log_run(self, row: dict[str, Any]) -> None:
         try:

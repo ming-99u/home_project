@@ -1,11 +1,11 @@
 /**
  * 상세 페이지 인터랙티브 칸의 재료 — 함정·기준 변경·자가진단·서류 체크리스트.
  *
- * DB 는 programs.pitfalls / year_changes / self_check_items / checklist_docs (migration 022) 에 담고,
+ * DB 는 home_programs.pitfalls / year_changes / self_check_items / checklist_docs (migration 022) 에 담고,
  * 아직 채우지 않은 63개 글은 **있는 데이터로만** 보조한다 (없는 사실을 만들지 않는다):
  *
- *   함정      programs.pitfalls → guide.mistakes (2차 가공이 쓴 "이런 점을 많이 놓쳐요")
- *   기준 변경  programs.year_changes → guide.year_changes
+ *   함정      home_programs.pitfalls → guide.mistakes (2차 가공이 쓴 "이런 점을 많이 놓쳐요")
+ *   기준 변경  home_programs.year_changes → guide.year_changes
  *   자가진단   self_check_items → guide.checklist (예/아니오 질문) → elig_* 요건 → target bullet
  *   서류      checklist_docs → guide.documents → 원문(대상·요약)에 적힌 서류 이름
  *

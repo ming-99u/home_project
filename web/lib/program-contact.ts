@@ -2,11 +2,11 @@
  * 출처 표기·문의처 정리 — 상세 페이지와 서식 다운로드 안내 페이지가 같은 말을 쓰게 한 곳에 둔다.
  *
  * 같은 값을 화면마다 다르게 다듬으면(한쪽은 "LH", 다른 쪽은 "lh") 같은 공고인데
- * 출처가 달라 보인다. DB 로우(programs)를 읽는 두 화면이 이 파일을 같이 쓴다.
+ * 출처가 달라 보인다. DB 로우(home_programs)를 읽는 두 화면이 이 파일을 같이 쓴다.
  */
 import { plainText } from "./site";
 
-/** programs.source → 화면에 쓰는 출처 이름 */
+/** home_programs.source → 화면에 쓰는 출처 이름 */
 export const SOURCE_LABEL: Record<string, string> = {
   lh: "LH청약플러스",
   sh: "SH 서울주택도시개발공사",

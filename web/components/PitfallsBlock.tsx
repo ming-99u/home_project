@@ -1,7 +1,7 @@
 /**
  * 자주 막히는 함정 · 탈락 사유 TOP 3.
  *
- * 1순위는 programs.pitfalls (2차 가공이 채운 칸), 없으면 guide.mistakes 를 같은 모양으로 보여 준다
+ * 1순위는 home_programs.pitfalls (2차 가공이 채운 칸), 없으면 guide.mistakes 를 같은 모양으로 보여 준다
  * (lib/detail-blocks.ts 의 fallback). 둘 다 없으면 이 블록 자체를 그리지 않는다 — 빈 칸보다 없는 편이 낫다.
  */
 import { Badge } from "@astryxdesign/core/Badge";

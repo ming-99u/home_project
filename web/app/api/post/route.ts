@@ -9,7 +9,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "slug 파라미터 필요" }, { status: 400 });
   }
 
-  // 1순위: blog_posts
+  // 1순위: home_blog_posts
   try {
     const post = await findPostBySlug(slug);
     if (post) {
@@ -32,11 +32,11 @@ export async function GET(req: NextRequest) {
       );
     }
   } catch (err) {
-    console.error("[api/post] blog_posts 조회 실패:", err);
+    console.error("[api/post] home_blog_posts 조회 실패:", err);
     // 폴백으로 계속 진행
   }
 
-  // 2순위(폴백): programs 원본
+  // 2순위(폴백): home_programs 원본
   try {
     const program = await findProgramBySlug(slug);
     if (!program) {
@@ -64,7 +64,7 @@ export async function GET(req: NextRequest) {
       { headers: { "Cache-Control": "s-maxage=300, stale-while-revalidate" } }
     );
   } catch (err) {
-    console.error("[api/post] programs 조회 실패:", err);
+    console.error("[api/post] home_programs 조회 실패:", err);
     return NextResponse.json({ error: "데이터를 불러올 수 없습니다" }, { status: 500 });
   }
 }
