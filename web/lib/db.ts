@@ -52,8 +52,8 @@ export interface ProgramRow {
   benefit_type?: string | null;
   collected_at?: string | null;
   source_updated_at?: string | null;
-  application_start?: string | null;
-  application_end?: string | null;
+  apply_start?: string | null;
+  apply_end?: string | null;
   /** 출처 포털 등록일 (YYYY-MM-DD 문자열) */
   registered_at?: string | null;
   /** 마감 정리가 글을 내린 시각 (migration 023, status='expired' 일 때만 값이 있다) */
@@ -216,7 +216,7 @@ export async function listPrograms(
   // 정렬 — 마감 임박순은 마감 없는(상시) 건을 뒤로. 그 밖에는 최신 등록순
   const ordered = <Q extends { order: (c: string, o: { ascending: boolean; nullsFirst?: boolean }) => Q }>(q: Q): Q => {
     if (params.sort === "name") return q.order("name", { ascending: true });
-    if (params.sort === "deadline") return q.order("application_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
+    if (params.sort === "deadline") return q.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
     return q.order("created_at", { ascending: false });
   };
 
@@ -292,12 +292,12 @@ export async function findProgramForDetail(slug: string): Promise<ProgramRow | n
 
 // ── 지역 허브·새 소식 허브 (5분 캐시 publicDb) ───────────────────
 
-const HUB_COLUMNS = `${PROGRAM_LIST_COLUMNS},application_end,application_start,registered_at,created_at`;
-type HubRow = ProgramRow & { application_end?: string | null; created_at?: string | null };
+const HUB_COLUMNS = `${PROGRAM_LIST_COLUMNS},apply_end,apply_start,registered_at,created_at`;
+type HubRow = ProgramRow & { apply_end?: string | null; created_at?: string | null };
 
 /** 마감이 가까운 순 — 날짜가 있는 사업 먼저, 상시·날짜 없음은 뒤로 */
 function byDeadline(rows: HubRow[]): HubRow[] {
-  const end = (r: HubRow) => deadlineEnd(r.application_end, r.deadline) ?? "9999-12-31";
+  const end = (r: HubRow) => deadlineEnd(r.apply_end, r.deadline) ?? "9999-12-31";
   return [...rows].sort((a, b) => end(a).localeCompare(end(b)));
 }
 
@@ -323,12 +323,12 @@ export async function listSameRegionPrograms(
     .in("region", sidoAliases(sido))
     .neq("slug", excludeSlug)
     .in("status", VISIBLE_STATUS)
-    .order("application_end", { ascending: true, nullsFirst: false })
+    .order("apply_end", { ascending: true, nullsFirst: false })
     .limit(80);
   if (error) return [];
   const rows = (data ?? []) as unknown as HubRow[];
   const open = byDeadline(rows).filter((r) => {
-    const end = deadlineEnd(r.application_end, r.deadline);
+    const end = deadlineEnd(r.apply_end, r.deadline);
     return !end || daysUntil(end) >= 0;
   });
   return withReviewCounts(open.slice(0, limit).map(toProgramRecord));
@@ -343,7 +343,7 @@ export async function listFallbackPrograms(excludeSlugs: string[], limit = 4): P
     .from("home_programs")
     .select(HUB_COLUMNS)
     .in("status", VISIBLE_STATUS)
-    .order("application_end", { ascending: true, nullsFirst: false })
+    .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit + excludeSlugs.length);
   if (error) throw new Error(`home_programs 폴백 조회 실패: ${error.message}`);
@@ -366,18 +366,18 @@ export async function listOpenProgramsByCategories(
   if (!cats.length) return [];
   const { data, error } = await publicDb()
     .from("home_programs")
-    .select(`${PROGRAM_LIST_COLUMNS},application_end,guide`)
+    .select(`${PROGRAM_LIST_COLUMNS},apply_end,guide`)
     .in("category", cats)
     .in("status", VISIBLE_STATUS)
-    .order("application_end", { ascending: true, nullsFirst: false })
+    .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit * 4);
   if (error) return [];
-  const rows = (data ?? []) as unknown as (ProgramRow & { application_end?: string | null })[];
+  const rows = (data ?? []) as unknown as (ProgramRow & { apply_end?: string | null })[];
   return rows
     .filter((r) => !!r.slug)
     .filter((r) => {
-      const end = deadlineEnd(r.application_end, r.deadline);
+      const end = deadlineEnd(r.apply_end, r.deadline);
       return !end || daysUntil(end) >= 0;
     })
     .slice(0, limit);
@@ -508,16 +508,16 @@ export interface BookmarkedProgram extends ProgramRecord {
 export async function listBookmarkedPrograms(memberId: string): Promise<BookmarkedProgram[]> {
   const { data, error } = await db()
     .from("home_bookmarks")
-    .select(`created_at, home_programs(${PROGRAM_LIST_COLUMNS},application_end)`)
+    .select(`created_at, home_programs(${PROGRAM_LIST_COLUMNS},apply_end)`)
     .eq("member_id", memberId)
     .order("created_at", { ascending: false });
   if (error) throw new Error(`찜 목록 조회 실패: ${error.message}`);
-  type Row = { created_at: string; home_programs: (ProgramRow & { application_end: string | null }) | null };
+  type Row = { created_at: string; home_programs: (ProgramRow & { apply_end: string | null }) | null };
   const records = ((data ?? []) as unknown as Row[])
     .filter((r) => r.home_programs)
     .map((r) => ({
       ...toProgramRecord(r.home_programs!),
-      applicationEnd: r.home_programs!.application_end,
+      applicationEnd: r.home_programs!.apply_end,
       bookmarkedAt: r.created_at,
     }));
   return withReviewCounts(records);
@@ -529,17 +529,17 @@ export async function listProgramsByIds(ids: string[]): Promise<BookmarkedProgra
   if (clean.length === 0) return [];
   const { data, error } = await publicDb()
     .from("home_programs")
-    .select(`${PROGRAM_LIST_COLUMNS},application_end`)
+    .select(`${PROGRAM_LIST_COLUMNS},apply_end`)
     .in("id", clean)
     .in("status", VISIBLE_STATUS);
   if (error) throw new Error(`home_programs id 조회 실패: ${error.message}`);
-  const rows = (data ?? []) as unknown as (ProgramRow & { application_end: string | null })[];
+  const rows = (data ?? []) as unknown as (ProgramRow & { apply_end: string | null })[];
   // 저장한 순서(최근 찜이 앞)를 지킨다
   const order = new Map(clean.map((id, i) => [id, i]));
   return withReviewCounts(
     rows
       .sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0))
-      .map((r) => ({ ...toProgramRecord(r), applicationEnd: r.application_end, bookmarkedAt: "" }))
+      .map((r) => ({ ...toProgramRecord(r), applicationEnd: r.apply_end, bookmarkedAt: "" }))
   );
 }
 
@@ -669,7 +669,7 @@ export async function listLatestAndClosing(days = 7): Promise<{
   const rows = (data ?? []) as unknown as HubRow[];
   const cutoff = Date.now() - days * 864e5;
   const recentDate = (v?: string | null) => !!v && /^\d{4}-\d{2}-\d{2}/.test(v) && Date.parse(v.slice(0, 10)) >= cutoff;
-  const isNew = (r: HubRow) => recentDate(r.application_start) || recentDate(r.registered_at);
+  const isNew = (r: HubRow) => recentDate(r.apply_start) || recentDate(r.registered_at);
   const freshAll = rows
     .filter((r) => r.created_at && Date.parse(r.created_at) >= cutoff)
     .map((r) => ({ ...toProgramRecord(r), kind: (isNew(r) ? "new" : "refreshed") as FreshKind }))
@@ -677,7 +677,7 @@ export async function listLatestAndClosing(days = 7): Promise<{
   const fresh = freshAll.slice(0, 30);
   const closingAll = byDeadline(rows)
     .map((r) => {
-      const end = deadlineEnd(r.application_end, r.deadline);
+      const end = deadlineEnd(r.apply_end, r.deadline);
       return { r, dday: end ? daysUntil(end) : null };
     })
     .filter((x): x is { r: HubRow; dday: number } => x.dday !== null && x.dday >= 0 && x.dday <= days);
@@ -778,7 +778,7 @@ export async function getAdminOverview(): Promise<AdminOverview> {
   const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const weekLater = new Date(Date.now() + 9 * 3600e3 + 7 * 864e5).toISOString().slice(0, 10);
   const [programs, staging, sync, members, profiles, notify, rules, changes] = await Promise.all([
-    d.from("home_programs").select("category,summary,guide,application_end,deadline").in("status", VISIBLE_STATUS).limit(5000),
+    d.from("home_programs").select("category,summary,guide,apply_end,deadline").in("status", VISIBLE_STATUS).limit(5000),
     d.from("home_program_staging").select("source,stage").limit(20000),
     d.from("home_sync_state").select("source,last_success,last_error"),
     d.from("home_members").select("id", { count: "exact", head: true }),
@@ -787,12 +787,12 @@ export async function getAdminOverview(): Promise<AdminOverview> {
     d.from("home_refine_rules").select("version,created_at").eq("is_current", true).maybeSingle(),
     d.from("home_program_changes").select("program_id,field,changed_at,home_programs(name)").order("changed_at", { ascending: false }).limit(8),
   ]);
-  const rows = (programs.data ?? []) as { category: string | null; summary: string | null; guide: unknown; application_end: string | null; deadline: string | null }[];
+  const rows = (programs.data ?? []) as { category: string | null; summary: string | null; guide: unknown; apply_end: string | null; deadline: string | null }[];
   const byCategory: Record<string, number> = {};
   let closingSoon = 0;
   for (const r of rows) {
     byCategory[r.category ?? "기타복지"] = (byCategory[r.category ?? "기타복지"] ?? 0) + 1;
-    const end = deadlineEnd(r.application_end, r.deadline);
+    const end = deadlineEnd(r.apply_end, r.deadline);
     if (end && end >= today && end <= weekLater) closingSoon += 1;
   }
   const bySourceStage: Record<string, Record<string, number>> = {};
