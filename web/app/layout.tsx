@@ -41,7 +41,7 @@ export const metadata: Metadata = {
   verification: {
     ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION && { google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION }),
     // 네이버 값은 공개돼도 무해한 소유확인 토큰이라 기본값을 박아 둔다(배포 환경변수가 있으면 그 값이 우선)
-    other: { "naver-site-verification": process.env.NEXT_PUBLIC_NAVER_SITE_VERIFICATION || "ac3d0b7ac3b6858261fecebbf46f2695b303856a" },
+    other: { "naver-site-verification": process.env.NEXT_PUBLIC_NAVER_SITE_VERIFICATION || "4ff85e2ffb31a3a228d0dbe6adaad326f986743e" },
   },
 };
 
