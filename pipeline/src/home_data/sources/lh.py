@@ -99,6 +99,11 @@ class LhSource:
                 continue
             tds = [_text(td) for td in _TD.findall(row)]
             title = _text(link.group("body"))
+            # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다.
+            # (모집공고 모양까지 따지지 않는다 — "충북혁신클러스터 통합공공임대(일자리연계형 지원주택)"
+            #  처럼 "모집" 없는 정상 공고가 있어서다. 주거 표시가 있으면 그대로 둔다)
+            if not title or normalize.is_non_residential(title):
+                continue
             # 날짜 칸만 (제목 안의 '(2026.11.30)' 을 게시일로 착각하지 않게)
             dates = [normalize.ymd(td) for td in tds if _DATE_TD.fullmatch(td)]
             status = next((td for td in tds if td in ("공고중", "접수중", "정정공고중", "접수마감", "마감")), "")
@@ -262,7 +267,16 @@ def _post(url: str, data: dict[str, str], *, timeout: float) -> str:
 
 def _field(text: str, label: str) -> str:
     match = re.search(re.escape(label) + r"\s*[:：]?\s*([^\n]{1,40})", text)
-    return normalize.clean(match.group(1)) if match else ""
+    if not match:
+        return ""
+    value = normalize.clean(match.group(1))
+    # 라벨 뒤가 비어 있고 다음 줄이 스크립트인 경우가 있다 — 코드 조각을 값으로 쓰지 않는다
+    return "" if normalize.looks_like_script(value) else value
+
+
+# 입주예정월 값으로 볼 수 있는 모양 — 라벨 뒤가 비어 있을 때 다음 줄 글자(이미지 안내 등)를
+# 값으로 집어 오지 않게 한다. 실제 사례: "입주예정월 : " 뒤에 "단지 관련 이미지 정보"
+_MOVE_IN_VALUE = re.compile(r"(20\d{2}|\d{1,2}\s*월|미정|상시|추후)")
 
 
 def _supply(text: str) -> dict[str, str]:
@@ -272,8 +286,11 @@ def _supply(text: str) -> dict[str, str]:
         ("난방방식", "난방"), ("입주예정월", "입주예정"),
     ):
         value = _field(text, label)
-        if value:
-            out[key] = value
+        if not value:
+            continue
+        if key == "입주예정" and not _MOVE_IN_VALUE.search(value):
+            continue
+        out[key] = value
     first_place = text.find("소재지")
     if first_place >= 0:
         tail = normalize.clean(text[first_place:first_place + 120])
@@ -327,6 +344,8 @@ def _complex_name(title: str) -> str:
 
 def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
+        if normalize.looks_like_script(line):
+            continue
         if 20 <= len(line) <= 160 and any(word in line for word in ("모집", "공급", "신청", "입주")):
             return line
     return title

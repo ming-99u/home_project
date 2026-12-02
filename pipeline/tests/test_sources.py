@@ -132,5 +132,38 @@ class GhDetailTest(unittest.TestCase):
         self.assertIn("selectFileDown.do", html)
 
 
+class SourceListFilterTest(unittest.TestCase):
+    """게시판에 같이 올라온 비주거 공고(상가 분양·개찰결과)는 목록에서 거른다."""
+
+    @staticmethod
+    def lh_row(pan_id: str, title: str) -> str:
+        return (
+            "<tr>"
+            '<td>1</td><td class="cate col1">국민임대</td>'
+            f'<td><a href="javascript:" class="wrtancInfoBtn" data-id1="{pan_id}" data-id2="03" '
+            f'data-id3="06" data-id4="10"><span>{title}</span></a></td>'
+            "<td>서울특별시</td><td></td>"
+            "<td>2026.11.30</td><td>2026.12.15</td><td>공고중</td><td>10</td>"
+            "</tr>"
+        )
+
+    def test_lh_skips_non_residential_rows(self):
+        from home_data import http
+
+        html = "<table><tbody>" + "".join(
+            (
+                self.lh_row("2015122300021145", "서울가좌,휘경 행복주택 예비입주자 모집공고(2026.11.30)"),
+                self.lh_row("2015122300029999", "마곡엠밸리 17단지 내 상가(1차수) 분양 개찰결과 및 계약체결 안내"),
+            )
+        ) + "</tbody></table>"
+        original = http.get_text
+        http.get_text = lambda *a, **k: html  # type: ignore[assignment]
+        try:
+            entries = lh.LhSource().list()
+        finally:
+            http.get_text = original  # type: ignore[assignment]
+        self.assertEqual([entry.source_id for entry in entries], ["2015122300021145"])
+
+
 if __name__ == "__main__":
     unittest.main()

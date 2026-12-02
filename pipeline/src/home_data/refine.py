@@ -44,8 +44,19 @@ def _lines(text: str) -> list[str]:
         line = _clean(raw)
         if not line or _PAGE_NO.match(line):
             continue
+        # 원문 JS 조각(지도보기 함수 등)이 한 줄로 섞여 들어온 경우 — 해설 재료로 쓰지 않는다
+        if normalize.looks_like_script(line):
+            continue
         out.append(line)
     return out
+
+
+def _safe(value: object, *, limit: int = 0) -> str:
+    """해설 값으로 쓸 수 있는 문자열만 — 코드 조각이면 빈 문자열."""
+    text = _clean(value)
+    if normalize.looks_like_script(text):
+        return ""
+    return text[:limit] if limit else text
 
 
 def _strip_bullet(line: str) -> str:
@@ -65,7 +76,8 @@ def _first_match(text: str, pattern: str, *, limit: int = 160) -> str:
     match = re.search(pattern, text)
     if not match:
         return ""
-    return _clean(" ".join(match.groups()))[:limit] if match.groups() else _clean(match.group(0))[:limit]
+    value = " ".join(match.groups()) if match.groups() else match.group(0)
+    return _safe(value, limit=limit)
 
 
 # ── 원문에서 값 뽑기 ──────────────────────────────────────
@@ -141,8 +153,9 @@ def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
     if program.deadline:
         out["마감"] = program.deadline
     supply = program.extra.get("supply") or {}
-    if supply.get("입주예정"):
-        out["입주예정"] = _clean(supply["입주예정"])
+    move_in = _safe(supply.get("입주예정"))
+    if move_in:
+        out["입주예정"] = move_in
     return out
 
 
@@ -348,6 +361,9 @@ def apply_refined(program: NormalizedProgram, refined: dict[str, Any]) -> Normal
     program.extra = dict(program.extra or {})
     program.extra["guide"] = guide
     program.extra["pitfalls"] = refined.get("pitfalls") or []
+    # 원문 JS 조각이 요약으로 굳어 있으면 비운다 — 화면 카드·검색 설명에 코드가 실리지 않게
+    if normalize.looks_like_script(program.summary):
+        program.summary = ""
     if not program.target and guide.get("quick", {}).get("who"):
         program.target = guide["quick"]["who"]
     if not program.summary and program.attachment_text:
