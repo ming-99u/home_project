@@ -6,6 +6,12 @@
   python -m home_data extract downloads/공고문.hwp               # 첨부 텍스트 확인
   python -m home_data fetch-attachment <url> --name 공고문.pdf    # 받아서 텍스트까지
 
+  청약·입주 후기·팁(네이버 블로그 → 1인칭 각색):
+  python -m home_data reviews --programs data/programs.json --limit 2 --out data/reviews.json
+  python -m home_data reviews-rewrite --in data/reviews.json --out data/review_tips.json
+  python -m home_data reviews-apply --in data/review_tips.json            # SUPABASE 키 필요
+  python -m home_data reviews-apply --in data/reviews.json --dry-run      # 키 없이 모양 확인
+
   2차 가공(규칙이 바뀌었을 때 스냅샷 전체를 다시):
   python -m home_data refine --in ../web/data/programs.json --out ../web/data/programs.json
   python -m home_data apply-refined --in ../web/data/programs.json            # SUPABASE 키 필요
@@ -27,11 +33,13 @@
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
-from . import attachments, calc_rules, indexnow, pipeline
+from . import attachments, calc_rules, indexnow, pipeline, reviews
 from .sources import SOURCES, list_sources
 from .supabase import Supabase, SupabaseError
 
@@ -172,6 +180,148 @@ def cmd_rules(args: argparse.Namespace) -> int:
     return 0
 
 
+# ── 후기·팁(블로그 수집 → 1인칭 각색) ─────────────────────────
+def cmd_reviews(args: argparse.Namespace) -> int:
+    """주제별 네이버 블로그 후보를 모아 규칙으로 1인칭 각색한 JSON 을 만든다.
+
+    키가 없으면 빈 결과로 끝난다(수집·게시는 계속) — CI 에 키를 넣기 전에도 파이프라인이 멈추지 않게.
+    """
+    codes = (
+        [t.code for t in reviews.TOPICS]
+        if args.topic in ("all", "전체")
+        else [c.strip() for c in args.topic.split(",") if c.strip()]
+    )
+    programs = pipeline.load_rows(args.programs) if args.programs and Path(args.programs).exists() else []
+    if args.programs and not programs:
+        print(f"  (공고 연결 없이 진행 — {args.programs} 가 없습니다)", flush=True)
+    items: list[dict[str, Any]] = []
+    skipped: list[dict[str, str]] = []
+    try:
+        reviews._credentials()
+    except reviews.ReviewError as error:
+        print(f"! {error}", file=sys.stderr)
+        print("  후기 수집을 건너뜁니다 — 수집·가공은 그대로 진행됩니다.", file=sys.stderr)
+        _write(Path(args.out), {"version": 1, "count": 0, "items": [], "skipped": [{"reason": str(error)}]})
+        return 0
+
+    for code in codes:
+        topic = reviews.topic_of(code)
+        print(f"[{code}] {topic.label}", flush=True)
+        try:
+            found = reviews.collect_topic(topic, per_query=args.per_query, limit=args.limit)
+        except reviews.ReviewError as error:
+            print(f"  ! {error}", file=sys.stderr, flush=True)
+            continue
+        program = reviews.pick_program(topic, programs)
+        made = 0
+        for candidate in found["candidates"]:
+            tip = reviews.rewrite_tip(candidate["text"], topic, seed=candidate["url"])
+            problems = reviews.validate_tip(tip, source_text=candidate["text"])
+            if problems:
+                skipped.append({"url": candidate["url"], "reason": " · ".join(problems[:3])})
+                continue
+            payload = reviews.build_review(
+                topic=topic, item=candidate, text=candidate["text"], tip=tip, program=program
+            )
+            items.append(payload)
+            made += 1
+        print(f"  → 후보 {found['searched']}건 중 {made}건 각색", flush=True)
+
+    _write(
+        Path(args.out),
+        {
+            "version": 1,
+            "generated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+            "count": len(items),
+            "items": items,
+            "skipped": skipped[:30],
+        },
+    )
+    print(f"{len(items)}건 → {args.out}")
+    return 0
+
+
+def cmd_reviews_rewrite(args: argparse.Namespace) -> int:
+    """각색 전 재료를 규칙 각색해 tips JSON 으로 만든다.
+
+    입력 두 가지 모양을 받는다.
+      · {"by_topic": {코드: [candidate, ...]}} — `reviews` 가 모은 후보(글 본문 포함)
+      · {"items": [{topic, headline, body, voice, ...}]} — AI 가 다시 쓴 글(검증만 한다)
+    """
+    data = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    items: list[dict[str, Any]] = []
+    rejected = 0
+
+    for code, candidates in ((data.get("by_topic") or {}) if isinstance(data, dict) else {}).items():
+        topic = reviews.topic_of(code)
+        for candidate in candidates or []:
+            tip = reviews.rewrite_tip(candidate.get("text", ""), topic, seed=candidate.get("url", ""))
+            if reviews.validate_tip(tip, source_text=candidate.get("text", "")):
+                rejected += 1
+                continue
+            items.append(
+                reviews.build_review(topic=topic, item=candidate, text=candidate.get("text", ""), tip=tip)
+            )
+
+    for row in (data.get("items") or []) if isinstance(data, dict) else []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            topic = reviews.topic_of(str(row.get("topic") or ""))
+        except KeyError:
+            rejected += 1
+            continue
+        tip = {key: row.get(key) for key in ("kind", "voice", "headline", "body", "confidence")}
+        if reviews.validate_tip(tip, source_text=str(row.get("source_text") or "")):
+            rejected += 1
+            continue
+        payload = {
+            **reviews.build_review(topic=topic, item={}, text="", tip=tip),
+            **{k: v for k, v in row.items() if k != "source_text"},
+        }
+        items.append(payload)
+
+    _write(Path(args.out), {"version": 1, "count": len(items), "rejected": rejected, "items": items})
+    print(f"{len(items)}건 → {args.out} (검증 제외 {rejected}건)")
+    return 0
+
+
+def cmd_reviews_apply(args: argparse.Namespace) -> int:
+    """후기·팁 JSON 을 DB 에 적재(005). 검증에 떨어진 건은 넣지 않는다."""
+    data = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    rows = data.get("items") if isinstance(data, dict) else data
+    rows = [row for row in (rows or []) if isinstance(row, dict)]
+    counts = {"inserted": 0, "updated": 0, "unchanged": 0, "rejected": 0, "errors": 0}
+    db = None if args.dry_run else Supabase.from_env()
+    if db is None and not args.dry_run:
+        raise SupabaseError(
+            "SUPABASE_URL·SUPABASE_SERVICE_ROLE_KEY 가 없습니다. --dry-run 으로 모양만 확인할 수 있습니다."
+        )
+    for row in rows:
+        problems = reviews.validate_tip(row)
+        if problems:
+            counts["rejected"] += 1
+            print(f"  · 제외 {str(row.get('headline') or '')[:30]} — {' · '.join(problems[:3])}")
+            continue
+        if args.dry_run or db is None:
+            counts["inserted"] += 1
+            continue
+        try:
+            result = db.upsert_review(row)
+        except SupabaseError as error:
+            if "home_upsert_review" in str(error):
+                print(f"! 005_program_reviews.sql 을 먼저 실행해야 합니다: {error}", file=sys.stderr)
+                return 2
+            counts["errors"] += 1
+            continue
+        if result in counts:
+            counts[result] += 1
+        else:
+            counts["errors"] += 1
+    print(" ".join(f"{key}={value}" for key, value in counts.items()))
+    return 0 if counts["errors"] == 0 else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="home-data", description="공공임대모아 수집·가공 CLI")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -215,6 +365,24 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--no-rules", action="store_true", help="계산기 기준값(home_calc_rules) 반영을 건너뛴다")
     apply.add_argument("--no-indexnow", action="store_true", help="검색엔진(IndexNow) 알림을 건너뛴다")
     apply.set_defaults(func=cmd_apply_refined)
+
+    reviews_cmd = sub.add_parser("reviews", help="청약·입주 후기·팁 후보 수집 + 1인칭 각색")
+    reviews_cmd.add_argument("--topic", default="all", help="주제 코드(쉼표) 또는 all")
+    reviews_cmd.add_argument("--limit", type=int, default=3, help="주제당 후기 수")
+    reviews_cmd.add_argument("--per-query", type=int, default=10)
+    reviews_cmd.add_argument("--programs", default="", help="수집 스냅샷(data/programs.json) — 팁을 공고에 연결")
+    reviews_cmd.add_argument("--out", default="data/reviews.json")
+    reviews_cmd.set_defaults(func=cmd_reviews)
+
+    rewrite_cmd = sub.add_parser("reviews-rewrite", help="후보 JSON → 규칙 각색 tips JSON")
+    rewrite_cmd.add_argument("--in", dest="input", required=True)
+    rewrite_cmd.add_argument("--out", default="data/review_tips.json")
+    rewrite_cmd.set_defaults(func=cmd_reviews_rewrite)
+
+    reviews_apply = sub.add_parser("reviews-apply", help="후기·팁 DB 반영(005)")
+    reviews_apply.add_argument("--in", dest="input", required=True)
+    reviews_apply.add_argument("--dry-run", action="store_true")
+    reviews_apply.set_defaults(func=cmd_reviews_apply)
 
     rules = sub.add_parser("rules", help="계산기 기준값(web/data/calc-rules.json)을 home_calc_rules 에 반영")
     rules.add_argument("--in", dest="input", default=None, help="기준값 JSON (기본 web/data/calc-rules.json)")

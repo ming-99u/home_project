@@ -111,9 +111,10 @@ export default function ProgramCard({ data }: ProgramCardProps) {
           </span>
         )}
         <span className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
-          {/* 후기가 쌓인 사업만 — "실제로 신청해 본 사람이 있다" 는 신호가 상세로 들어갈 이유가 된다 */}
+          {/* 후기가 쌓인 사업만 — "실제로 신청해 본 사람이 있다" 는 신호가 상세로 들어갈 이유가 된다.
+              회원 후기 + 블로그를 읽고 다시 쓴 현장 후기(lib/reviews.ts)를 함께 센다 */}
           {reviewCount > 0 && (
-            <Badge variant="info" label={`팁 ${reviewCount}`} />
+            <Badge variant="info" label={`후기·팁 ${reviewCount}`} />
           )}
           <span className="min-w-0 truncate text-right">{deadline}</span>
         </span>
