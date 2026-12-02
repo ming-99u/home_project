@@ -80,10 +80,10 @@ assert.equal(calc.parseWon('150만원'), 1_500_000);
 assert.equal(calc.parseWon(''), 0);
 
 // ── 월세를 0으로 만드는 보증금 (화면 "월세를 없애려면 보증금 약 …") ──
-// 월 15만원 · 3.5% → 150,000 × 12 ÷ 0.035 = 51,428,571 → 1만원 단위 5,140만원
-assert.equal(calc.depositToRemoveRent(150_000, 3.5), 51_400_000);
-// 월 15만원 · 7%(월세→보증금 전환 이율) → 150,000 × 12 ÷ 0.07 ≈ 2,571만원
-assert.equal(calc.depositToRemoveRent(150_000, 7), 25_700_000);
+// 월 15만원 · 3.5% → 150,000 × 12 ÷ 0.035 = 51,428,571 → 1만원 단위 5,143만원
+assert.equal(calc.depositToRemoveRent(150_000, 3.5), 51_430_000);
+// 월 15만원 · 7%(월세→보증금 전환 이율) → 150,000 × 12 ÷ 0.07 = 25,714,285 → 2,571만원
+assert.equal(calc.depositToRemoveRent(150_000, 7), 25_710_000);
 // 월세 0원·이율 0%는 계산할 수 없다(문구를 숨긴다)
 assert.equal(calc.depositToRemoveRent(0, 3.5), null);
 assert.equal(calc.depositToRemoveRent(150_000, 0), null);
