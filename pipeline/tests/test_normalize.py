@@ -106,5 +106,91 @@ class MoneyTest(unittest.TestCase):
         self.assertEqual(values, [])
 
 
+class ScriptNoiseTest(unittest.TestCase):
+    """원문 JS/HTML 조각이 본문·요약으로 새지 않는지 (2026-12-01 실사례)."""
+
+    def test_script_block_is_not_text(self):
+        # LH 상세: <li>입주예정월 : </li> 바로 뒤에 지도보기 스크립트가 붙는다
+        html = (
+            "<li>입주예정월 : </li>"
+            '<script>function goGis0(){ var pop_title = "지도보기"; }</script>'
+            "<p>이천갈산3 국민임대주택 추가 모집</p>"
+        )
+        text = normalize.html_to_text(html)
+        self.assertNotIn("function", text)
+        self.assertNotIn("goGis0", text)
+        self.assertNotIn("pop_title", text)
+        self.assertIn("이천갈산3", text)
+
+    def test_style_comment_noscript_removed(self):
+        html = (
+            "<style>.map{color:red}</style>"
+            "<!-- function hidden(){} -->"
+            "<noscript>function noJs(){}</noscript>"
+            "<p>본문입니다</p>"
+        )
+        text = normalize.html_to_text(html)
+        self.assertEqual(text, "본문입니다")
+
+    def test_looks_like_script(self):
+        for value in (
+            "입주예정 : function goGis0(){",
+            'var pop_title = "지도보기";',
+            "document.getElementById('map')",
+            "javascript:goGis0()",
+        ):
+            self.assertTrue(normalize.looks_like_script(value), value)
+        for value in (
+            "입주자 모집 공고",
+            "보증금 3,900만원 · 월 15만원",
+            "월임대료의 임대보증금으로 전환시 이율 7%",
+            "",
+        ):
+            self.assertFalse(normalize.looks_like_script(value), value)
+
+
+class NonResidentialTest(unittest.TestCase):
+    """상가·개찰·채용 공고는 거르고, 정상 주거 공고는 하나도 거르지 않는다."""
+
+    # 실제 home_programs 에 섞여 들어온 두 건
+    def test_known_bad_rows(self):
+        self.assertTrue(normalize.is_non_residential("마곡엠밸리 17단지 내 상가(1차수) 분양 개찰결과 및 계약체결 안내"))
+        self.assertTrue(normalize.is_non_residential("2027년 관악동작주거안심종합센터 희망돌보미 면접심사 공고"))
+
+    def test_other_non_housing(self):
+        for title in (
+            "○○단지 내 상가 임대 입찰 공고",
+            "2026년 점포 분양 낙찰 결과 안내",
+            "LH 기간제 근로자 채용 공고",
+            "단지 관리사무소 직원모집 공고",
+            "공공임대주택 청소 용역 입찰 공고",
+        ):
+            self.assertTrue(normalize.is_non_residential(title), title)
+
+    def test_housing_notices_kept(self):
+        # 실제 수집분·게시판에서 확인한 제목들 — 오탐이 나면 안 된다
+        for title in (
+            "서울가좌,휘경 행복주택 예비입주자 모집공고(2026.11.30)",
+            "수원시지역 호매실21단지, 고등2단지 행복주택 입주자격완화[선계약 후검증] 입주자 모집(2026.11.23)",
+            "[정정공고][경기북부] 2026년 3차 신혼·신생아 매입임대Ⅰ예비입주자 모집 공고",
+            "2026-2차 신내의료안심주택 잔여세대 입주자 모집공고(26. 11. 30.)",
+            "안양냉천 경기행복주택 입주자 모집 공고",
+            "[토지임대부 사회주택] 옥류서원 입주자 모집 공고문",
+            "충북지역본부[음성군] 든든전세주택 입주자 모집공고(분양전환형)",
+            "학익 SK VIEW(학익 1구역 주택재개발정비사업) 국민임대주택 입주자 모집 공고(당해 사업지구 철거민)",
+            "○○ 상가주택 매입임대주택 예비입주자 모집",
+            "상가주택 10호 다가구 매입임대 입주자 모집",
+            "2025년 재개발임대주택 예비7차 당첨자 발표(2025.10.24.공고)",
+            # "모집"이 없는 정상 공고 — 목록 필터가 이 제목을 거르면 안 된다
+            "충북혁신클러스터 통합공공임대(일자리연계형 지원주택)",
+        ):
+            self.assertFalse(normalize.is_non_residential(title), title)
+
+    def test_body_only_signal(self):
+        # 제목이 "공고" 뿐이어도 본문에 개찰·채용이 있으면 비주거
+        self.assertTrue(normalize.is_non_residential("2026년 하반기 공고", "상가 분양 개찰결과를 안내합니다"))
+        self.assertFalse(normalize.is_non_residential("2026년 하반기 공고", "입주자 모집 일정을 안내합니다"))
+
+
 if __name__ == "__main__":
     unittest.main()

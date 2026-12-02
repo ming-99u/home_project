@@ -153,11 +153,14 @@ def is_recruit_notice(title: str) -> bool:
     """모집공고인지 — 게시판에는 공사 공지(공기질 측정, 채용, 시스템 점검)도 섞여 있다.
 
     모집과 무관한 공지를 상세에 올리면 보증금·자격 칸이 비고, 검색 결과만 늘어난다.
+    상가 분양·개찰결과·채용·면접심사처럼 주거와 무관한 공고는 normalize.is_non_residential 이 거른다.
     """
     text = (title or "").strip()
     if not text:
         return False
-    if "모집" in text or "입주자" in text or "공급" in text or "분양" in text:
+    if normalize.is_non_residential(text):
+        return False
+    if "모집" in text or "입주자" in text or "공급" in text:
         return True
     if "공고" in text and not any(word in text for word in ("채용", "점검", "공지")):
         return True

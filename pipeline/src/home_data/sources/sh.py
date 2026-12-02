@@ -228,6 +228,8 @@ def _complex_name(title: str) -> str:
 
 def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
+        if normalize.looks_like_script(line):
+            continue
         if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
             return line
     return title

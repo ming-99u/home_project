@@ -69,13 +69,18 @@ class GhSource:
             if not pbanc_no:
                 continue
             tds = [_text(td) for td in _TD.findall(row)]
+            title = _text(link.group("body"))
+            # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다
+            # ("모집" 없는 정상 공고가 있을 수 있어 모집공고 모양까지는 따지지 않는다)
+            if not title or normalize.is_non_residential(title):
+                continue
             dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
             status = next((td for td in tds if td in ("공고중", "접수마감", "마감", "접수중")), "")
             views = next((int(td.replace(",", "")) for td in reversed(tds) if td.replace(",", "").isdigit()), 0)
             entries.append(
                 ListEntry(
                     source_id=pbanc_no,
-                    title=_text(link.group("body")),
+                    title=title,
                     url=self.detail_url(pbanc_no, data),
                     posted_at=dates[0] if dates else None,
                     deadline=dates[1] if len(dates) > 1 else None,
@@ -219,6 +224,8 @@ def _complex_name(title: str) -> str:
 
 def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
+        if normalize.looks_like_script(line):
+            continue
         if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
             return line
     return title

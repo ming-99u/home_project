@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import unittest
@@ -118,6 +119,31 @@ class FormsTest(unittest.TestCase):
         forms = refine.refine_program(p)["guide"]["forms"]
         self.assertEqual(len(forms), 1)
         self.assertTrue(forms[0]["url"].startswith("https://"))
+
+
+class ScriptFragmentTest(unittest.TestCase):
+    """원문 JS 조각이 해설·요약에 남지 않는지 (2026-12-01 [선계약후검증]이천갈산3 건)."""
+
+    def test_schedule_drops_code_value(self):
+        p = program(extra={"supply": {"입주예정": "function goGis0(){"}, "schedule": {}})
+        guide = refine.refine_program(p)["guide"]
+        self.assertNotIn("입주예정", guide.get("schedule", {}))
+
+    def test_script_lines_never_reach_guide(self):
+        noisy = TEXT + (
+            "\n입주예정월 : \n"
+            '<script>function goGis0(){ var pop_title = "지도보기"; }</script>\n'
+            "단지 관련 이미지 정보"
+        )
+        blob = json.dumps(refine.refine_program(program(attachment_text=noisy)), ensure_ascii=False)
+        self.assertNotIn("function", blob)
+        self.assertNotIn("goGis0", blob)
+        self.assertNotIn("pop_title", blob)
+
+    def test_summary_that_is_code_is_cleared(self):
+        p = program(summary="입주예정 : function goGis0(){", attachment_text="")
+        refine.apply_refined(p, refine.refine_program(p))
+        self.assertNotIn("function", p.summary)
 
 
 if __name__ == "__main__":

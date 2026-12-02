@@ -154,6 +154,12 @@ def collect(
                     log(f"[{code}] 상세 실패 {entry.source_id}: {error}")
                 continue
             program = source.to_program(entry, detail)
+            # 소스 목록 단계에서 걸렀더라도 한 번 더 — 제목이 "공고" 뿐이고 본문에 상가·개찰·채용이
+            # 있는 글은 여기서 내린다 (첨부를 내려받기 전에 거르므로 시간도 아낀다)
+            if normalize.is_non_residential(program.name, detail.body_text):
+                if log:
+                    log(f"[{code}] 비주거 공고 건너뜀 — {entry.title[:40]}")
+                continue
             if with_text and detail.attachments:
                 from .sources.base import extract_attachments
 

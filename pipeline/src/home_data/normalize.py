@@ -37,6 +37,24 @@ PRIORITY = ("신혼희망타운", "행복주택", "국민임대", "영구임대"
 
 _WS = re.compile(r"[\s\u00a0]+")
 _TAGS = re.compile(r"<[^>]+>")
+# 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은
+# <script> 가 붙어 있고, strip_tags 는 태그만 지우므로 스크립트 내용이 본문·요약에 남는다.
+#   LH 실제 사례: <li>입주예정월 : </li><script>function goGis0(){ … }</script>
+#   → "입주예정 : function goGis0(){" 가 요약문에 그대로 실렸다 (2026-12-01 발견)
+_DROP_BLOCKS = re.compile(r"(?is)<(script|style|noscript|template)\b[^>]*>.*?</\1\s*>")
+_HTML_COMMENT = re.compile(r"(?s)<!--.*?-->")
+# 줄 하나가 코드인지 — 원문에서 잘못 잘라 온 조각을 요약·값으로 쓰지 않게
+_SCRIPT_LINE = re.compile(
+    r"(?:\bfunction\s+[A-Za-z_$][\w$]*\s*\("
+    r"|\bvar\s+[A-Za-z_$][\w$]*\s*="
+    r"|\b(?:document|window|location|console)\s*\."
+    r"|\bjavascript\s*:"
+    r"|=>"
+    r"|\b(?:alert|confirm|prompt)\s*\("
+    r"|\bgetElementById\s*\()"
+)
+# 코드 조각의 흔적 — 위 패턴이 안 걸리는 대입문·괄호 덩어리도 요약이 되지 않게
+_CODE_CHARS = re.compile(r"[{};]")
 _DATE = re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
 _PERIOD = re.compile(
     r"(?:접수|신청)\s*(?:기간|일정)?\s*[:：]?\s*"
@@ -106,10 +124,25 @@ def clean(value: object) -> str:
     return _WS.sub(" ", str(value)).strip()
 
 
+def looks_like_script(value: object) -> bool:
+    """원문 JS/HTML 조각이 섞인 문자열인지 — 요약·해설 값으로 쓰기 전에 거른다."""
+    text = clean(value)
+    if not text:
+        return False
+    if _SCRIPT_LINE.search(text):
+        return True
+    # `a = (b / 2) - (c / 2);` 처럼 함수 이름 없이 남은 코드 줄도 있다
+    if len(text) >= 24 and len(_CODE_CHARS.findall(text)) >= 2:
+        return True
+    return False
+
+
 def strip_tags(value: object) -> str:
     if value is None:
         return ""
-    text = re.sub(r"(?i)<br\s*/?>", "\n", str(value))
+    text = _DROP_BLOCKS.sub(" ", str(value))
+    text = _HTML_COMMENT.sub(" ", text)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</(p|li|tr|div|h[1-6]|td|th)\s*>", "\n", text)
     text = _TAGS.sub("", text)
     text = html.unescape(text).replace("\u00a0", " ")
@@ -287,6 +320,65 @@ def split_sentences(text: str, limit: int = 3) -> list[str]:
         if len(lines) >= limit:
             break
     return lines
+
+
+# ── 주거(공공임대 입주) 공고인지 ──────────────────────────────
+# 공사 게시판에는 입주자 모집 말고도 상가·점포 분양, 개찰·낙찰 결과, 직원 채용·면접심사
+# 공고가 같이 올라온다. 그런 공고는 보증금·자격 칸을 채울 수 없고, 검색 결과만 늘린다.
+#   실제 사례(2026-12-01 home_programs):
+#     "마곡엠밸리 17단지 내 상가(1차수) 분양 개찰결과 및 계약체결 안내"
+#     "2027년 관악동작주거안심종합센터 희망돌보미 면접심사 공고"
+# 반대로 정상 주거 공고를 걸러서는 안 된다 — 상가주택 매입임대, 철거민 대상 모집,
+# 선계약후검증, 예비입주자, 정정공고, 안심주택, 토지임대부 사회주택은 모두 주거 공고다.
+HOUSING_MARKERS: tuple[str, ...] = (
+    "입주자", "입주민", "예비입주자", "입주자격", "임대주택", "공공임대", "공공주택",
+    "행복주택", "국민임대", "영구임대", "매입임대", "전세임대", "신혼희망타운",
+    "안심주택", "고령자복지주택", "통합공공임대", "사회주택", "든든전세", "주거안심",
+    "잔여세대", "선계약", "당첨자", "주택", "임대", "분양전환",
+)
+# 제목에 있으면 주거 공고가 아닌 것으로 확정 — 주거 공고 제목에는 거의 나오지 않는 말
+NON_HOUSING_DECISIVE: tuple[str, ...] = (
+    "상가", "점포", "근린생활시설", "근생시설", "상업시설", "업무시설",
+    "개찰", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
+    "채용", "구인", "응시", "면접", "돌보미", "인력모집", "직원모집", "근로자모집",
+)
+# 본문까지 볼 때 쓰는 신호 — 제목이 "공고" 뿐인 상가 분양·채용 글을 잡는다
+NON_HOUSING_BODY: tuple[str, ...] = (
+    "개찰결과", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
+    "채용", "구인", "응시", "면접심사", "돌보미", "인력모집",
+)
+# 주거 표시가 없을 때만 비주거로 보는 말 — "토지임대부 사회주택" 같은 주거 공고가 있다
+NON_HOUSING_CONDITIONAL: tuple[str, ...] = (
+    "토지분양", "대지", "임야", "주차장", "옥외광고", "광고물", "창고", "공장용지",
+    "용역", "보상", "청소", "경비", "시설공사", "공사발주",
+)
+# 상가가 붙어 있어도 주거 공고인 말 — 판단 전에 "주택"으로 바꿔 둔다
+_HOUSING_EXEMPT = re.compile(r"상가\s*주택|주상복합|상가·주택|상가/주택")
+
+
+def is_non_residential(title: object, body: object = "") -> bool:
+    """공공임대 입주와 무관한 공고(상가 분양·개찰·채용 등)인지.
+
+    제목으로 판단하고, 제목이 애매할 때만 본문 앞부분을 함께 본다. 모르면 False(거르지 않음) —
+    잘못 거르는 것보다 한 건 더 남기는 편이 낫다.
+    """
+    head = clean(title)
+    if not head:
+        return False
+    head = _HOUSING_EXEMPT.sub("주택", head)
+    if any(word in head for word in NON_HOUSING_DECISIVE):
+        return True
+    has_housing = any(word in head for word in HOUSING_MARKERS)
+    if any(word in head for word in NON_HOUSING_CONDITIONAL):
+        return not has_housing
+    if has_housing:
+        return False
+    # 제목에 단서가 없을 때 — 본문에도 주거 표시가 없고 확정 신호만 있어야 비주거다
+    #   (주거 공고 본문에는 "채용"처럼 걸리는 말이 섞일 수 있어 본문 하나로는 거르지 않는다)
+    tail = clean(body)[:4000]
+    if not tail or any(word in tail for word in HOUSING_MARKERS):
+        return False
+    return any(word in tail for word in NON_HOUSING_BODY)
 
 
 def unique(items: Iterable[str]) -> list[str]:
