@@ -102,7 +102,7 @@ interface PostData {
   지원대상?: string;
   신청방법?: string;
   마감일?: string;
-  /** home_programs.application_end — D-day 계산용 */
+  /** home_programs.apply_end — D-day 계산용 */
   신청마감일?: string;
   /** 공고 원문(출처 사이트) 주소 */
   공식URL?: string;
@@ -180,7 +180,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         지원대상: program.target ?? undefined,
         신청방법: program.apply_method ?? undefined,
         마감일: program.deadline ?? undefined,
-        신청마감일: program.application_end ?? undefined,
+        신청마감일: program.apply_end ?? undefined,
         공식URL: program.url ?? undefined,
         신청URL: extractApplyUrl(program.apply_method, program.url) ?? undefined,
         신청방식: applyMode(program.apply_method),

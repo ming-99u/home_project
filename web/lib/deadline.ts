@@ -6,7 +6,7 @@
 const DATE_RE = /(\d{4})[-.](\d{1,2})[-.](\d{1,2})/g;
 
 /**
- * 마감 날짜(YYYY-MM-DD). application_end 가 있으면 그 값, 없으면 마감 문구의 마지막 날짜.
+ * 마감 날짜(YYYY-MM-DD). apply_end 가 있으면 그 값, 없으면 마감 문구의 마지막 날짜.
  *   "2026-11-02 ~ 2026-11-22" → "2026-11-22", "상시" → null
  */
 export function deadlineEnd(applicationEnd?: string | null, deadlineText?: string | null): string | null {
