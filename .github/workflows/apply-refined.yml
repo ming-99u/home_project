@@ -1,0 +1,40 @@
+name: 가공 결과 반영 (refined.json → Supabase)
+
+# refine.yml 이 만든 artifact(home-refined)를 받아 DB 에 반영한다.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "refine.yml 실행 번호 (비우면 최근 성공 실행)"
+        default: ""
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pypdf olefile
+
+      - name: refined.json 내려받기
+        uses: actions/download-artifact@v4
+        with:
+          name: home-refined
+          path: pipeline/data
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: ${{ github.event.inputs.run_id || '' }}
+
+      - name: 반영
+        env:
+          PYTHONPATH: src
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        # 하루 새 글 상한(기본 30)은 여기에도 그대로 걸린다 — 오늘 이미 30건을 넣었으면 이 실행은 갱신만 한다.
+        # 반영 뒤에는 마감일 지난 글이 status='expired' 로 내려간다.
+        run: python -m home_data apply-refined --in data/refined.json

@@ -1,0 +1,40 @@
+name: 다시 가공 (스냅샷 → refined.json)
+
+# 규칙(refine.py)이나 기준이 바뀌었을 때 스냅샷 전체를 다시 가공해 artifact 로 남긴다.
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: "최대 공고 수"
+        default: "200"
+
+jobs:
+  refine:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: pipeline
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pypdf olefile
+
+      - name: 최근 스냅샷 받기 (없으면 지금 수집)
+        env:
+          PYTHONPATH: src
+        run: |
+          python -m home_data collect --source all --limit "${{ github.event.inputs.limit || '200' }}" --no-text --out data/programs.json
+
+      - name: 다시 가공
+        env:
+          PYTHONPATH: src
+        run: python -m home_data refine --in data/programs.json --out data/refined.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: home-refined
+          path: pipeline/data/refined.json
+          retention-days: 14
