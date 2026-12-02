@@ -109,12 +109,14 @@ export function footerRegionLinks(
   const fallback = ["서울", "경기", "부산", "인천", "대구", "대전", "광주", "제주"];
   const entries = byRegion && Object.keys(byRegion).length ? Object.entries(byRegion) : null;
   if (!entries) return fallback.map((name) => ({ name, key: name }));
-  return entries
+  const rows = entries
     .map(([name, count]) => ({ key: normalizeSido(name), count }))
     .filter((row): row is { key: string; count: number } => Boolean(row.key) && SIDO_LIST.includes(row.key as string) && row.count > 0)
     .sort((a, b) => b.count - a.count)
     .slice(0, limit)
     .map((row) => ({ name: row.key, key: row.key }));
+  // 통계에 전국 공고만 있어 링크가 하나도 안 남으면 빈 바닥글 대신 고정 목록을 쓴다
+  return rows.length ? rows : fallback.map((name) => ({ name, key: name }));
 }
 
 /** 공사(공급 주체) — 카드·필터·상세가 같은 표기를 쓴다 */
