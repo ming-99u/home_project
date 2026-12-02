@@ -9,7 +9,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { convertRent, formatKrw, maxMonthlyCut, type ConversionMode } from "@/lib/rental-calc";
+import { convertRent, formatKrw, depositToRemoveRent, type ConversionMode } from "@/lib/rental-calc";
 import type { DepositRules } from "@/lib/calc-rules";
 import type { DepositInitial } from "@/lib/calc-params";
 import type { ProgramRecord } from "@/lib/db";
@@ -56,7 +56,8 @@ export default function DepositClient({
 
   const depositNum = toNum(deposit);
   const monthlyNum = toNum(monthly);
-  const cut = maxMonthlyCut(depositNum, monthlyNum, parseFloat(rate.replace(",", ".")) || 0);
+  // 월세를 0으로 만드는 데 필요한 보증금 — 월세 인하액(maxMonthlyCut)이 아니다
+  const zeroRentDeposit = depositToRemoveRent(monthlyNum, parseFloat(rate.replace(",", ".")) || 0);
   const valid = depositNum > 0 && monthlyNum >= 0 && toNum(move) > 0 && (parseFloat(rate.replace(",", ".")) || 0) > 0;
 
   const savingNow = result.yearlySaving > 0;
@@ -171,10 +172,12 @@ export default function DepositClient({
             </Text>
           </div>
           {result.invalid && <Banner status="warning" title="참고" description={result.invalid} className="mt-3" />}
-          <Text as="p" size="sm" color="secondary" className="mt-3">
-            지금 조건에서 월세를 없앨 수 있는 보증금은 약 {formatKrw(cut)} 이에요(같은 이율 기준).
-            실제 전환 가능 금액은 공고문의 한도와 공사 기준을 따릅니다.
-          </Text>
+          {zeroRentDeposit !== null && (
+            <Text as="p" size="sm" color="secondary" className="mt-3">
+              지금 월세 {formatKrw(monthlyNum)}을 없애려면 보증금을 약 {formatKrw(zeroRentDeposit)}까지 올려야 해요(같은 이율 기준).
+              실제 전환 가능 금액은 공고문의 한도와 공사 기준을 따릅니다.
+            </Text>
+          )}
         </Card>
       )}
 

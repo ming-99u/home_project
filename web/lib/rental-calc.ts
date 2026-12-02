@@ -97,6 +97,23 @@ export function convertRent(input: ConversionInput): ConversionResult {
   };
 }
 
+/**
+ * 월세를 0원으로 만드는 데 필요한 보증금 (보증금 → 월세 전환 기준).
+ *
+ *   월세 × 12 ÷ (이율/100) = 필요한 보증금
+ *   예) 월 15만원 · 3.5% → 150,000 × 12 ÷ 0.035 = 51,428,571 → 5,143만원
+ *
+ * 화면이 "월세를 없애려면 보증금이 얼마" 를 물을 때 쓴다. 예전에는 이 자리에
+ * maxMonthlyCut(월세 인하액)을 넣어 "약 15만원"처럼 월세가 보증금으로 나왔다(2026-12-02 수정).
+ * 이율이 0이거나 월세가 0이면 계산할 수 없으므로 null.
+ */
+export function depositToRemoveRent(monthly: number, rate: number): number | null {
+  const m = Math.max(0, Math.round(monthly || 0));
+  const r = Math.max(0, Number(rate) || 0);
+  if (!r || m <= 0) return null;
+  return roundToManwon((m * 12 * 100) / r);
+}
+
 /** 전환 가능한 최대 금액 (보증금을 월세로) — 공고의 전환 한도가 없을 때 참고용 */
 export function maxMonthlyCut(deposit: number, monthly: number, rate: number): number {
   const r = Math.max(0, Number(rate) || 0);
