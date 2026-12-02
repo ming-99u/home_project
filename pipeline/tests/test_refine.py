@@ -104,6 +104,35 @@ class DocumentsTest(unittest.TestCase):
         docs = refine.refine_program(program())["guide"]["documents"]
         joined = " ".join(docs)
         self.assertIn("주민등록등본", joined)
+        self.assertIn("가족관계증명서", joined)
+
+    def test_documents_table_row(self):
+        """표로 된 서류 목록(| 로 이어진 줄)도 준비서류로 뽑는다 — 2026-12-02 보강."""
+        table = (
+            "[공고문.pdf]\n"
+            "제출서류 | 주민등록등본, 가족관계증명서\n"
+            "| 신분증 | 소득증빙서류 |\n"
+        )
+        docs = refine.refine_program(program(attachment_text=table))["guide"]["documents"]
+        joined = " ".join(docs)
+        for name in ("주민등록등본", "가족관계증명서", "신분증", "소득증빙서류"):
+            self.assertIn(name, joined)
+
+    def test_documents_heading_same_line(self):
+        """'제출서류: A, B' 처럼 머리말과 서류가 한 줄에 있어도 빠뜨리지 않는다."""
+        docs = refine.refine_program(
+            program(attachment_text="[공고문.pdf]\n제출서류: 주민등록등본, 혼인관계증명서, 청약통장 사본\n")
+        )["guide"]["documents"]
+        joined = " ".join(docs)
+        for name in ("주민등록등본", "혼인관계증명서", "청약통장 사본"):
+            self.assertIn(name, joined)
+
+    def test_documents_skip_sentences(self):
+        """설명문은 서류로 올리지 않는다."""
+        docs = refine.refine_program(
+            program(attachment_text="[공고문.pdf]\n제출서류를 기한 안에 내지 않으면 당첨이 취소됩니다.\n")
+        )["guide"].get("documents", [])
+        self.assertEqual(docs, [])
 
     def test_checklist(self):
         items = refine.refine_program(program())["guide"]["checklist"]

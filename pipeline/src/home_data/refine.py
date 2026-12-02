@@ -85,6 +85,11 @@ def _first_match(text: str, pattern: str, *, limit: int = 160) -> str:
 def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
     """임대보증금·월임대료 범위와 전환 조건."""
     out: dict[str, str] = {}
+    # 화면 값이 비었을 때만 — 공고문에 한 줄로 적힌 '임대보증금 …원'을 보탠다 (범위·표 값은 건드리지 않는다)
+    if not (program.deposit_min and program.deposit_max):
+        single = _first_match(text, r"임대\s*보증금\s*[:：]?\s*(\d[\d,]*\s*(?:억\s*)?[\d,]*\s*만?\s*원)", limit=40)
+        if single:
+            out["deposit"] = _clean(single)
     if program.deposit_min and program.deposit_max:
         from .sources.base import krw_text
 
@@ -167,6 +172,45 @@ DOCUMENT_KEYWORDS = (
 )
 
 
+_DOC_HEADING = re.compile(r"^(?:제출서류|구비서류|첨부서류|준비서류)\s*[:：|]?\s*")
+_DOC_SPLIT = re.compile(r"[,、·/|]|\s{2,}")
+
+# 서류 이름으로 끝나는 말 — 표·문장에서 서류 항목만 골라내는 기준
+_DOC_SUFFIX = (
+    "증명서", "확인서", "등본", "초본", "사본", "신분증", "계약서", "동의서", "서약서",
+    "통장", "진단서", "증명", "내역서", "영수증", "확인원", "사실증명", "가입확인서",
+)
+
+
+def looks_like_doc(line: str) -> bool:
+    """서류 목록 한 칸으로 쓸 수 있는 짧은 말인지 — 설명문·표 머리글은 뺀다."""
+    plain = _strip_bullet(line).strip(" .·-")
+    if not (2 <= len(plain) <= 40):
+        return False
+    if any(end in plain for end in ("다.", "요.", "경우", "때문", "합니다", "입니다", "제출하")):
+        return False
+    if plain.endswith(_DOC_SUFFIX):
+        return True
+    return len(plain) <= 30 and any(keyword in plain for keyword in DOCUMENT_KEYWORDS)
+
+
+def _doc_items(line: str) -> list[str]:
+    """한 줄에서 서류 항목을 꺼낸다.
+
+    공고문은 서류를 표로 주기도 하고("제출서류 | 주민등록등본, 신분증"), 한 줄에 쉼표로
+    몰아 주기도 한다("제출서류: 주민등록등본, 가족관계증명서"). 예전에는 '|' 가 있는 줄을
+    통째로 버려서 표로 된 공고문의 준비서류가 비었다 — 칸·쉼표로 나눠 서류만 남긴다.
+    """
+    plain = _strip_bullet(line)
+    plain = _DOC_HEADING.sub("", plain)
+    items: list[str] = []
+    for part in _DOC_SPLIT.split(plain):
+        candidate = part.strip().strip(" .·-")
+        if looks_like_doc(candidate):
+            items.append(candidate[:60])
+    return items
+
+
 def documents(text: str) -> list[str]:
     """제출서류 — '제출서류' 머리말 아래 목록을 먼저 보고, 없으면 서류 이름만 짧게 뽑는다.
 
@@ -176,38 +220,29 @@ def documents(text: str) -> list[str]:
     lines = _lines(text)
     found: list[str] = []
 
-    def looks_like_doc(line: str) -> bool:
-        plain = _strip_bullet(line)
-        if not (2 <= len(plain) <= 40):
-            return False
-        if any(end in plain for end in ("다.", "요.", "경우", "때문", "합니다", "입니다")) or "|" in plain:
-            return False
-        doc_suffix = ("증명서", "확인서", "등본", "초본", "사본", "신분증", "계약서", "동의서", "서약서", "통장", "진단서", "증명")
-        if plain.endswith(doc_suffix):
-            return True
-        return len(plain) <= 30 and any(keyword in plain for keyword in DOCUMENT_KEYWORDS)
+    def add(items: list[str]) -> None:
+        for item in items:
+            if item not in found:
+                found.append(item)
 
-    # 1) '제출서류' 머리말 아래 20줄
+    # 1) '제출서류' 머리말 — 같은 줄에 이어 적힌 서류 + 아래 20줄
     for index, line in enumerate(lines):
         plain = _strip_bullet(line)
-        if plain.startswith("제출서류") or plain.startswith("구비서류"):
+        if plain.startswith(("제출서류", "구비서류", "첨부서류", "준비서류")):
+            add(_doc_items(line))
             for candidate in lines[index + 1: index + 21]:
-                if looks_like_doc(candidate):
-                    item = _strip_bullet(candidate)[:60]
-                    if item not in found:
-                        found.append(item)
+                add(_doc_items(candidate))
+                if len(found) >= 10:
+                    break
             if found:
                 return found[:10]
 
     # 2) 머리말이 없으면 서류 이름이 들어간 짧은 줄
     for line in lines:
-        if looks_like_doc(line):
-            item = _strip_bullet(line)[:60]
-            if item not in found:
-                found.append(item)
+        add(_doc_items(line))
         if len(found) >= 10:
             break
-    return found
+    return found[:10]
 
 
 def mistakes(text: str) -> list[str]:

@@ -11,6 +11,10 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { convertRent, formatKrw, maxMonthlyCut, type ConversionMode } from "@/lib/rental-calc";
 import type { DepositRules } from "@/lib/calc-rules";
+import type { DepositInitial } from "@/lib/calc-params";
+import type { ProgramRecord } from "@/lib/db";
+import { CATEGORIES } from "@/lib/constants";
+import CalcRelatedPrograms from "@/components/CalcRelatedPrograms";
 
 const comma = (raw: string) => {
   const v = raw.replace(/[^0-9]/g, "");
@@ -18,13 +22,24 @@ const comma = (raw: string) => {
 };
 const toNum = (s: string) => Number((s || "0").replace(/[^0-9]/g, "")) || 0;
 
-export default function DepositClient({ rules }: { rules: DepositRules }) {
-  const [deposit, setDeposit] = useState("190,000,000");
-  const [monthly, setMonthly] = useState("150,000");
-  const [move, setMove] = useState("10,000,000");
-  const [rate, setRate] = useState(String(rules.defaultRateToMonthly));
-  const [limit, setLimit] = useState("");
-  const [mode, setMode] = useState<ConversionMode>("toMonthly");
+export default function DepositClient({
+  rules,
+  initial,
+  related,
+}: {
+  rules: DepositRules;
+  initial: DepositInitial;
+  related: Record<string, ProgramRecord[]>;
+}) {
+  // 주소에 값이 실려 오면 그 값으로 시작한다 (lib/calc-params.ts 가 모양을 검사한다)
+  const [deposit, setDeposit] = useState(initial.deposit ?? "190,000,000");
+  const [monthly, setMonthly] = useState(initial.monthly ?? "150,000");
+  const [move, setMove] = useState(initial.move ?? "10,000,000");
+  const [rate, setRate] = useState(initial.rate ?? String(rules.defaultRateToMonthly));
+  const [limit, setLimit] = useState(initial.limit ?? "");
+  const [mode, setMode] = useState<ConversionMode>(initial.mode ?? "toMonthly");
+  // 결과 아래에 보여 줄 공고의 유형 — 주소의 cat 으로도 고를 수 있다
+  const [category, setCategory] = useState(initial.category ?? "");
 
   const result = useMemo(
     () =>
@@ -162,6 +177,17 @@ export default function DepositClient({ rules }: { rules: DepositRules }) {
           </Text>
         </Card>
       )}
+
+      <CalcRelatedPrograms
+        groups={related}
+        categories={category ? [category] : [...CATEGORIES]}
+        limit={5}
+        picker={{
+          value: category,
+          options: [{ value: "", label: "전체" }, ...CATEGORIES.map((c) => ({ value: c, label: c }))],
+          onChange: setCategory,
+        }}
+      />
 
       <Card elevation="low" className="mt-6 p-5">
         <Heading level={2} className="text-base">이렇게 계산했어요</Heading>

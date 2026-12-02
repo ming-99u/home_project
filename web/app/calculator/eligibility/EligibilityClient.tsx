@@ -11,6 +11,9 @@ import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { checkEligibility, formatKrw, incomeLimit, type EligibilityCheck } from "@/lib/rental-calc";
 import type { EligibilityRules } from "@/lib/calc-rules";
+import type { EligibilityInitial } from "@/lib/calc-params";
+import type { ProgramRecord } from "@/lib/db";
+import CalcRelatedPrograms from "@/components/CalcRelatedPrograms";
 
 const comma = (raw: string) => {
   const v = raw.replace(/[^0-9]/g, "");
@@ -18,17 +21,31 @@ const comma = (raw: string) => {
 };
 const toNum = (s: string) => Number((s || "0").replace(/[^0-9]/g, "")) || 0;
 
-export default function EligibilityClient({ rules }: { rules: EligibilityRules }) {
-  const [household, setHousehold] = useState("2");
-  const [income, setIncome] = useState("4,500,000");
-  const [asset, setAsset] = useState("150,000,000");
-  const [vehicle, setVehicle] = useState("0");
+export default function EligibilityClient({
+  rules,
+  initial,
+  related,
+}: {
+  rules: EligibilityRules;
+  initial: EligibilityInitial;
+  related: Record<string, ProgramRecord[]>;
+}) {
+  // 주소에 값이 실려 오면 그 값으로 시작한다 (lib/calc-params.ts 가 모양을 검사한다)
+  const [household, setHousehold] = useState(initial.household ?? "2");
+  const [income, setIncome] = useState(initial.income ?? "4,500,000");
+  const [asset, setAsset] = useState(initial.asset ?? "150,000,000");
+  const [vehicle, setVehicle] = useState(initial.vehicle ?? "0");
 
   const results: EligibilityCheck[] = useMemo(() => {
     const input = { household: Number(household) || 1, income: toNum(income), asset: toNum(asset), vehicle: toNum(vehicle) };
     return rules.rules.map((rule) => checkEligibility(rule, input, rules));
   }, [household, income, asset, vehicle, rules]);
   const anyEligible = results.some((r) => r.eligible);
+  // 결과 아래에 보여 줄 공고의 유형 — 지금 '가능'으로 나온 유형만 (주소의 cat 이 있으면 그 유형만)
+  const eligibleCategories = Array.from(
+    new Set(results.filter((r) => r.eligible).map((r) => r.rule.label.split(" · ")[0]))
+  );
+  const relatedCategories = initial.category ? [initial.category] : eligibleCategories;
   const hh = Math.max(1, Math.min(7, Math.round(Number(household) || 1)));
   const base100 = incomeLimit(hh, 100, rules);
 
@@ -108,6 +125,8 @@ export default function EligibilityClient({ rules }: { rules: EligibilityRules }
           </Card>
         ))}
       </div>
+
+      <CalcRelatedPrograms groups={related} categories={relatedCategories} limit={5} />
 
       <Card elevation="low" className="mt-6 p-5">
         <Heading level={2} className="text-base">기준을 확인한 공고</Heading>

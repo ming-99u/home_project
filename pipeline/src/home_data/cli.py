@@ -11,6 +11,7 @@
   python -m home_data apply-refined --in ../web/data/programs.json            # SUPABASE 키 필요
   python -m home_data apply-refined --in ../web/data/programs.json --dry-run  # 키 없이 확인
   python -m home_data apply-refined --in ../web/data/programs.json --max-new 30  # 하루 신규 상한(기본 30)
+  python -m home_data apply-refined --in ../web/data/programs.json --no-indexnow  # 검색엔진 알림 생략
 
   계산기 기준값(전환이율·도시근로자 소득표·자산 한도 → home_calc_rules):
   python -m home_data rules --dry-run          # 무엇이 들어갈지만 본다
@@ -20,6 +21,7 @@
 환경변수
   SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY   — DB 반영에만 쓴다
   DATA_GO_KR_API_KEY                          — 공공데이터포털 분양임대공고문 API(교차 확인용)
+  INDEXNOW_KEY · INDEXNOW_SITE_URL            — 검색엔진 알림(기본값 있음, 보통 비워 둔다)
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import attachments, calc_rules, pipeline
+from . import attachments, calc_rules, indexnow, pipeline
 from .sources import SOURCES, list_sources
 from .supabase import Supabase, SupabaseError
 
@@ -107,9 +109,15 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
     if db is None and not args.dry_run:
         print("SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY 가 없습니다 — --dry-run 으로 확인만 하세요", file=sys.stderr)
         return 2
+    applied: list[dict] = []
     try:
         counts = pipeline.apply_rows(
-            rows, db, dry_run=args.dry_run, max_new=args.max_new, close_expired=not args.no_close
+            rows,
+            db,
+            dry_run=args.dry_run,
+            max_new=args.max_new,
+            close_expired=not args.no_close,
+            applied=applied,
         )
     except SupabaseError as error:
         print(f"DB 반영 실패: {error}", file=sys.stderr)
@@ -123,6 +131,13 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
             print(f"  계산기 기준값 {len(synced)}건 반영(home_calc_rules) — {', '.join(item['slug'] for item in synced)}")
         except (calc_rules.CalcRulesError, SupabaseError) as error:
             print(f"  계산기 기준값은 건너뜀 — {error}", file=sys.stderr)
+    if not args.dry_run and not args.no_indexnow:
+        # 새 글·갱신 글의 주소를 검색엔진에 알린다 — 실패해도 반영 결과는 그대로 둔다
+        result = indexnow.submit(indexnow.program_urls(applied))
+        if result.get("error"):
+            print(f"  IndexNow 알림 건너뜀 — {result['error']}", file=sys.stderr)
+        else:
+            print(f"  IndexNow 알림 {result['submitted']}건 (HTTP {result['status']})")
     if counts.get("skipped"):
         print(f"  상한(--max-new {args.max_new})을 넘어 오늘 넣지 않은 새 글 {counts['skipped']}건 — 내일 수집에서 다시 시도된다")
     return 0
@@ -198,6 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     apply.add_argument("--no-close", action="store_true", help="마감일 지난 글 내리기를 건너뛴다")
     apply.add_argument("--no-rules", action="store_true", help="계산기 기준값(home_calc_rules) 반영을 건너뛴다")
+    apply.add_argument("--no-indexnow", action="store_true", help="검색엔진(IndexNow) 알림을 건너뛴다")
     apply.set_defaults(func=cmd_apply_refined)
 
     rules = sub.add_parser("rules", help="계산기 기준값(web/data/calc-rules.json)을 home_calc_rules 에 반영")

@@ -37,4 +37,6 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         # 하루 새 글 상한(기본 30)은 여기에도 그대로 걸린다 — 오늘 이미 30건을 넣었으면 이 실행은 갱신만 한다.
         # 반영 뒤에는 마감일 지난 글이 status='expired' 로 내려간다.
+        # 반영이 끝나면 새 글·갱신 글 주소를 IndexNow(검색엔진)로 보낸다 — 실패해도 반영 결과는 그대로 둔다.
+        # 키·주소는 기본값이 있고, 바꿀 때만 INDEXNOW_KEY · INDEXNOW_SITE_URL 을 Secrets 로 넣는다.
         run: python -m home_data apply-refined --in data/refined.json

@@ -28,7 +28,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import AdGate from "@/components/AdGate";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
-import { findProgramForDetail, isExpired } from "@/lib/db";
+import { findProgramForDetail, isExpired, listOpenProgramsByCategory } from "@/lib/db";
 import { resolveDetailBlocks } from "@/lib/detail-blocks";
 import { downloadPath, otherForms, parseFormIndex, pickForm } from "@/lib/form-download";
 import { agencyLabel, contactText, sourceLabel } from "@/lib/program-contact";
@@ -140,6 +140,18 @@ export default async function FormDownloadPage({
   const docs = detail.docs.slice(0, 6);
   const pitfalls = detail.pitfalls.slice(0, 3);
   const summary = clip(program.summary, 400);
+  // 같은 유형의 모집 중 공고 — 파일을 받은 사람이 다음 후보로 바로 갈 수 있게 (같은 지역을 먼저)
+  const sameType = program.category
+    ? Object.values(await listOpenProgramsByCategory([program.category], 5).catch(() => ({})))
+        .flat()
+        .filter((candidate) => candidate.fields.슬러그 && candidate.fields.슬러그 !== postSlug)
+        .sort((a, b) => {
+          const mine = a.fields.시도 === program.region ? 0 : 1;
+          const other = b.fields.시도 === program.region ? 0 : 1;
+          return mine - other;
+        })
+        .slice(0, 4)
+    : [];
 
   const facts: { label: string; value: string }[] = [
     { label: "자료", value: program.name },
@@ -288,6 +300,34 @@ export default async function FormDownloadPage({
                     에서 볼 수 있어요.
                   </p>
                 )}
+              </Card>
+            )}
+
+            {sameType.length > 0 && (
+              <Card elevation="low" padding={6}>
+                <Heading level={2}>같은 유형의 다른 공고</Heading>
+                <p className="mt-1 text-[13.5px] text-[var(--text-subtle)]">
+                  {program.category} 모집 중인 공고예요. 서식만 보고 끝내지 말고 조건이 맞는 공고를 함께 확인해 보세요.
+                </p>
+                <ul className="mt-3 divide-y divide-[var(--border)]">
+                  {sameType.map((candidate) => {
+                    const candidateSlug = candidate.fields.슬러그 as string;
+                    const where = [candidate.fields.시도, candidate.fields.시군구].filter(Boolean).join(" ");
+                    return (
+                      <li key={candidateSlug} className="py-3">
+                        <Link
+                          href={`/post/${encodeURIComponent(candidateSlug)}`}
+                          className="text-sm font-medium leading-snug text-[var(--accent-dark)] underline underline-offset-2"
+                        >
+                          {candidate.fields.사업명}
+                        </Link>
+                        <p className="mt-1 text-[13px] text-[var(--text-subtle)]">
+                          {[where, plainText(candidate.fields.지원금액)].filter(Boolean).join(" · ")}
+                        </p>
+                      </li>
+                    );
+                  })}
+                </ul>
               </Card>
             )}
 

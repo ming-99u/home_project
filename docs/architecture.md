@@ -18,7 +18,8 @@ web/  (Next.js + Supabase)
    / · /latest · /category/[slug] · /region/[sido]   목록·필터
    /post/[slug]                                      상세 + 임대조건·자격·일정·함정·서류
    /post/[slug]/download                             공식 문서 다운로드 안내
-   /calculator/deposit · /calculator/eligibility      계산기 2종
+   /calculator/deposit · /calculator/eligibility      계산기 2종 (주소 파라미터로 조건 프리필)
+   /compare · /compare/[slug]                        유형 비교 글 3편
    /community                                        청약 팁·경험 / 건의·제보
 ```
 
@@ -90,3 +91,14 @@ web/  (Next.js + Supabase)
 - 광고는 `lib/ad-policy.ts` 가 정합니다 — 목록·상세·다운로드 페이지에만, 얇은 목록(건수 적음)에는 광고를 걸지 않습니다.
 - 회원·찜·게시판 개인정보는 RLS 로 보호하고, 쓰기는 서버(service_role)만 합니다.
 - 공사 사이트의 첨부를 우리 서버에 복제하지 않고 **파일 주소로 보냅니다**. 공고문 최신 판은 항상 공사 원문에 있습니다.
+
+## 5. 유입 자산 — 비교 글·계산기·IndexNow
+
+- **비교 글** (`/compare`) — 행복주택 vs 국민임대, 국민임대 vs 영구임대, 전세임대 vs 매입임대.
+  글은 `web/lib/compare-content.ts` 한 곳에 있고, 사이트맵·llms.txt·구조화 데이터(Article·FAQPage)가 같은 목록을 읽는다.
+- **계산기 파라미터** — `/calculator/deposit?deposit=200000000&monthly=150000&move=10000000&rate=3.5`,
+  `/calculator/eligibility?household=2&income=4500000&asset=150000000&vehicle=0`. 값 검사는 `web/lib/calc-params.ts`.
+  계산기 페이지에는 `WebApplication`+`FAQPage` 구조화 데이터와 정적 기준표(환산표·소득표)를 서버 HTML 로 넣는다.
+- **IndexNow** — `apply-refined` 가 끝나면 반영된 글의 `/post/{slug}`(서식이 있으면 `/download?i=0`)를
+  `https://api.indexnow.org/indexnow` 로 보낸다(`pipeline/src/home_data/indexnow.py`).
+  소유 확인 파일은 `web/public/{INDEXNOW_KEY}.txt` 이고, 키는 비밀이 아니다.
