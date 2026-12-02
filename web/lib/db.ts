@@ -384,6 +384,44 @@ export async function listOpenProgramsByCategories(
 }
 
 /**
+ * 계산기 결과 아래 "지금 모집 중인 공고" — 유형별로 나눠 돌려준다.
+ *
+ * 한 번의 조회로 여러 유형을 받아 화면에서 유형별로 자른다 (계산기 화면마다 조회를 여러 번 하지 않게).
+ * 마감이 지난 글·마감 문구가 지난 글은 빼고, 마감 임박 순(상시는 뒤)으로 고른다.
+ *
+ * 자격 체크기는 입력에 따라 통과한 유형이 달라지므로, 유형별 목록을 미리 받아 두고
+ * 화면에서 지금 통과한 유형만 골라 보여 준다.
+ */
+export async function listOpenProgramsByCategory(
+  categories: string[],
+  perCategory = 3
+): Promise<Record<string, ProgramRecord[]>> {
+  const cats = categories.filter(Boolean);
+  if (!cats.length) return {};
+  const { data, error } = await publicDb()
+    .from("home_programs")
+    .select(`${PROGRAM_LIST_COLUMNS},apply_end`)
+    .in("category", cats)
+    .in("status", VISIBLE_STATUS)
+    .order("apply_end", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(Math.min(cats.length * perCategory * 4, 80));
+  if (error) return {};
+  const rows = (data ?? []) as unknown as (ProgramRow & { apply_end?: string | null })[];
+  const grouped: Record<string, ProgramRecord[]> = {};
+  for (const row of rows) {
+    const category = row.category ?? "";
+    if (!category || !row.slug) continue;
+    const end = deadlineEnd(row.apply_end, row.deadline);
+    if (end && daysUntil(end) < 0) continue;
+    const list = (grouped[category] ??= []);
+    if (list.length >= perCategory) continue;
+    list.push(toProgramRecord(row));
+  }
+  return grouped;
+}
+
+/**
  * 상세 페이지 하단의 "같은 지역"·"이런 지원사업도" 칸 재료를 한 번에.
  *
  * 2026-11-25 이전에는 상세 페이지 서버 렌더가 이 세 조회(같은 지역 80행 + 같은 분야 + 폴백)를

@@ -305,6 +305,7 @@ def apply_rows(
     dry_run: bool = False,
     max_new: int = 30,
     close_expired: bool = True,
+    applied: list[dict[str, Any]] | None = None,
 ) -> dict[str, int]:
     """스냅샷을 DB 에 반영한다.
 
@@ -312,6 +313,7 @@ def apply_rows(
                   새 글만 막는다 — 이미 있는 글의 갱신은 몇 건이든 그대로 반영한다.
     close_expired: 반영이 끝나면 마감일 지난 글을 status='expired' 로 내린다.
                    (수집이 매일 30건뿐이라, 수집에서 밀려난 글은 마감이 지나도 목록에 남는다)
+    applied      : 넣으면 실제로 반영된 행을 여기에 모은다 — IndexNow 로 알릴 주소를 만들 때 쓴다.
     """
     counts = {"uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0}
     for row in rows:
@@ -329,6 +331,8 @@ def apply_rows(
             # 하루 상한을 넘은 새 글 — 넣지 않았으니 해설도 반영하지 않는다
             counts["skipped"] += 1
             continue
+        if applied is not None:
+            applied.append(row)
         if upserted == "inserted":
             counts["inserted"] += 1
         try:

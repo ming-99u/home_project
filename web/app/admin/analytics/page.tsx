@@ -79,10 +79,11 @@ function Bars({ rows }: { rows: { label: string; value: number }[] }) {
   );
 }
 
-export default async function AdminAnalyticsPage({ searchParams }: { searchParams: { fresh?: string } }) {
+export default async function AdminAnalyticsPage({ searchParams }: { searchParams: Promise<{ fresh?: string }> }) {
   const admin = await currentAdmin();
   if (!admin) redirect("/auth/login?callbackUrl=/admin/analytics");
-  const fresh = searchParams.fresh === "1";
+  // Next 16 은 searchParams 를 Promise 로 넘긴다 (빌드 타입 검사에서 요구)
+  const fresh = (await searchParams).fresh === "1";
   const [res, ads] = await Promise.all([getGaReport({ fresh }), getAdsenseReport({ fresh })]);
 
   return (

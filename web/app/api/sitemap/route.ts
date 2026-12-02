@@ -3,6 +3,7 @@ import { countVisibleProgramsByCategory, fetchProgramStats, listPublishedPosts, 
 import { isThinListing } from "@/lib/ad-policy";
 import { normalizeSido } from "@/lib/regions";
 import { SITE_URL, SIDO_LIST, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
+import { COMPARE_PAGES } from "@/lib/compare-content";
 
 // /sitemap.xml → 이 라우트 (next.config.js rewrites)
 // 15분마다 한 번만 새로 만들고 그 사이에는 만들어 둔 XML 을 그대로 보낸다 (Workers CPU 절약).
@@ -44,6 +45,17 @@ export async function GET() {
     // 후기·꿀팁 게시판 — 검색 유입 입구
     { url: `${SITE_URL}/community`, priority: "0.5", changefreq: "daily", lastmod: today },
     ...TRUST_PAGES.map((p) => ({ url: `${SITE_URL}${p.href}`, priority: "0.3", changefreq: "yearly" })),
+    // 유형 비교 — 사람과 AI 답변이 인용하는 고정 글. 계산기 2종도 함께 넣는다.
+    { url: `${SITE_URL}/compare`, priority: "0.7", changefreq: "monthly", lastmod: today },
+    ...COMPARE_PAGES.map((page) => ({
+      url: `${SITE_URL}/compare/${page.slug}`,
+      priority: "0.7",
+      changefreq: "monthly",
+      lastmod: today,
+    })),
+    { url: `${SITE_URL}/calculator`, priority: "0.6", changefreq: "monthly", lastmod: today },
+    { url: `${SITE_URL}/calculator/deposit`, priority: "0.7", changefreq: "monthly", lastmod: today },
+    { url: `${SITE_URL}/calculator/eligibility`, priority: "0.7", changefreq: "monthly", lastmod: today },
     // 유형·지역 페이지는 건수가 MIN_LISTING_ITEMS 미만이면 noindex 라 사이트맵에도 넣지 않는다
     ...CATEGORY_PAGES.filter((c) => !isThinListing(categoryCounts[c.slug] ?? 0)).map((c) => ({
       url: `${SITE_URL}/category/${c.slug}`,
