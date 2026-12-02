@@ -7,7 +7,7 @@ const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/reg
 const mod = { exports: {} };
 new Function('exports', 'require', 'module', code)(mod.exports, require, mod);
 
-const { SIDO_LIST, SIDO_ALIASES, VALID_REGIONS, REGION_OPTIONS, normalizeSido, sidoAliases, regionLabel, regionHref, AGENCIES, agencyName } = mod.exports;
+const { SIDO_LIST, SIDO_ALIASES, VALID_REGIONS, REGION_OPTIONS, normalizeSido, sidoAliases, regionLabel, regionHref, AGENCIES, agencyName, footerRegionLinks } = mod.exports;
 
 // 17개 시·도 + 전국
 assert.equal(SIDO_LIST.length, 17, '17개 시·도');
@@ -38,4 +38,15 @@ assert.deepEqual([...AGENCIES], ['LH', 'SH', 'GH']);
 assert.equal(agencyName('LH'), '한국토지주택공사');
 assert.equal(agencyName('XX'), 'XX');
 
+// ── 바닥글 "지역별" — /region/[sido] 페이지가 없는 "전국"은 링크하지 않는다 (2026-12-02) ──
+assert.equal(typeof footerRegionLinks, 'function');
+const links = footerRegionLinks({ '전국': 12, '경기': 9, '서울': 7, '부산': 3, '없는지역': 5 });
+assert.deepEqual(links.map((l) => l.key), ['경기', '서울', '부산'], '글 많은 순, 전국·모르는 지역 제외');
+for (const l of links) assert.ok(SIDO_LIST.includes(l.key), `${l.key} 는 시·도 목록에 있어야 한다`);
+const fallback = footerRegionLinks(null);
+assert.equal(fallback.length, 8);
+assert.ok(!fallback.some((l) => l.key === '전국'));
+for (const l of fallback) assert.ok(SIDO_LIST.includes(l.key));
+
 console.log('Regional key checks passed');
+

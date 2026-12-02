@@ -96,6 +96,27 @@ export function regionHref(region: string): string {
   return `/region/${encodeURIComponent(normalizeSido(region) ?? region)}`;
 }
 
+/**
+ * 바닥글 "지역별" 링크 목록 — 글 수 많은 순 최대 limit 곳.
+ *
+ * "전국"(전국공통 공고)은 /region/[sido] 페이지가 없어 404가 난다(2026-12-02 수정).
+ * SIDO_LIST 에 있는 17개 시·도만 링크한다 — 통계에 전국이 1위로 올라와도 빠진다.
+ */
+export function footerRegionLinks(
+  byRegion: Record<string, number> | null | undefined,
+  limit = 8,
+): { name: string; key: string }[] {
+  const fallback = ["서울", "경기", "부산", "인천", "대구", "대전", "광주", "제주"];
+  const entries = byRegion && Object.keys(byRegion).length ? Object.entries(byRegion) : null;
+  if (!entries) return fallback.map((name) => ({ name, key: name }));
+  return entries
+    .map(([name, count]) => ({ key: normalizeSido(name), count }))
+    .filter((row): row is { key: string; count: number } => Boolean(row.key) && SIDO_LIST.includes(row.key as string) && row.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, limit)
+    .map((row) => ({ name: row.key, key: row.key }));
+}
+
 /** 공사(공급 주체) — 카드·필터·상세가 같은 표기를 쓴다 */
 export const AGENCIES = ["LH", "SH", "GH"] as const;
 export type Agency = (typeof AGENCIES)[number];

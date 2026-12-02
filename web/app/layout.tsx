@@ -15,7 +15,7 @@ import NotOfficialNotice from "@/components/NotOfficialNotice";
 import Analytics from "@/components/Analytics";
 import AdSenseScript from "@/components/AdSenseScript";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
-import { normalizeSido } from "@/lib/regions";
+import { footerRegionLinks } from "@/lib/regions";
 import { getProgramStats } from "@/lib/stats";
 
 export const metadata: Metadata = {
@@ -79,12 +79,9 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const adsenseId = process.env.NEXT_PUBLIC_ADSENSE_ID;
-  // 바닥글 지역 링크 — 글이 있는 시도만 (글 많은 순, 최대 8곳). 예전엔 고정 8곳이라 경기·부산·광주처럼 0건인 빈 페이지로 보냈다.
-  // 통계를 못 읽으면 예전 목록 그대로.
+  // 바닥글 지역 링크 — 글이 있는 시도만 (글 많은 순, 최대 8곳). "전국"은 지역 페이지가 없어 뺀다 (lib/regions.ts footerRegionLinks)
   const stats = await getProgramStats().catch(() => null);
-  const footerRegions = stats
-    ? Object.entries(stats.byRegion).filter(([name, n]) => n > 0 && normalizeSido(name)).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([name]) => name)
-    : ["서울", "경기", "부산", "인천", "대구", "대전", "광주", "제주"];
+  const footerRegions = footerRegionLinks(stats?.byRegion, 8);
   // GA 는 운영 배포에서만 — 미리보기·로컬 방문이 통계에 섞이지 않게 (로컬 확인: web/.env.local 에 GA_DEBUG=1)
   // Vercel: 운영 배포만. Cloudflare: VERCEL_ENV 가 없고, GA ID 는 운영 빌드에만 넣는다(make env-cf PROD=1). next dev 는 끔
   const vercelEnv = process.env.VERCEL_ENV;
@@ -175,7 +172,7 @@ export default async function RootLayout({
                 <div>
                   <Heading level={3} className="eyebrow mb-3.5">지역별</Heading>
                   <ul className="grid grid-cols-2 gap-x-4 gap-y-2">
-                    {footerRegions.map((name) => ({ name, key: normalizeSido(name) ?? name })).map((item) => (
+                    {footerRegions.map((item) => (
                       <li key={item.key}>
                         <AxLink href={`/region/${encodeURIComponent(item.key)}`} size="sm" color="secondary">{item.name}</AxLink>
                       </li>
