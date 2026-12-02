@@ -1,6 +1,10 @@
 import { Metadata } from "next";
 import { SITE_URL } from "@/lib/site";
+import { loadCalcRule } from "@/lib/calc-config";
 import EligibilityClient from "./EligibilityClient";
+
+// 소득·자산 기준은 Supabase home_calc_rules(slug='eligibility')에서 읽는다 — 없으면 web/data/calc-rules.json 기본값.
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "공공임대 소득·자산 자격 체크기 — 행복주택·국민임대·영구임대",
@@ -10,6 +14,7 @@ export const metadata: Metadata = {
   alternates: { canonical: `${SITE_URL}/calculator/eligibility` },
 };
 
-export default function Page() {
-  return <EligibilityClient />;
+export default async function Page() {
+  const rules = await loadCalcRule("eligibility");
+  return <EligibilityClient rules={rules} />;
 }

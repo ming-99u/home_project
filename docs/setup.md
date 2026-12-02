@@ -22,6 +22,7 @@ Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여
 
 1. `pipeline/sql/001_home_schema.sql`
 2. `pipeline/sql/002_community.sql`
+3. `pipeline/sql/004_calc_rules.sql` — 계산기 기준값 표(없어도 사이트는 기본값으로 뜬다). 넣은 뒤 `python -m home_data rules` 로 값을 채웁니다 → `docs/calc-rules.md`
 
 만든 뒤 **Project Settings → API** 에서 세 값을 확인합니다.
 

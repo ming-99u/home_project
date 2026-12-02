@@ -1,20 +1,8 @@
 // lib/rental-calc.ts — 보증금·월세 전환과 소득·자산 자격 (node tests/rental-calc.test.cjs)
 const assert = require('node:assert/strict');
-const ts = require('typescript');
-const fs = require('node:fs');
-const path = require('node:path');
+const { lib } = require('./_load-ts.cjs');
 
-function load(file) {
-  const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib', file), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText;
-  const mod = { exports: {} };
-  const req = (id) => (id.startsWith('./') ? load(id.slice(2) + '.ts') : require(id));
-  new Function('exports', 'require', 'module', code)(mod.exports, req, mod);
-  return mod.exports;
-}
-
-const calc = load('rental-calc.ts');
+const calc = lib('rental-calc');
 
 // ── 보증금 → 월세: 3.5% 로 1,000만원 올리면 월 29만원 정도 줄어든다
 const toMonthly = calc.convertRent({

@@ -12,6 +12,7 @@
  *    유형별 소득 기준(%)·총자산·자동차 한도와, 가구원수별 도시근로자 월평균소득 표로
  *    "이 조건이면 어느 유형에 신청할 수 있는지"를 판정한다.
  */
+import rulesData from "@/data/calc-rules.json";
 
 export type ConversionMode = "toMonthly" | "toDeposit";
 
@@ -106,18 +107,26 @@ export function maxMonthlyCut(deposit: number, monthly: number, rate: number): n
 
 // ── 소득·자산 자격 ────────────────────────────────────────
 
-/** 가구원수별 도시근로자 월평균소득 (2025년도 기준, 2026년 공고 적용) — 100% 값 */
-export const URBAN_WORKER_INCOME: Record<number, number> = {
-  1: 3_813_363,
-  2: 5_866_270,
-  3: 8_168_429,
-  4: 8_802_202,
-  5: 9_326_985,
-  6: 9_906_263,
-};
+/**
+ * 가구원수별 도시근로자 월평균소득 100% 값 (2026년 공고 적용 — 전년도 통계).
+ * 원본은 `web/data/calc-rules.json`(eligibility.urbanWorkerIncome) 한 곳이고,
+ * 화면은 DB(`home_calc_rules`)로 덮어쓴 표를 `IncomeTable` 로 넘겨 같은 계산을 한다.
+ */
+export const URBAN_WORKER_INCOME: Record<number, number> = rulesData.eligibility.urbanWorkerIncome as Record<number, number>;
 
 /** 7인 이상은 6인 기준 + 1인당 이 금액 */
-export const EXTRA_PERSON_INCOME = 579_278;
+export const EXTRA_PERSON_INCOME: number = rulesData.eligibility.extraPersonIncome;
+
+/** 계산에 쓰는 소득표 — DB 값으로 덮어쓴 표를 넘기면 그 표로 계산한다 */
+export interface IncomeTable {
+  urbanWorkerIncome: Record<number, number>;
+  extraPersonIncome: number;
+}
+
+const DEFAULT_INCOME_TABLE: IncomeTable = {
+  urbanWorkerIncome: URBAN_WORKER_INCOME,
+  extraPersonIncome: EXTRA_PERSON_INCOME,
+};
 
 export interface HouseholdIncome {
   /** 가구원수 (7 이상은 7로 본다) */
@@ -128,17 +137,17 @@ export interface HouseholdIncome {
   extra: number;
 }
 
-export function incomeBase(household: number): HouseholdIncome {
+export function incomeBase(household: number, table: IncomeTable = DEFAULT_INCOME_TABLE): HouseholdIncome {
   const n = Math.max(1, Math.min(7, Math.round(household || 1)));
   if (n === 7) {
-    return { household: 7, base: URBAN_WORKER_INCOME[6], extra: EXTRA_PERSON_INCOME };
+    return { household: 7, base: table.urbanWorkerIncome[6], extra: table.extraPersonIncome };
   }
-  return { household: n, base: URBAN_WORKER_INCOME[n], extra: 0 };
+  return { household: n, base: table.urbanWorkerIncome[n], extra: 0 };
 }
 
 /** 특정 % 기준의 월평균소득 한도 (원) */
-export function incomeLimit(household: number, percent: number): number {
-  const { base, extra } = incomeBase(household);
+export function incomeLimit(household: number, percent: number, table: IncomeTable = DEFAULT_INCOME_TABLE): number {
+  const { base, extra } = incomeBase(household, table);
   return Math.round((base + extra) * (percent / 100));
 }
 
@@ -189,10 +198,14 @@ export function percentFor(rule: EligibilityRule, household: number): number {
   return rule.incomePercent.byHousehold?.[household] ?? rule.incomePercent.default;
 }
 
-export function checkEligibility(rule: EligibilityRule, input: EligibilityInput): EligibilityCheck {
+export function checkEligibility(
+  rule: EligibilityRule,
+  input: EligibilityInput,
+  table: IncomeTable = DEFAULT_INCOME_TABLE
+): EligibilityCheck {
   const household = Math.max(1, Math.min(7, Math.round(input.household || 1)));
   const percent = percentFor(rule, household);
-  const limit = incomeLimit(household, percent);
+  const limit = incomeLimit(household, percent, table);
   const income = Math.max(0, Math.round(input.income || 0));
   const asset = Math.max(0, Math.round(input.asset || 0));
   const vehicle = Math.max(0, Math.round(input.vehicle || 0));

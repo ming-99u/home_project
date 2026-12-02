@@ -106,6 +106,40 @@ class Supabase:
         except SupabaseError:
             pass  # 실행 기록은 없어도 수집을 막지 않는다
 
+    # ── 계산기 기준값 (home_calc_rules) ──────────────────────
+    def calc_rule(self, slug: str) -> dict[str, Any] | None:
+        """기준값 한 줄 — --merge 로 칸만 덮어쓸 때 지금 값을 먼저 읽는다. 없거나 표가 아직 없으면 None."""
+        query = urllib.parse.urlencode({"select": "*", "slug": f"eq.{slug}", "limit": "1"})
+        try:
+            rows = self._request("GET", f"home_calc_rules?{query}")
+        except SupabaseError:
+            return None
+        return rows[0] if isinstance(rows, list) and rows else None
+
+    def upsert_calc_rule(
+        self,
+        slug: str,
+        payload: dict[str, Any],
+        *,
+        effective_from: str | None = None,
+        verified_at: str | None = None,
+        note: str | None = None,
+    ) -> None:
+        """기준값을 넣거나 덮어쓴다(멱등 — slug 충돌 시 갱신). 004_calc_rules.sql 필요."""
+        row: dict[str, Any] = {"slug": slug, "payload": payload}
+        if effective_from:
+            row["effective_from"] = str(effective_from)
+        if verified_at:
+            row["verified_at"] = str(verified_at)
+        if note:
+            row["note"] = note
+        self._request(
+            "POST",
+            "home_calc_rules",
+            row,
+            prefer="resolution=merge-duplicates,return=minimal",
+        )
+
     # ── 읽기 ──────────────────────────────────────────────
     def pending(self, limit: int = 50) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode({"select": "*", "limit": str(max(1, limit))})
