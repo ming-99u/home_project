@@ -10,6 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
 import { convertRent, formatKrw, maxMonthlyCut, type ConversionMode } from "@/lib/rental-calc";
+import type { DepositRules } from "@/lib/calc-rules";
 
 const comma = (raw: string) => {
   const v = raw.replace(/[^0-9]/g, "");
@@ -17,11 +18,11 @@ const comma = (raw: string) => {
 };
 const toNum = (s: string) => Number((s || "0").replace(/[^0-9]/g, "")) || 0;
 
-export default function DepositClient() {
+export default function DepositClient({ rules }: { rules: DepositRules }) {
   const [deposit, setDeposit] = useState("190,000,000");
   const [monthly, setMonthly] = useState("150,000");
   const [move, setMove] = useState("10,000,000");
-  const [rate, setRate] = useState("3.5");
+  const [rate, setRate] = useState(String(rules.defaultRateToMonthly));
   const [limit, setLimit] = useState("");
   const [mode, setMode] = useState<ConversionMode>("toMonthly");
 
@@ -50,7 +51,7 @@ export default function DepositClient() {
       <Heading level={1}>보증금 ↔ 월세 전환 계산기</Heading>
       <Text as="p" color="secondary" className="mt-2">
         공고문의 전환 이율을 넣으면, 보증금을 올렸을 때 월세가 얼마나 줄어드는지 바로 나옵니다.
-        (예: GH 국민임대 2026년 공고 — 보증금 → 월세 3.5%, 월세 → 보증금 7%)
+        ({rules.asOf} — 보증금 → 월세 {rules.defaultRateToMonthly}%, 월세 → 보증금 {rules.defaultRateToDeposit}%)
       </Text>
 
       <Card elevation="low" className="mt-6 p-5">
@@ -91,8 +92,24 @@ export default function DepositClient() {
             value={rate}
             onChange={setRate}
             inputMode="decimal"
-            description="공고문 '전환' 항목의 이율"
+            description={rules.note}
           />
+          {rules.presets.length > 0 && (
+            <div className="flex flex-wrap gap-1.5">
+              {rules.presets.map((preset) => {
+                const value = mode === "toMonthly" ? preset.toMonthly : preset.toDeposit;
+                return (
+                  <Button
+                    key={preset.provider}
+                    variant="ghost"
+                    size="sm"
+                    label={`${preset.label} ${value}%`}
+                    onClick={() => setRate(String(value))}
+                  />
+                );
+              })}
+            </div>
+          )}
           <TextInput
             label="전환 한도 (원, 선택)"
             value={limit}

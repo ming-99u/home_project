@@ -1,6 +1,10 @@
 import { Metadata } from "next";
 import { SITE_URL } from "@/lib/site";
+import { loadCalcRule } from "@/lib/calc-config";
 import DepositClient from "./DepositClient";
+
+// 전환이율 기본값은 Supabase home_calc_rules(slug='deposit')에서 읽는다 — 없으면 web/data/calc-rules.json 기본값.
+export const revalidate = 300;
 
 export const metadata: Metadata = {
   title: "보증금 ↔ 월세 전환 계산기 — 공공임대",
@@ -10,6 +14,7 @@ export const metadata: Metadata = {
   alternates: { canonical: `${SITE_URL}/calculator/deposit` },
 };
 
-export default function Page() {
-  return <DepositClient />;
+export default async function Page() {
+  const rules = await loadCalcRule("deposit");
+  return <DepositClient rules={rules} />;
 }

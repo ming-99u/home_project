@@ -10,7 +10,7 @@ import { TextInput } from "@astryxdesign/core/TextInput";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
 import { checkEligibility, formatKrw, incomeLimit, type EligibilityCheck } from "@/lib/rental-calc";
-import { RULES, STANDARDS_AS_OF, STANDARD_SOURCES } from "@/lib/rental-standards";
+import type { EligibilityRules } from "@/lib/calc-rules";
 
 const comma = (raw: string) => {
   const v = raw.replace(/[^0-9]/g, "");
@@ -18,7 +18,7 @@ const comma = (raw: string) => {
 };
 const toNum = (s: string) => Number((s || "0").replace(/[^0-9]/g, "")) || 0;
 
-export default function EligibilityClient() {
+export default function EligibilityClient({ rules }: { rules: EligibilityRules }) {
   const [household, setHousehold] = useState("2");
   const [income, setIncome] = useState("4,500,000");
   const [asset, setAsset] = useState("150,000,000");
@@ -26,18 +26,18 @@ export default function EligibilityClient() {
 
   const results: EligibilityCheck[] = useMemo(() => {
     const input = { household: Number(household) || 1, income: toNum(income), asset: toNum(asset), vehicle: toNum(vehicle) };
-    return RULES.map((rule) => checkEligibility(rule, input));
-  }, [household, income, asset, vehicle]);
+    return rules.rules.map((rule) => checkEligibility(rule, input, rules));
+  }, [household, income, asset, vehicle, rules]);
   const anyEligible = results.some((r) => r.eligible);
   const hh = Math.max(1, Math.min(7, Math.round(Number(household) || 1)));
-  const base100 = incomeLimit(hh, 100);
+  const base100 = incomeLimit(hh, 100, rules);
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-10">
       <Button variant="ghost" size="sm" href="/calculator" label="← 계산기 목록" className="mb-4" />
       <Heading level={1}>소득·자산 자격 체크기</Heading>
       <Text as="p" color="secondary" className="mt-2">
-        {STANDARDS_AS_OF} · 가구원수와 소득·자산·자동차를 넣으면 신청할 수 있는 공공임대 유형을 알려 드려요.
+        {rules.asOf} · 가구원수와 소득·자산·자동차를 넣으면 신청할 수 있는 공공임대 유형을 알려 드려요.
         공고마다 세부 기준이 다르니 마지막에는 공고문으로 확인하세요.
       </Text>
 
@@ -112,14 +112,14 @@ export default function EligibilityClient() {
       <Card elevation="low" className="mt-6 p-5">
         <Heading level={2} className="text-base">기준을 확인한 공고</Heading>
         <ul className="mt-2 space-y-1 text-sm">
-          {STANDARD_SOURCES.map((s) => (
+          {rules.sources.map((s) => (
             <li key={s.url}>
               <a href={s.url} target="_blank" rel="noopener noreferrer" className="underline">{s.label}</a>
             </li>
           ))}
         </ul>
         <Text as="p" size="sm" color="secondary" className="mt-3">
-          기준은 해마다, 그리고 공고마다 달라요. 위 값은 2026년 11월 공고문의 도시근로자 월평균소득 표와
+          기준은 해마다, 그리고 공고마다 달라요. 위 값은 {rules.year}년 공고문의 도시근로자 월평균소득 표와
           유형별 총자산·자동차 한도를 옮긴 참고값입니다. 신청 전에는 반드시 해당 공고문을 확인하세요.
         </Text>
       </Card>
