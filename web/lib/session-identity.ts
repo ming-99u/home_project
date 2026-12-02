@@ -19,7 +19,7 @@ export interface SessionIdentity {
 
 /**
  * 세션에서 쓸 만한 신원만 골라 낸다.
- *  - memberId(members.id)가 있으면 그것을 쓴다 — 이메일이 없는 소셜 계정도 회원을 찾을 수 있다
+ *  - memberId(home_members.id)가 있으면 그것을 쓴다 — 이메일이 없는 소셜 계정도 회원을 찾을 수 있다
  *  - 없으면 이메일 (memberId 를 심기 전에 발급된 옛 세션)
  *  - 빈 문자열·공백은 없는 것으로 본다
  */

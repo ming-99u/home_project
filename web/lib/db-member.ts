@@ -37,7 +37,7 @@ export interface MemberRow {
 }
 
 
-// ── members ────────────────────────────────────────────────
+// ── home_members ────────────────────────────────────────────────
 
 /**
  * 암호문을 풀어 평문 MemberRow 로 되돌린다 — **평문 우선**.
@@ -48,7 +48,7 @@ export interface MemberRow {
  */
 function decryptMember(row: MemberRow | null): MemberRow | null {
   if (!row) return null;
-  const at = (col: string) => aad("members", col, row.id);
+  const at = (col: string) => aad("home_members", col, row.id);
   return {
     ...row,
     email: row.email ?? decryptField(row.email_enc, at("email")) ?? "",
@@ -64,13 +64,13 @@ function decryptMember(row: MemberRow | null): MemberRow | null {
  * 3단계에서 평문 칸을 비우면 앞쪽은 자연히 아무것도 못 찾고 조회칸만 남는다.
  */
 export async function findMemberByEmail(email: string): Promise<MemberRow | null> {
-  const plain = await db().from("members").select("*").eq("email", email).limit(1).maybeSingle();
-  if (plain.error) throw new Error(`members 조회 실패: ${plain.error.message}`);
+  const plain = await db().from("home_members").select("*").eq("email", email).limit(1).maybeSingle();
+  if (plain.error) throw new Error(`home_members 조회 실패: ${plain.error.message}`);
   if (plain.data) return decryptMember(plain.data as MemberRow);
 
   // 대소문자·공백이 달라도 같은 계정으로 찾히게 — 조회칸은 정규화한 값으로 만든다
-  const enc = await db().from("members").select("*").eq("email_lookup", blindIndex(email)).limit(1).maybeSingle();
-  if (enc.error) throw new Error(`members 조회 실패: ${enc.error.message}`);
+  const enc = await db().from("home_members").select("*").eq("email_lookup", blindIndex(email)).limit(1).maybeSingle();
+  if (enc.error) throw new Error(`home_members 조회 실패: ${enc.error.message}`);
   return decryptMember((enc.data as MemberRow | null) ?? null);
 }
 
@@ -79,13 +79,13 @@ export async function findMemberBySocial(
   socialId: string
 ): Promise<MemberRow | null> {
   const { data, error } = await db()
-    .from("members")
+    .from("home_members")
     .select("*")
     .eq("social_provider", provider)
     .eq("social_id", socialId)
     .limit(1)
     .maybeSingle();
-  if (error) throw new Error(`members 소셜 조회 실패: ${error.message}`);
+  if (error) throw new Error(`home_members 소셜 조회 실패: ${error.message}`);
   return decryptMember((data as MemberRow | null) ?? null);
 }
 
@@ -110,7 +110,7 @@ export async function createMember(input: {
   // id 를 앱에서 만든다 — 암호문의 AAD 에 member_id 가 들어가야 해서 DB 가 만들어 주기를 기다릴 수 없다.
   // 컬럼 기본값(gen_random_uuid)과 같은 모양이라 넣어 줘도 그대로 쓴다.
   const id = randomUUID();
-  const at = (col: string) => aad("members", col, id);
+  const at = (col: string) => aad("home_members", col, id);
   const email = input.email ? normalizeEmail(input.email) : null;
 
   const row = {
@@ -136,13 +136,13 @@ export async function createMember(input: {
     age_confirmed_at: input.ageConfirmedAt ?? null,
   };
 
-  let { data, error } = await db().from("members").insert(row).select().single();
+  let { data, error } = await db().from("home_members").insert(row).select().single();
   if (error && isMissingColumn(error)) {
     // 024 마이그레이션 전 DB — 동의 시각 두 칸만 빼고 다시 넣는다 (가입 자체를 막지는 않는다)
     const fallback: Record<string, unknown> = { ...row };
     delete fallback.overseas_agreed_at;
     delete fallback.age_confirmed_at;
-    ({ data, error } = await db().from("members").insert(fallback).select().single());
+    ({ data, error } = await db().from("home_members").insert(fallback).select().single());
   }
   if (error) throw new Error(`회원 생성 실패: ${error.message}`);
   return decryptMember(data as MemberRow)!;
@@ -160,19 +160,19 @@ function isMissingColumn(error: { code?: string; message?: string }): boolean {
 
 export async function findMemberById(memberId: string): Promise<MemberRow | null> {
   const { data, error } = await db()
-    .from("members")
+    .from("home_members")
     .select("*")
     .eq("id", memberId)
     .limit(1)
     .maybeSingle();
-  if (error) throw new Error(`members id 조회 실패: ${error.message}`);
+  if (error) throw new Error(`home_members id 조회 실패: ${error.message}`);
   return decryptMember((data as MemberRow | null) ?? null);
 }
 
 /** 비밀번호 재설정 — 새 bcrypt 해시로 바꾼다. 해시가 바뀌면 지난 재설정 링크는 모두 무효가 된다 */
 export async function setMemberPassword(memberId: string, passwordHash: string): Promise<void> {
   const { error } = await db()
-    .from("members")
+    .from("home_members")
     .update({ password_hash: passwordHash })
     .eq("id", memberId);
   if (error) throw new Error(`비밀번호 변경 실패: ${error.message}`);
@@ -180,16 +180,16 @@ export async function setMemberPassword(memberId: string, passwordHash: string):
 
 export async function touchMemberLogin(memberId: string): Promise<void> {
   await db()
-    .from("members")
+    .from("home_members")
     .update({ last_login_at: new Date().toISOString().split("T")[0] })
     .eq("id", memberId);
 }
 
 export async function deleteMember(memberId: string): Promise<void> {
-  const { error: alertErr } = await db().from("alert_settings").delete().eq("member_id", memberId);
-  if (alertErr) throw new Error(`alert_settings 삭제 실패: ${alertErr.message}`);
-  const { error } = await db().from("members").delete().eq("id", memberId);
-  if (error) throw new Error(`members 삭제 실패: ${error.message}`);
+  const { error: alertErr } = await db().from("home_alert_settings").delete().eq("member_id", memberId);
+  if (alertErr) throw new Error(`home_alert_settings 삭제 실패: ${alertErr.message}`);
+  const { error } = await db().from("home_members").delete().eq("id", memberId);
+  if (error) throw new Error(`home_members 삭제 실패: ${error.message}`);
 }
 
 /**

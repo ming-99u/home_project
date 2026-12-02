@@ -3,13 +3,13 @@
  *
  * 왜 필요한가: 예전에는 라우트마다 `session.user.email` 로 회원을 찾았다. 그런데 카카오 로그인은
  * 이메일 제공이 선택 동의라 **이메일 없는 계정**이 정상으로 생긴다(카카오가 이메일을 안 주면
- * members.email 이 NULL). 그 계정으로는 로그인이 되어도 프로필·알림·찜 API 가 전부
- * 401("Unauthorized")이 났다. 세션에는 로그인 때 심어 둔 `user.memberId`(members.id)가 있으므로
+ * home_members.email 이 NULL). 그 계정으로는 로그인이 되어도 프로필·알림·찜 API 가 전부
+ * 401("Unauthorized")이 났다. 세션에는 로그인 때 심어 둔 `user.memberId`(home_members.id)가 있으므로
  * 그것을 먼저 쓰고, 옛 세션처럼 memberId 가 없을 때만 이메일로 찾는다.
  *
  * 규칙
  *  - memberId 우선, 이메일은 폴백. (규칙 자체는 lib/session-identity.ts 의 순수 함수)
- *  - members.active === false(정지·탈퇴)면 로그인 상태여도 회원 없음으로 본다.
+ *  - home_members.active === false(정지·탈퇴)면 로그인 상태여도 회원 없음으로 본다.
  *  - DB 오류는 숨기지 않고 던진다 — 호출부가 401(비로그인)과 500(장애)을 구분해야 한다.
  */
 import { auth } from "./auth";
@@ -42,7 +42,7 @@ export async function currentMember(): Promise<MemberRow | null> {
   return sessionMember(await auth());
 }
 
-/** 지금 요청의 members.id — 회원 API 가 실제로 쓰는 값 */
+/** 지금 요청의 home_members.id — 회원 API 가 실제로 쓰는 값 */
 export async function currentMemberId(): Promise<string | null> {
   const member = await currentMember();
   return member?.id ?? null;

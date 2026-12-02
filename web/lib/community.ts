@@ -179,7 +179,7 @@ export async function listProgramPosts(programId: string, viewer: Viewer): Promi
   const { data, error, count } = await runPostQuery((cols) =>
     withVisibility(
       client(viewer)
-        .from("community_posts")
+        .from("home_community_posts")
         .select(cols, { count: "exact" })
         .eq("program_id", programId)
         .eq("is_hidden", false)
@@ -219,7 +219,7 @@ export async function countReviewsByProgram(
   const ids = Array.from(new Set(programIds.filter(Boolean))).slice(0, 100);
   if (!ids.length) return {};
   const { data, error } = await publicDb(opts.revalidate ?? REVIEW_REVALIDATE)
-    .from("community_posts")
+    .from("home_community_posts")
     .select("program_id")
     .eq("category", "review")
     .eq("is_hidden", false)
@@ -254,7 +254,7 @@ export async function listBoardPosts(
   const { data, error, count } = await runPostQuery((cols) => {
     let q = withVisibility(
       client(viewer)
-        .from("community_posts")
+        .from("home_community_posts")
         .select(cols, { count: "exact" })
         .eq("is_hidden", false)
         .order("created_at", { ascending: false })
@@ -284,7 +284,7 @@ export async function listBoardPosts(
 /** 전체 게시판 글 수 — `더 보기` 가 넘어간 구간(offset >= total)을 판정할 때 쓴다. 셀 수 없으면 null */
 async function countBoardPosts(category: CommunityCategory | null, viewer: Viewer): Promise<number | null> {
   let q = withVisibility(
-    client(viewer).from("community_posts").select("id", { count: "exact", head: true }).eq("is_hidden", false),
+    client(viewer).from("home_community_posts").select("id", { count: "exact", head: true }).eq("is_hidden", false),
     viewer,
   );
   if (category) q = q.eq("category", category);
@@ -309,7 +309,7 @@ export interface PostLookup {
 
 export async function getCommunityPost(id: string, viewer: Viewer): Promise<PostLookup | null> {
   const { data, error } = await runPostQuery((cols) =>
-    client(viewer).from("community_posts").select(cols).eq("id", id).eq("is_hidden", false).maybeSingle(),
+    client(viewer).from("home_community_posts").select(cols).eq("id", id).eq("is_hidden", false).maybeSingle(),
   );
   if (error) {
     if (isMissingTable(error)) {
@@ -336,7 +336,7 @@ export interface ProgramRef {
 
 /** 사업명·슬러그 스냅샷 — 프로그램이 실제로 있는지 서버에서 확인한다(클라이언트가 보낸 이름을 믿지 않는다) */
 export async function findProgramRef(programId: string): Promise<ProgramRef | null> {
-  const { data, error } = await db().from("programs").select("id,name,slug").eq("id", programId).limit(1).maybeSingle();
+  const { data, error } = await db().from("home_programs").select("id,name,slug").eq("id", programId).limit(1).maybeSingle();
   if (error) throw new Error(`자료 조회 실패: ${error.message}`);
   return (data as ProgramRef | null) ?? null;
 }
@@ -360,7 +360,7 @@ export async function createPost(
     tip_duration: input.tipDuration,
     tip_docs: input.tipDocs,
   };
-  const { data, error } = await db().from("community_posts").insert(row).select("id").single();
+  const { data, error } = await db().from("home_community_posts").insert(row).select("id").single();
   if (error) throw new Error(`글 저장 실패: ${error.message}`);
   return { id: (data as { id: string }).id };
 }
@@ -368,7 +368,7 @@ export async function createPost(
 /** 수정 — **본인 글만** (id + member_id 조건을 함께 건다. 남의 글이면 0행) */
 export async function updatePost(memberId: string, id: string, input: PostInput): Promise<boolean> {
   const { data, error } = await db()
-    .from("community_posts")
+    .from("home_community_posts")
     .update({
       category: input.category,
       title: input.title,
@@ -388,7 +388,7 @@ export async function updatePost(memberId: string, id: string, input: PostInput)
 /** 삭제 — 본인 글만. 댓글은 FK CASCADE 로 함께 지워진다 */
 export async function deletePost(memberId: string, id: string): Promise<boolean> {
   const { data, error } = await db()
-    .from("community_posts")
+    .from("home_community_posts")
     .delete()
     .eq("id", id)
     .eq("member_id", memberId)
@@ -399,13 +399,13 @@ export async function deletePost(memberId: string, id: string): Promise<boolean>
 
 /** 운영자 숨김 — 지우지 않고 목록·상세에서만 뺀다 */
 export async function setPostHidden(id: string, hidden: boolean): Promise<void> {
-  const { error } = await db().from("community_posts").update({ is_hidden: hidden }).eq("id", id);
+  const { error } = await db().from("home_community_posts").update({ is_hidden: hidden }).eq("id", id);
   if (error) throw new Error(`글 숨김 처리 실패: ${error.message}`);
 }
 
 /** 운영자·작성자에게 보여 줄 신고·숨김 상태 확인용 */
 export async function isPostOwner(id: string, memberId: string): Promise<boolean> {
-  const { data, error } = await db().from("community_posts").select("member_id").eq("id", id).limit(1).maybeSingle();
+  const { data, error } = await db().from("home_community_posts").select("member_id").eq("id", id).limit(1).maybeSingle();
   if (error) throw new Error(`글 확인 실패: ${error.message}`);
   return !!data && (data as { member_id: string }).member_id === memberId;
 }
@@ -417,7 +417,7 @@ export async function isPostOwner(id: string, memberId: string): Promise<boolean
  */
 export async function listComments(postId: string, viewer: Viewer): Promise<CommunityComment[]> {
   const { data, error } = await client(viewer)
-    .from("community_comments")
+    .from("home_community_comments")
     .select("id,post_id,parent_id,member_id,author_label,content,created_at")
     .eq("post_id", postId)
     .eq("is_hidden", false)
@@ -457,7 +457,7 @@ export async function createComment(
 ): Promise<{ id: string }> {
   if (input.parentId) {
     const { data, error } = await db()
-      .from("community_comments")
+      .from("home_community_comments")
       .select("id,post_id,parent_id")
       .eq("id", input.parentId)
       .maybeSingle();
@@ -467,7 +467,7 @@ export async function createComment(
     if (parent.parent_id) throw new Error("답글에는 다시 답글을 달 수 없어요");
   }
   const { data, error } = await db()
-    .from("community_comments")
+    .from("home_community_comments")
     .insert({
       post_id: postId,
       parent_id: input.parentId,
@@ -485,7 +485,7 @@ export async function createComment(
 /** 댓글 삭제 — 본인 댓글만 */
 export async function deleteComment(memberId: string, postId: string, commentId: string): Promise<boolean> {
   const { data, error } = await db()
-    .from("community_comments")
+    .from("home_community_comments")
     .delete()
     .eq("id", commentId)
     .eq("post_id", postId)
@@ -501,12 +501,12 @@ export async function deleteComment(memberId: string, postId: string, commentId:
 async function recountComments(postId: string): Promise<void> {
   try {
     const { count } = await db()
-      .from("community_comments")
+      .from("home_community_comments")
       .select("id", { count: "exact", head: true })
       .eq("post_id", postId)
       .eq("is_hidden", false);
     await db()
-      .from("community_posts")
+      .from("home_community_posts")
       .update({ comment_count: count ?? 0 })
       .eq("id", postId);
   } catch (err) {

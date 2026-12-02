@@ -13,7 +13,7 @@ export interface ProgramStats {
 }
 
 export async function getProgramStats(): Promise<ProgramStats> {
-  // program_stats() RPC 가 (category, region, cnt) 로 이미 집계해 반환합니다.
+  // home_program_stats() RPC 가 (category, region, cnt) 로 이미 집계해 반환합니다.
   const rows = await fetchProgramStats();
 
   let total = 0;

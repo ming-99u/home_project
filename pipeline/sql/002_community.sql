@@ -9,12 +9,12 @@
 
 create extension if not exists pgcrypto;
 
-CREATE TABLE IF NOT EXISTS community_posts (
+CREATE TABLE IF NOT EXISTS home_community_posts (
   id            uuid primary key default gen_random_uuid(),
-  program_id    TEXT REFERENCES programs(id) ON DELETE SET NULL,
+  program_id    TEXT REFERENCES home_programs(id) ON DELETE SET NULL,
   program_name  text,
   program_slug  text,
-  member_id     uuid not null references public.members (id) on delete cascade,
+  member_id     uuid not null references public.home_members (id) on delete cascade,
   author_label  text,
   category      text not null default 'review' CHECK (category IN ('review', 'question', 'suggestion')),
   title         text not null,
@@ -28,25 +28,25 @@ CREATE TABLE IF NOT EXISTS community_posts (
   created_at    timestamptz not null default now(),
   updated_at    timestamptz
 );
-create index if not exists community_posts_list_idx on community_posts (is_hidden, category, created_at desc);
-create index if not exists community_posts_program_idx on community_posts (program_id);
-create index if not exists community_posts_member_idx on community_posts (member_id);
+create index if not exists home_community_posts_list_idx on home_community_posts (is_hidden, category, created_at desc);
+create index if not exists home_community_posts_program_idx on home_community_posts (program_id);
+create index if not exists home_community_posts_member_idx on home_community_posts (member_id);
 
-ALTER TABLE community_posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE home_community_posts ENABLE ROW LEVEL SECURITY;
 
-CREATE TABLE IF NOT EXISTS community_comments (
+CREATE TABLE IF NOT EXISTS home_community_comments (
   id           uuid primary key default gen_random_uuid(),
-  post_id      uuid not null references community_posts (id) on delete cascade,
-  parent_id    uuid references community_comments (id) on delete cascade,
-  member_id    uuid not null references public.members (id) on delete cascade,
+  post_id      uuid not null references home_community_posts (id) on delete cascade,
+  parent_id    uuid references home_community_comments (id) on delete cascade,
+  member_id    uuid not null references public.home_members (id) on delete cascade,
   author_label text,
   content      text not null,
   is_hidden    boolean not null default false,
   created_at   timestamptz not null default now()
 );
-create index if not exists community_comments_post_idx on community_comments (post_id, created_at);
+create index if not exists home_community_comments_post_idx on home_community_comments (post_id, created_at);
 
-ALTER TABLE community_comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE home_community_comments ENABLE ROW LEVEL SECURITY;
 
 -- 댓글 수 캐시 — 글·댓글의 추가/삭제가 service_role 로 일어나므로 트리거로 맞춘다
 create or replace function public.home_bump_comment_count()
@@ -57,15 +57,15 @@ set search_path = public
 as $$
 begin
   if tg_op = 'INSERT' then
-    update community_posts set comment_count = comment_count + 1 where id = new.post_id;
+    update home_community_posts set comment_count = comment_count + 1 where id = new.post_id;
   elsif tg_op = 'DELETE' then
-    update community_posts set comment_count = greatest(comment_count - 1, 0) where id = old.post_id;
+    update home_community_posts set comment_count = greatest(comment_count - 1, 0) where id = old.post_id;
   end if;
   return null;
 end
 $$;
 
-drop trigger if exists community_comments_count on community_comments;
-create trigger community_comments_count
-  after insert or delete on community_comments
+drop trigger if exists home_community_comments_count on home_community_comments;
+create trigger home_community_comments_count
+  after insert or delete on home_community_comments
   for each row execute function public.home_bump_comment_count();

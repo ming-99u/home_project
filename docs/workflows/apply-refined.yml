@@ -35,4 +35,6 @@ jobs:
           PYTHONPATH: src
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        # 하루 새 글 상한(기본 30)은 여기에도 그대로 걸린다 — 오늘 이미 30건을 넣었으면 이 실행은 갱신만 한다.
+        # 반영 뒤에는 마감일 지난 글이 status='expired' 로 내려간다.
         run: python -m home_data apply-refined --in data/refined.json

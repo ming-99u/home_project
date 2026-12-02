@@ -207,7 +207,7 @@ export function isUuid(v: unknown): v is string {
 }
 
 /**
- * 자료 id 모양인지 — 공공임대모아의 `programs.id` 는 UUID 가 아니라 `소스:글번호`
+ * 자료 id 모양인지 — 공공임대모아의 `home_programs.id` 는 UUID 가 아니라 `소스:글번호`
  * (예: `cbe_welfare:1569968`). 주소로 들어온 값을 DB 로 그대로 넘기지 않게 글자 종류를 제한한다.
  */
 export function isProgramId(v: unknown): v is string {

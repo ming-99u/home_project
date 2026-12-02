@@ -13,6 +13,11 @@
 
 ## 1. Supabase 스키마
 
+공공임대모아는 **복지모아·교원모아와 같은 Supabase 프로젝트**를 씁니다. 그래서 이 저장소의 테이블·함수·인덱스는
+모두 `home_` 접두사를 붙입니다(`home_programs`, `home_members`, `home_program_stats()` …).
+접두사가 없으면 복지모아의 `programs`·`members` 를 그대로 집어 와 두 사이트가 같은 행을 읽고 씁니다.
+DB 객체를 새로 만들 때도 반드시 `home_` 을 붙이세요.
+
 Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여러 번 실행해도 됩니다).
 
 1. `pipeline/sql/001_home_schema.sql`
@@ -27,10 +32,11 @@ Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여
 확인:
 
 ```sql
-select count(*) from programs;                            -- 0
-select * from refine_rules where is_current;              -- 초기 규칙 1행
-select proname from pg_proc where proname like 'home_%';  -- home_upsert_program, home_apply_refined
-select * from home_refine_queue limit 1;                  -- 뷰 생성 확인
+select count(*) from home_programs;                              -- 0
+select * from home_refine_rules where is_current;                -- 초기 규칙 1행
+select proname from pg_proc where proname like 'home_%';         -- home_upsert_program, home_apply_refined, home_close_expired …
+select * from home_refine_queue limit 1;                         -- 뷰 생성 확인
+select public.home_new_today_count();                            -- 오늘 새로 공개된 글 수(하루 상한 계산)
 ```
 
 ## 2. 첫 수집 (로컬)
@@ -95,8 +101,14 @@ npm run dev          # http://localhost:3003
 ## 5. 배포 (Cloudflare Workers)
 
 `docs/workflows/cloudflare-deploy.yml` 을 GitHub Actions 에 옮긴 뒤(아래 6번), 저장소 Secrets 에
-`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
+`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`,
 `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET` 을 넣습니다. Variables 에 `NEXT_PUBLIC_URL` 등 공개 값을 넣습니다.
+
+배포 워크플로가 Worker 비밀값(`SUPABASE_URL`·`SUPABASE_SERVICE_KEY`·`AUTH_SECRET`)과
+**개인정보 열쇠 `PII_ENC_KEY`·`PII_INDEX_KEY`** 를 배포 뒤에 넣어 줍니다 — 두 열쇠가 Worker 에 없으면
+이메일 중복확인·회원가입·로그인이 전부 500 으로 막힙니다. 없으면 base64 32바이트 난수를 한 번 만들어 넣고,
+**이미 있는 값은 절대 덮어쓰지 않습니다**(바뀌면 그 열쇠로 암호화된 값을 풀 수 없습니다).
+GitHub Secret 으로 미리 정해 두려면 `openssl rand -base64 32` 로 만든 값을 넣으세요.
 
 도메인을 붙이려면 Cloudflare → Workers → 해당 Worker → **Custom Domains** 에서 `home.mmooaa.com` 을 추가합니다.
 
@@ -109,6 +121,14 @@ GitHub App 권한 때문에 `.github/workflows/*.yml` 로 바로 push 하면 403
 
 `daily-collect.yml` 은 매일 06:30 KST(21:30 UTC)에 돕니다. 한 번 손으로 돌려 확인하세요:
 **Actions → 매일 공공임대 수집 → Run workflow** (`limit=3` 으로 먼저).
+
+반영(`apply-refined`)이 하는 일:
+
+- **하루 새 글 최대 30건** — `--max-new 30` 이 기본값입니다. 이미 있는 글의 갱신(가격·마감일 변경)은 건수 제한이 없습니다.
+  상한을 넘은 새 글은 다음 날 수집에서 다시 시도됩니다(멱등이라 중복되지 않습니다).
+- **마감일 지난 글 자동 내림** — 반영이 끝나면 `home_close_expired()` 가 접수 마감일(`apply_end`, 없으면 `deadline`)이
+  지난 글을 `status='expired'` 로 내립니다. 수집이 매일 30건뿐이라 수집에서 밀려난 글도 목록에서 빠집니다.
+  상시 모집(마감일이 "상시" 같은 글)은 내리지 않습니다. 끄려면 `--no-close`.
 
 ## 8. 기준표 갱신 (해마다)
 

@@ -1,7 +1,7 @@
 /**
  * 공통 상수 (공급 유형, 색상 등)
  *
- * 공급 유형 값은 DB `programs.category` 와 같다. 수집 파이프라인
+ * 공급 유형 값은 DB `home_programs.category` 와 같다. 수집 파이프라인
  * (`pipeline/src/home_data/normalize.py`)도 같은 낱말을 넣는다.
  */
 

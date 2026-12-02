@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 찜한 자료 — 로그인 계정(bookmarks) 또는 이 브라우저(localStorage)에 저장한 자료를 보여 준다.
+ * 찜한 자료 — 로그인 계정(home_bookmarks) 또는 이 브라우저(localStorage)에 저장한 자료를 보여 준다.
  * 알림 설정·맞춤 조건은 두지 않는다: 공공임대모아는 ⑴ 새 자료 목록(/latest) ⑵ 찜 목록 두 가지로만 이어 간다.
  */
 import { Banner } from "@astryxdesign/core/Banner";
