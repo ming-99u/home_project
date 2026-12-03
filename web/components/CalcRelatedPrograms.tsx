@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * 계산기 결과 아래 "지금 모집 중인 공고" — 통과한 유형의 실제 공고 3~5건.
+ * 계산기 결과 아래 "지금 모집 중인 공고" — 통과한 유형의 실제 공고 3건(2026-12-03 두 사이트 통일).
  *
  * 계산기는 클라이언트에서 입력이 바뀌므로, 유형별 목록을 서버에서 미리 받아 두고
  * 지금 통과한 유형만 골라 그린다 (입력을 바꾸면 목록도 따라 바뀐다).
@@ -32,7 +32,7 @@ interface Props {
   };
 }
 
-export default function CalcRelatedPrograms({ groups, categories, limit = 5, headline, picker }: Props) {
+export default function CalcRelatedPrograms({ groups, categories, limit = 3, headline, picker }: Props) {
   const seen = new Set<string>();
   const picked: ProgramRecord[] = [];
   for (const category of categories) {

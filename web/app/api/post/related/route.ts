@@ -6,7 +6,7 @@
  * 캐시가 STALE 에 고정됐다(그중 10건은 25분 넘게 그대로). 이제 페이지는 만들어 둔 HTML 을 그대로 주고,
  * 이 칸들은 방문자 브라우저가 이 API 로 받아 그린다. SEO 본문은 서버 HTML 에 그대로 남아 있다.
  *
- * GET /api/post/related?slug=&cat=&region=&district=&id=
+ * GET /api/post/related?slug=&title=&cat=&region=&district=&id=
  *   → { same: ProgramRecord[], related: ProgramRecord[], changes: ProgramChange[] }
  *   값이 없거나 이상해도 200 + 빈 목록으로 답한다 (하단 칸이 비는 것이지 페이지가 깨지는 것이 아니다)
  */
@@ -23,11 +23,13 @@ export async function GET(req: NextRequest) {
   const category = cut(p.get("cat"));
   const region = cut(p.get("region"));
   const district = cut(p.get("district"));
+  // 제목은 유사 공고 점수의 '핵심 낱말 겹침'에만 쓴다(lib/related.ts) — 길이만 제한한다
+  const title = cut(p.get("title"), 120);
   const id = (p.get("id") ?? "").trim().slice(0, 64);
 
   try {
     const [lists, changes] = await Promise.all([
-      listDetailRelated({ slug: slug.slice(0, 200), category, region, district, limit: 4 }),
+      listDetailRelated({ slug: slug.slice(0, 200), category, region, district, title, limit: 4 }),
       id ? listProgramChanges(id, 5) : Promise.resolve([]),
     ]);
     return NextResponse.json(

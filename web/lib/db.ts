@@ -11,10 +11,16 @@ import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
 import { normalizeSido, sidoAliases } from "./regions";
 import { daysUntil, deadlineEnd } from "./deadline";
+import { keywordsFromText, rankRelated, sameRegion } from "./related";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
 // VISIBLE_STATUS 에 없으므로 목록·검색·추천·비교·사이트맵에서 자동으로 빠진다.
 export { EXPIRED_STATUS, VISIBLE_STATUS, isExpired } from "./program-status";
+
+/** 오늘(한국) YYYY-MM-DD — 날짜로 마감을 한 번 더 거르는 쿼리(이중 방어)와 D-day 계산에 쓴다 */
+function kstToday(): string {
+  return new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+}
 
 // ── DB 로우 타입 ────────────────────────────────────────────
 
@@ -232,8 +238,11 @@ export async function listPrograms(
 
   // 공통 조건 — 분야·검색어. (검색: 공백으로 나눈 낱말을 모두 만족(AND), 낱말 하나는 아래 필드 중 어디에 있어도 됨(OR).
   //   "서울 청년" → (서울이 어딘가에) AND (청년이 어딘가에). supabase-js 의 .or() 를 여러 번 부르면 서로 AND 로 묶인다.)
+  const today = kstToday();
   const base = () => {
     let q = publicDb().from("home_programs").select(PROGRAM_LIST_COLUMNS).in("status", VISIBLE_STATUS);
+    // 이중 방어 — 마감 정리(status='expired')가 하루 늦어도 마감일이 지난 글은 목록에 내보내지 않는다
+    q = q.or(`apply_end.gte.${today},apply_end.is.null`);
     if (params.cat) q = q.eq("category", params.cat);
     if (params.agency) q = q.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) {
@@ -241,11 +250,12 @@ export async function listPrograms(
     }
     return q;
   };
-  // 정렬 — 마감 임박순은 마감 없는(상시) 건을 뒤로. 그 밖에는 최신 등록순
+  // 정렬 — 기본은 마감임박순(2026-12-03 통일): 마감일 오름차순, 마감 없는(상시) 건은 뒤, 같은 날은 최신.
+  //        최신순=등록일, 인기순=조회수(views, home_programs 에 있는 컬럼).
   const ordered = <Q extends { order: (c: string, o: { ascending: boolean; nullsFirst?: boolean }) => Q }>(q: Q): Q => {
-    if (params.sort === "name") return q.order("name", { ascending: true });
-    if (params.sort === "deadline") return q.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
-    return q.order("created_at", { ascending: false });
+    if (params.sort === "views") return q.order("views", { ascending: false }).order("created_at", { ascending: false });
+    if (params.sort === "latest") return q.order("created_at", { ascending: false });
+    return q.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false });
   };
 
   let rows: ProgramRow[];
@@ -257,6 +267,7 @@ export async function listPrograms(
       q.in("region", sidoAliases(params.region!));
     // 지역 전용 건수 — 전국 공통 쿼리의 시작 위치(offset)를 맞추는 데 쓴다 (같은 분야·검색 조건)
     let countQ = publicDb().from("home_programs").select("id", { count: "exact", head: true }).in("status", VISIBLE_STATUS);
+    countQ = countQ.or(`apply_end.gte.${today},apply_end.is.null`);
     if (params.cat) countQ = countQ.eq("category", params.cat);
     if (params.agency) countQ = countQ.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) countQ = countQ.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
@@ -371,6 +382,7 @@ export async function listFallbackPrograms(excludeSlugs: string[], limit = 4): P
     .from("home_programs")
     .select(HUB_COLUMNS)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit + excludeSlugs.length);
@@ -397,6 +409,7 @@ export async function listOpenProgramsByCategories(
     .select(`${PROGRAM_LIST_COLUMNS},apply_end,guide`)
     .in("category", cats)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit * 4);
@@ -431,6 +444,7 @@ export async function listOpenProgramsByCategory(
     .select(`${PROGRAM_LIST_COLUMNS},apply_end`)
     .in("category", cats)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(Math.min(cats.length * perCategory * 4, 80));
@@ -449,6 +463,50 @@ export async function listOpenProgramsByCategory(
   return grouped;
 }
 
+/** 유사 공고 후보를 읽는 컬럼 — 카드 + 점수(마감·조회·등록)에 쓰는 값 */
+const RELATED_COLUMNS = `${PROGRAM_LIST_COLUMNS},apply_end,deadline,views,created_at`;
+type RelatedRow = ProgramRow & { apply_end?: string | null; deadline?: string | null; views?: number | null; created_at?: string | null };
+
+/**
+ * 유사 공고 후보 — 지금 신청 가능한 글을 마감 가까운 순으로 넉넉히(120) 읽는다.
+ * 마감일이 지난 글은 쿼리에서 한 번(이중 방어), 점수 계산에서 한 번 더 거른다(lib/related.ts).
+ */
+async function relatedPool(excludeSlug: string, limit = 120): Promise<RelatedRow[]> {
+  const { data, error } = await publicDb()
+    .from("home_programs")
+    .select(RELATED_COLUMNS)
+    .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+    .neq("slug", excludeSlug)
+    .order("apply_end", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) return [];
+  return (data ?? []) as unknown as RelatedRow[];
+}
+
+/** 유사 공고 조회 조건 — 지금 보고 있는 글의 분야·지역·제목 낱말 */
+export interface RelatedArgs {
+  slug: string;
+  category?: string | null;
+  region?: string | null;
+  district?: string | null;
+  /** 지금 보고 있는 글 제목 — 핵심 낱말 겹침 점수에 쓴다 */
+  title?: string | null;
+  limit?: number;
+}
+
+function relatedQueryOf(args: RelatedArgs) {
+  return {
+    category: args.category,
+    region: args.region,
+    district: args.district,
+    keywords: keywordsFromText(args.title),
+    excludeSlug: args.slug,
+    today: kstToday(),
+  };
+}
+
 /**
  * 상세 페이지 하단의 "같은 지역"·"이런 지원사업도" 칸 재료를 한 번에.
  *
@@ -457,28 +515,34 @@ export async function listOpenProgramsByCategory(
  * 일부 글(142건 중 21건)의 ISR 재생성이 계속 실패하고 캐시가 STALE 에 고정됐다.
  * 지금은 이 함수를 **API 라우트(/api/post/related)** 에서만 부르고, 페이지는 브라우저에서 받아 그린다.
  * (본문·제목·한눈에 보기·FAQ·자격 확인 같은 SEO 본문은 그대로 서버 HTML 에 남는다)
+ *
+ * 2026-12-03 — 두 묶음을 따로 조회하던 것을 **한 번 읽고 한 번 점수 매기기**로 바꿨다.
+ * 4개 사이트 공통 점수제(lib/related.ts: 같은 지역 +3·전국 +1·분야 +2·낱말 +2·마감임박 +1)를 쓰고,
+ * 점수 순서 그대로 '같은 지역'과 '이런 공고도'로 나눈다. 후보가 모자라면 점수 0 공고로 채워 빈칸이 없다.
  */
-export async function listDetailRelated(args: {
-  slug: string;
-  category?: string | null;
-  region?: string | null;
-  district?: string | null;
-  limit?: number;
-}): Promise<{ same: ProgramRecord[]; related: ProgramRecord[] }> {
+export async function listDetailRelated(args: RelatedArgs): Promise<{ same: ProgramRecord[]; related: ProgramRecord[] }> {
   const limit = args.limit ?? 4;
-  const [same, relatedSameCategory] = await Promise.all([
-    args.region ? listSameRegionPrograms(args.region, args.district, args.slug, limit) : Promise.resolve([]),
-    args.category ? listRelatedPrograms(args.category, args.slug, limit) : Promise.resolve([]),
+  const rows = await relatedPool(args.slug);
+  const query = relatedQueryOf(args);
+  const ranked = rankRelated(rows, query);
+  const sameRows = ranked.filter((item) => sameRegion(item.row, query)).slice(0, limit).map((item) => item.row);
+  const sameSlugs = new Set(sameRows.map((row) => row.slug));
+  const relatedRows = ranked.filter((item) => !sameSlugs.has(item.row.slug)).slice(0, limit).map((item) => item.row);
+  const [same, related] = await Promise.all([
+    withReviewCounts(sameRows.map(toProgramRecord)),
+    withReviewCounts(relatedRows.map(toProgramRecord)),
   ]);
-  // 같은 분야가 모자라면 마감 임박 순으로 채운다 — 상세 하단이 비어 한 페이지만 보고 나가지 않게
-  let related = relatedSameCategory;
-  if (relatedSameCategory.length < 2) {
-    const shown = [args.slug, ...same.map((r) => r.fields.슬러그), ...relatedSameCategory.map((r) => r.fields.슬러그)]
-      .filter(Boolean) as string[];
-    const fill = await listFallbackPrograms(shown, limit - relatedSameCategory.length).catch(() => []);
-    related = [...relatedSameCategory, ...fill];
-  }
   return { same, related };
+}
+
+/**
+ * 마감된 글 **상단**에 붙일 "지금 신청할 수 있는 비슷한 공고" 3건 — 같은 점수제의 앞쪽.
+ * 마감 글은 드물게 열리므로 조회 한 번(120행)과 점수 계산이 붙어도 부담이 작다.
+ */
+export async function listTopRelated(args: RelatedArgs): Promise<ProgramRecord[]> {
+  const rows = await relatedPool(args.slug);
+  const picked = rankRelated(rows, relatedQueryOf(args)).slice(0, args.limit ?? 3).map((item) => item.row);
+  return withReviewCounts(picked.map(toProgramRecord));
 }
 
 export async function listRelatedPrograms(
@@ -492,6 +556,7 @@ export async function listRelatedPrograms(
     .eq("category", category)
     .neq("slug", excludeSlug)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .limit(limit);
   if (error) return [];
   return withReviewCounts(((data ?? []) as unknown as ProgramRow[]).map(toProgramRecord));
@@ -506,25 +571,61 @@ export async function listProgramsByRegion(
     .from("home_programs")
     .select(PROGRAM_LIST_COLUMNS)
     .in("region", sidoAliases(sido))
-    .in("status", VISIBLE_STATUS);
+    .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`);
   if (category) query = query.eq("category", category);
 
-  const { data, error } = await query.order("deadline", { ascending: true }).limit(limit);
+  const { data, error } = await query.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }).limit(limit);
   if (error) throw new Error(`지역별 home_programs 조회 실패: ${error.message}`);
   return withReviewCounts(((data ?? []) as unknown as ProgramRow[]).map(toProgramRecord));
 }
 
-/** 분야 페이지 목록 — 마감 임박·최신 순 */
+/** 분야 페이지 목록 — 마감임박순(2026-12-03 통일), 마감 없는 글은 뒤 */
 export async function listProgramsByCategory(category: string, limit = 100): Promise<ProgramRecord[]> {
   const { data, error } = await publicDb()
     .from("home_programs")
     .select(PROGRAM_LIST_COLUMNS)
     .eq("category", category)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+    .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(`분야별 home_programs 조회 실패: ${error.message}`);
   return withReviewCounts(((data ?? []) as unknown as ProgramRow[]).map(toProgramRecord));
+}
+
+/** 허브(`/open`) 카드 — 신청 마감일과 남은 날을 함께 준다 */
+export interface OpenHubRecord extends ProgramRecord {
+  applicationEnd: string | null;
+  dday: number | null;
+}
+
+/**
+ * 지금 신청 가능한 공고 허브(`/open`) — 마감 가까운 순으로 넉넉히 읽는다.
+ * 마감일이 지난 글은 쿼리(`apply_end`)와 상태(`expired` 제외)로 두 번 거른다.
+ */
+export async function listOpenProgramsHub(limit = 150): Promise<OpenHubRecord[]> {
+  const { data, error } = await publicDb()
+    .from("home_programs")
+    .select(`${PROGRAM_LIST_COLUMNS},apply_end,deadline`)
+    .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+    .order("apply_end", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  if (error) throw new Error(`home_programs 허브 조회 실패: ${error.message}`);
+  const rows = (data ?? []) as unknown as (ProgramRow & { apply_end?: string | null })[];
+  return withReviewCounts(
+    rows.map((row) => {
+      const end = deadlineEnd(row.apply_end, row.deadline);
+      return {
+        ...toProgramRecord(row),
+        applicationEnd: end ?? null,
+        dday: end ? daysUntil(end) : null,
+      };
+    })
+  );
 }
 
 /**
@@ -664,6 +765,7 @@ export async function listProgramsForLlms(limit = 300): Promise<
     .from("home_programs")
     .select("name,slug,category,region,district,summary")
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .not("slug", "is", null)
     .order("collected_at", { ascending: false, nullsFirst: false })
     .limit(limit);
@@ -680,6 +782,7 @@ export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: st
     .from("home_programs")
     .select("slug,collected_at,source_updated_at,created_at")
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .not("slug", "is", null)
     .limit(5000);
   if (error) throw new Error(`사이트맵 home_programs 조회 실패: ${error.message}`);
@@ -706,6 +809,7 @@ export async function listRecentPrograms(limit = 30): Promise<(ProgramRecord & {
     .from("home_programs")
     .select(HUB_COLUMNS)
     .in("status", VISIBLE_STATUS)
+    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(`최근 home_programs 조회 실패: ${error.message}`);

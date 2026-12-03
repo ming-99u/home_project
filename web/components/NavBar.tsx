@@ -19,6 +19,15 @@ const links = [
   { href: "/mypage", label: "찜한 공고", short: "찜", icon: "M12 21s-7-4.4-9-8.3C1.5 9.6 3.3 6 6.6 6c2 0 3.4 1.2 4.2 2.3l1.2 1.6 1.2-1.6C14 7.2 15.4 6 17.4 6c3.3 0 5.1 3.6 3.6 6.7C19 16.6 12 21 12 21z" },
   { href: "/about", label: "서비스 소개", short: "소개", icon: "M12 8a1 1 0 100-2 1 1 0 000 2zM12 11v6M4 4h16v16H4z" },
 ];
+/**
+ * 넓은 화면에만 한 칸 더 — "지금 신청 가능한 공고"(/open).
+ * 휴대폰 하단 메뉴는 여섯 칸이 이미 꽉 차서, 좁은 화면에서는 홈·꼬리글 링크로 이어 준다.
+ */
+const desktopLinks = [
+  ...links,
+  { href: "/open", label: "신청 가능", short: "신청", icon: "M20 6L9 17l-5-5" },
+];
+
 export default function NavBar() {
   const { data: session, status } = useSession();
   const path = usePathname();
@@ -37,7 +46,7 @@ export default function NavBar() {
     <TopNav
       label="주 메뉴"
       heading={<TopNavHeading logo={<span className="brand-mark" aria-hidden="true">집<span/></span>} heading="공공임대모아" headingHref="/" />}
-      startContent={<div className="hidden md:contents">{links.map(l => <TopNavItem key={l.href} label={l.label} href={l.href} isSelected={active(l.href)} onClick={onTabClick(l.href)} />)}</div>}
+      startContent={<div className="hidden md:contents">{desktopLinks.map(l => <TopNavItem key={l.href} label={l.label} href={l.href} isSelected={active(l.href)} onClick={onTabClick(l.href)} />)}</div>}
       endContent={status === "loading" ? <span className="skeleton-shimmer h-8 w-20"/> : session ? <NavUser name={session.user?.name} isAdmin={(session.user as { isAdmin?: boolean } | undefined)?.isAdmin}/> : path.startsWith("/auth") ? null : <><Button label="로그인" variant="ghost" href={`/auth/login${back}`} /><Button label="시작하기" variant="primary" href={`/auth/signup${back}`} /></>}
     />
     {/* 모바일 하단 메뉴 — Astryx 에 대응하는 부품이 없어 그대로 둔다 */}

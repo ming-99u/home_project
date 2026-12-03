@@ -184,7 +184,7 @@ export default function DepositClient({
       <CalcRelatedPrograms
         groups={related}
         categories={category ? [category] : [...CATEGORIES]}
-        limit={5}
+        limit={3}
         picker={{
           value: category,
           options: [{ value: "", label: "전체" }, ...CATEGORIES.map((c) => ({ value: c, label: c }))],
