@@ -17,6 +17,24 @@ from collections.abc import Iterable
 
 CATEGORIES = ("행복주택", "국민임대", "영구임대", "매입·전세임대", "장기전세·안심주택", "신혼희망타운")
 
+# 공사가 주는 분류 이름이 우리 6종과 다를 때 — 화면·통계의 탭에 반드시 들어가게 맞춘다.
+#   탭에 없는 분류로 들어가면 전체 목록에서만 보이고, 유형 필터·통계에서는 빠진다 (2026-12-04: 41건 중 6건).
+#   원래 이름은 subcategory 에 그대로 남으므로, 나중에 '통합공공임대'를 따로 떼고 싶으면 DB 값만 바꾸면 된다.
+CATEGORY_ALIASES: dict[str, str] = {
+    "매입임대": "매입·전세임대",
+    "전세임대": "매입·전세임대",
+    "공공임대": "국민임대",
+    "통합공공임대": "국민임대",
+}
+
+
+def canonical_category(value: object) -> str:
+    """분류 이름을 6종 중 하나로 맞춘다 — 모르는 이름이면 빈 문자열."""
+    text = clean(value)
+    if text in CATEGORIES:
+        return text
+    return CATEGORY_ALIASES.get(text, "")
+
 # 유형별 키워드 — (단어, 가중치). 제목 3배, 본문 1배.
 CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
     "행복주택": (("행복주택", 6), ("행복 주택", 6)),
@@ -230,6 +248,7 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     """제목·본문 키워드 점수로 공급 유형 하나. 단서가 없으면 default, 그것도 없으면 행복주택."""
     title_text = clean(title)
     body_text = clean(body)[:4000]
+    fallback = canonical_category(default)
     scores: dict[str, int] = {}
     for category, words in CATEGORY_KEYWORDS.items():
         score = 0
@@ -241,12 +260,12 @@ def classify(title: str, body: str = "", default: str = "") -> str:
         if score:
             scores[category] = score
     if not scores:
-        return default or "행복주택"
+        return fallback or "행복주택"
     best = max(scores.values())
     for category in PRIORITY:
         if scores.get(category) == best:
             return category
-    return default or "행복주택"
+    return fallback or "행복주택"
 
 
 def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:

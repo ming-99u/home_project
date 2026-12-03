@@ -27,6 +27,25 @@ class ClassifyTest(unittest.TestCase):
         for title, expected in cases.items():
             self.assertEqual(normalize.classify(title), expected, title)
 
+    def test_공사_분류_이름을_6종으로_맞춘다(self):
+        # 2026-12-04 라이브: 탭에 없는 분류로 들어가 유형 필터·통계에서 빠진 6건
+        cases = {
+            "매입임대": "매입·전세임대",
+            "전세임대": "매입·전세임대",
+            "공공임대": "국민임대",
+            "통합공공임대": "국민임대",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(normalize.canonical_category(raw), expected, raw)
+        self.assertEqual(normalize.canonical_category("행복주택"), "행복주택")
+        self.assertEqual(normalize.canonical_category("가정어린이집"), "")
+        # 단서가 없으면 공사가 준 분류를 6종으로 맞춰 쓴다
+        self.assertEqual(
+            normalize.classify("충북혁신클러스터 통합공공임대(일자리연계형 지원주택)", default="통합공공임대"),
+            "국민임대",
+        )
+        self.assertEqual(normalize.classify("○○단지 임대주택", default="매입임대"), "매입·전세임대")
+
     def test_title_wins_over_body(self):
         body = "국민임대주택 소득·자산 기준 안내"
         self.assertEqual(normalize.classify("행복주택 예비입주자 모집", body), "행복주택")
