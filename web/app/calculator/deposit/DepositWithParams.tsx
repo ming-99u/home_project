@@ -27,5 +27,7 @@ export default function DepositWithParams({
   const qs = params.toString();
   // eslint-disable-next-line react-hooks/exhaustive-deps -- qs 가 같으면 주소도 같다
   const initial = useMemo(() => parseDepositParams(queryRecord(params)), [qs]);
-  return <DepositClient rules={rules} initial={initial} related={related} />;
+  // 주소는 마운트 뒤에 읽히므로 첫 렌더의 initial 은 늘 비어 있다. 화면 상태는 처음 값으로 한 번 정해지니
+  // 주소 조건이 바뀌면 key 로 다시 마운트해 입력칸을 채운다(비즈모아 QueryPrefill 과 같은 방식).
+  return <DepositClient key={qs} rules={rules} initial={initial} related={related} />;
 }
