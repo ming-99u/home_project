@@ -31,7 +31,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import AdGate from "@/components/AdGate";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
-import { findProgramForDetail, isExpired, listOpenProgramsByCategory } from "@/lib/db";
+import { findProgramForDetail, isExpired, listSitemapPrograms, listOpenProgramsByCategory } from "@/lib/db";
 import { resolveDetailBlocks } from "@/lib/detail-blocks";
 import { pickForm } from "@/lib/form-download";
 import {
@@ -48,6 +48,16 @@ import { categoryPageByCategory, plainText } from "@/lib/site";
 // 상세 페이지와 같은 기준 — 배포 때 만든 HTML 을 그대로 보낸다(시간 갱신 없음, docs/isr-cache.md).
 // 공고·서식 목록은 하루 한 번(수집) 갱신되고 재배포에서 새로 만들어진다.
 export const revalidate = false;
+
+/**
+ * 배포 때 서식 다운로드 안내도 미리 그려 둔다 — 첫 방문 요청에서 그리면 Workers 무료 CPU 10ms 를 넘겨
+ * 503(1102)이 날 수 있다(상세 페이지의 generateStaticParams 와 같은 이유). 서식이 없는 글은 404 로 남고
+ * (예전과 같은 응답), 배포 뒤 새로 들어온 글은 요청 때 그려진다. 빌드 때 DB 를 못 읽으면 미리 그리기를 건너뛴다.
+ */
+export async function generateStaticParams() {
+  const rows = await listSitemapPrograms().catch(() => []);
+  return rows.filter((row) => !!row.slug).slice(0, 400).map((row) => ({ slug: row.slug }));
+}
 
 /** 화면에서 보여 줄 만큼만 자른 한 줄 — 원문 문장을 새로 쓰지 않는다 */
 function clip(text: string | null | undefined, max: number): string {
