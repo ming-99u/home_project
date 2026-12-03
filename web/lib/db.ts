@@ -7,6 +7,7 @@
  */
 import { db, publicDb, sanitizeSearchTerm } from "./supabase";
 import { countReviewsByProgram } from "./community";
+import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
 import { normalizeSido, sidoAliases } from "./regions";
 import { daysUntil, deadlineEnd } from "./deadline";
@@ -119,18 +120,23 @@ export interface ProgramRecord {
     본문HTML?: string;
     발행상태?: string;
   };
-  /** 공개된 회원 후기·꿀팁 수 — 목록 카드의 `후기 N` 배지 (0 이면 배지를 숨긴다) */
+  /** 공개된 후기 수 — 회원 후기 + 블로그를 읽고 다시 쓴 현장 후기. 목록 카드의 `후기 N` 배지 (0 이면 배지를 숨긴다) */
   reviewCount?: number;
 }
 
 /**
- * 카드 목록에 회원 후기 수를 붙인다 — 지원사업 id 를 모아 **한 번** 센다(lib/community.ts).
+ * 카드 목록에 후기 수를 붙인다 — 지원사업 id 를 모아 **한 번** 센다
+ * (회원 후기 lib/community.ts + 현장 후기 lib/reviews.ts).
  * 집계가 실패해도 목록은 그대로 돌려준다 (배지만 빠지고 화면은 뜬다).
  */
 async function withReviewCounts<T extends { id: string }>(records: T[]): Promise<T[]> {
   if (!records.length) return records;
-  const counts = await countReviewsByProgram(records.map((r) => r.id)).catch(() => ({} as Record<string, number>));
-  return records.map((r) => ({ ...r, reviewCount: counts[r.id] ?? 0 }));
+  const ids = records.map((r) => r.id);
+  const [member, field] = await Promise.all([
+    countReviewsByProgram(ids).catch(() => ({}) as Record<string, number>),
+    countFieldTips(ids).catch(() => ({}) as Record<string, number>),
+  ]);
+  return records.map((r) => ({ ...r, reviewCount: (member[r.id] ?? 0) + (field[r.id] ?? 0) }));
 }
 
 export function toProgramRecord(row: ProgramRow): ProgramRecord {

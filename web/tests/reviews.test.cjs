@@ -1,0 +1,48 @@
+// lib/reviews.ts — 화면에 붙는 순수 함수 (node tests/reviews.test.cjs)
+//
+// 지키려는 것
+//  1) 주제 코드 → 화면 이름이 pipeline/src/home_data/reviews.py 의 주제와 어긋나지 않는다
+//  2) 카드 미리보기는 문장 중간에서 끊지 않는다 (말이 되게 자른다)
+//  3) "공개된 신청자 글을 다시 쓴 경험" 안내 문구에 출처·블로그 같은 말이 없다
+//  4) 상세·게시판 조회가 후기 5분 캐시(REVIEW_REVALIDATE)를 쓰지 않는다 — 상세 30분 캐시 보호
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { lib } = require('./_load-ts.cjs');
+
+const R = lib('reviews');
+
+// ── 주제 이름 ───────────────────────────────────────────────
+assert.equal(R.reviewTopicLabel('haengbok'), '행복주택');
+assert.equal(R.reviewTopicLabel('national-rental'), '국민임대');
+assert.equal(R.reviewTopicLabel('maeip-rental'), '매입임대');
+assert.equal(R.reviewTopicLabel('jeonse-rental'), '전세임대');
+assert.equal(R.reviewTopicLabel('youth-safe'), '청년안심주택');
+assert.equal(R.reviewTopicLabel('long-term-rental'), '10년 공공임대');
+assert.equal(R.reviewTopicLabel('documents'), '서류·심사');
+assert.equal(R.reviewTopicLabel('unknown-code'), '현장 팁', '모르는 주제는 기본 이름');
+assert.equal(R.reviewTopicLabel(null), '현장 팁');
+
+// ── 미리보기 ────────────────────────────────────────────────
+const long =
+  '작년 3월에 SH 행복주택 공고를 보고 청약을 넣었어요. 경쟁률이 12대 1이었는데 1순위로 당첨됐고, 보증금 6,800만원에 월세 17만원 조건으로 계약했어요. 서류는 계좌 거래내역까지 챙기라고 해서 은행에 다녀왔어요.';
+const cut = R.tipExcerpt(long, 80);
+assert.ok(cut.length <= 82, `80자 근처로 잘린다 (${cut.length})`);
+assert.ok(cut.endsWith('…'), '잘렸으면 말줄임표');
+assert.ok(!/\s$/.test(cut.replace('…', '')), '공백으로 끝나지 않는다: ' + cut);
+assert.equal(R.tipExcerpt('짧은 팁이에요.', 80), '짧은 팁이에요.');
+assert.equal(R.tipExcerpt('  여러   칸   공백  ', 80), '여러 칸 공백');
+
+// ── 안내 문구 ───────────────────────────────────────────────
+assert.ok(R.FIELD_TIPS_NOTE.includes('다시 쓴'));
+for (const word of ['블로그', '출처', '요약', '네이버', 'http']) {
+  assert.ok(!R.FIELD_TIPS_NOTE.includes(word), `안내 문구에 '${word}' 가 없어야 한다`);
+}
+
+// ── 캐시 ────────────────────────────────────────────────────
+const source = fs.readFileSync(path.join(__dirname, '../lib/reviews.ts'), 'utf8');
+const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+assert.doesNotMatch(code, /REVIEW_REVALIDATE/, '상세·게시판 후기 조회에 5분 캐시를 쓰면 상세 30분 캐시가 깎인다');
+assert.match(code, /publicDb\(PUBLIC_REVALIDATE\)/, '후기 조회는 기본 30분 캐시(PUBLIC_REVALIDATE)를 쓴다');
+
+console.log('reviews: ok');

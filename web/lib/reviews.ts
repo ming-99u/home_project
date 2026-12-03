@@ -1,0 +1,135 @@
+/**
+ * 청약·입주 현장 후기·팁 — 공개 블로그 글을 읽고 **다시 쓴** 팁 (pipeline/src/home_data/reviews.py).
+ *
+ * 지키는 것
+ *  1) 화면에 출처·원문 링크·"블로그 요약" 같은 말을 싣지 않는다(사용자 기준 2026-11-25).
+ *     원문 출처는 DB(`home_program_reviews.source_*`)에만 남기고, 웹은 공개 view
+ *     (`home_program_reviews_public`)에서 출처 칸을 뺀 값만 읽는다.
+ *  2) 005_program_reviews.sql 을 실행하지 않은 DB 에서도 500 이 나지 않는다 — 빈 목록.
+ *  3) 글은 파이프라인이 쓴다. 화면은 읽기만 한다(회원 글은 /community 게시판 쪽).
+ */
+import { publicDb, PUBLIC_REVALIDATE } from "./supabase";
+
+export interface FieldTip {
+  id: string;
+  program_id: string | null;
+  program_name: string | null;
+  program_slug: string | null;
+  topic: string;
+  /** tip = 신청·실무 팁 / review = 후기 */
+  kind: string;
+  voice: string | null;
+  headline: string;
+  body: string;
+  /** rule = 파이프라인 규칙 각색 / ai = AI 2차 가공 */
+  confidence: string;
+  reviewed_at: string;
+}
+
+const COLUMNS =
+  "id,program_id,program_name,program_slug,topic,kind,voice,headline,body,confidence,reviewed_at";
+
+/** 주제 코드 → 화면 이름 (pipeline/src/home_data/reviews.py TOPICS 와 같다) */
+export const REVIEW_TOPIC_LABELS: Record<string, string> = {
+  haengbok: "행복주택",
+  "national-rental": "국민임대",
+  "maeip-rental": "매입임대",
+  "jeonse-rental": "전세임대",
+  "youth-safe": "청년안심주택",
+  "long-term-rental": "10년 공공임대",
+  documents: "서류·심사",
+};
+
+export function reviewTopicLabel(code: string | null | undefined): string {
+  if (!code) return "현장 팁";
+  return REVIEW_TOPIC_LABELS[code] ?? "현장 팁";
+}
+
+/** 팁 아래에 한 줄로 붙는 안내 — 출처를 밝히지 않되, 공식 정보가 아님을 분명히 한다 */
+export const FIELD_TIPS_NOTE =
+  "공개된 신청자 글을 읽고 다시 쓴 경험이에요. 보증금·월세·자격·기한은 공고문 원문을 확인하세요.";
+
+/** 테이블·view 가 없을 때(005 이전) 조용히 빈 목록 — 로그는 한 번만 */
+let warned = false;
+function noteMissing(err: { code?: string; message?: string }) {
+  if (warned) return;
+  warned = true;
+  console.warn(
+    "[reviews] 후기 테이블이 없습니다 — 005_program_reviews.sql 을 실행하면 켜집니다:",
+    err.message,
+  );
+}
+
+function isMissingRelation(err: { code?: string; message?: string } | null): boolean {
+  if (!err) return false;
+  const code = err.code ?? "";
+  return code === "42P01" || code === "PGRST205" || /does not exist|schema cache/i.test(err.message ?? "");
+}
+
+/**
+ * 공고 상세의 "청약·입주 현장 후기" — 최신순.
+ *
+ * 상세 페이지는 revalidate 1800 이라 기본 캐시(PUBLIC_REVALIDATE)를 쓴다. 후기 캐시(300초)를 쓰면
+ * 페이지 캐시 TTL 이 그쪽으로 깎여 재생성이 6배로 늘어난다(2026-11-26 실측).
+ */
+export async function listProgramReviews(programId: string, limit = 3): Promise<FieldTip[]> {
+  if (!programId) return [];
+  const { data, error } = await publicDb(PUBLIC_REVALIDATE)
+    .from("home_program_reviews_public")
+    .select(COLUMNS)
+    .eq("program_id", programId)
+    .order("reviewed_at", { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (isMissingRelation(error)) noteMissing(error);
+    else console.warn("[reviews] 공고 후기 조회 실패:", error.message);
+    return [];
+  }
+  return (data ?? []) as unknown as FieldTip[];
+}
+
+/** 게시판의 현장 후기 — 최신순 */
+export async function listLatestReviews(limit = 8): Promise<FieldTip[]> {
+  const { data, error } = await publicDb(PUBLIC_REVALIDATE)
+    .from("home_program_reviews_public")
+    .select(COLUMNS)
+    .order("reviewed_at", { ascending: false })
+    .limit(limit);
+  if (error) {
+    if (isMissingRelation(error)) noteMissing(error);
+    else console.warn("[reviews] 현장 후기 조회 실패:", error.message);
+    return [];
+  }
+  return (data ?? []) as unknown as FieldTip[];
+}
+
+/** 목록 카드의 `후기 N` 배지 — 공고 id 여러 개를 한 번에 센다 */
+export async function countFieldTips(programIds: string[]): Promise<Record<string, number>> {
+  const ids = [...new Set(programIds.filter(Boolean))].slice(0, 100);
+  if (!ids.length) return {};
+  const { data, error } = await publicDb(PUBLIC_REVALIDATE)
+    .from("home_program_reviews_public")
+    .select("program_id")
+    .in("program_id", ids);
+  if (error) {
+    if (isMissingRelation(error)) noteMissing(error);
+    return {};
+  }
+  const counts: Record<string, number> = {};
+  for (const row of (data ?? []) as { program_id: string | null }[]) {
+    if (row.program_id) counts[row.program_id] = (counts[row.program_id] ?? 0) + 1;
+  }
+  return counts;
+}
+
+/** 팁 한 줄 요약 — 카드 밖(게시판)에서 쓴다. 문장이 잘려도 말이 되게 마침표에서 끊는다 */
+export function tipExcerpt(body: string, max = 120): string {
+  const text = String(body ?? "").replace(/\s+/g, " ").trim();
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("다 "), cut.lastIndexOf("요 "));
+  if (end >= 40) return cut.slice(0, end + 1).trim() + "…";
+  // 마침표가 없으면 낱말 중간에서 끊지 않는다
+  const space = cut.lastIndexOf(" ");
+  return (space > 30 ? cut.slice(0, space) : cut).trim() + "…";
+}

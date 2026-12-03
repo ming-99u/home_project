@@ -100,6 +100,15 @@ class Supabase:
         except (TypeError, ValueError):
             return 0
 
+    def upsert_review(self, payload: dict[str, Any]) -> str:
+        """청약·입주 후기·팁 1건 적재(005) — 'inserted' | 'updated' | 'unchanged'.
+
+        005_program_reviews.sql 을 실행하지 않은 DB 라면 RPC 가 없어 SupabaseError 가 난다.
+        호출부(cli reviews-apply)가 그 오류를 '건너뜀'으로 세고 안내한다.
+        """
+        result = self._request("POST", "rpc/home_upsert_review", {"payload": payload})
+        return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
+
     def log_run(self, row: dict[str, Any]) -> None:
         try:
             self._request("POST", "home_collect_runs", row, prefer="return=minimal")

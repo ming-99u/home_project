@@ -25,6 +25,8 @@ import RentalFacts from "@/components/RentalFacts";
 import TrackedLink from "@/components/TrackedLink";
 import ProgramReviews, { ReviewTeaser } from "@/components/ProgramReviews";
 import CommunityProgramReviews from "@/components/CommunityProgramReviews";
+import FieldTips from "@/components/FieldTips";
+import { listProgramReviews } from "@/lib/reviews";
 import BookmarkButton from "@/components/BookmarkButton";
 import ShareButtons from "@/components/ShareButtons";
 import { deadlineDisplay } from "@/lib/deadline";
@@ -324,6 +326,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         .then((m) => m[programId] ?? 0)
         .catch(() => 0)
     : 0;
+  // 블로그를 읽고 다시 쓴 청약·입주 현장 후기 — 005 이전 DB면 빈 목록이라 이 칸이 뜨지 않는다.
+  // 상세 페이지 캐시(1800초)를 깎지 않도록 기본 PUBLIC_REVALIDATE 로 읽는다(lib/reviews.ts).
+  const fieldTips = programId ? await listProgramReviews(programId, 3).catch(() => []) : [];
   // 지역 표기 → 지역 허브 링크
   const sidoKey = post.시도 ? normalizeSido(post.시도) : null; // 약칭 = URL 키 (lib/regions.ts)
   const regionHref = !sidoKey || sidoKey === "전국" ? null : `/region/${encodeURIComponent(sidoKey)}`;
@@ -373,6 +378,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
     g?.tips && { id: "tips", label: "신청 팁" },
     g?.faq && { id: "faq", label: "자주 묻는 질문" },
     reviewTotal > 0 && { id: "community", label: "회원 후기" },
+    fieldTips.length > 0 && { id: "field-tips", label: "현장 후기" },
     g?.reviews?.length && { id: "reviews", label: "신청 후기" },
   ].filter(Boolean) as { id: string; label: string }[];
 
@@ -615,6 +621,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
 
             {/* 경험 정보 — 공식 사실·해설 바로 아래에 따로. '놓치기 쉬운 점'·FAQ 를 읽은 흐름에서 이어진다 */}
             {post.해설?.reviews && <ProgramReviews reviews={post.해설.reviews} name={post.제목} />}
+
+            {/* 청약·입주 현장 후기 — 공개 글을 읽고 다시 쓴 경험. 회원 후기(#community)와 다른 칸 */}
+            {fieldTips.length > 0 && <FieldTips tips={fieldTips} />}
 
             <DetailChanges
               slug={post.슬러그}
