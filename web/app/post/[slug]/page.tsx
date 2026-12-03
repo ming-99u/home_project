@@ -29,7 +29,9 @@ import FieldTips from "@/components/FieldTips";
 import { listProgramReviews } from "@/lib/reviews";
 import BookmarkButton from "@/components/BookmarkButton";
 import ShareButtons from "@/components/ShareButtons";
-import { deadlineDisplay } from "@/lib/deadline";
+import AddToCalendar from "@/components/AddToCalendar";
+import CompareLinks from "@/components/CompareLinks";
+import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
 import DocChecklist from "@/components/DocChecklist";
@@ -342,6 +344,8 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   const region = [post.시도, post.시군구].filter(Boolean).join(" ");
   // "2026-10-02 ~ 2026-11-20" → "10월 2일 ~ 11월 20일 · D-13" (lib/deadline.ts)
   const dl = deadlineDisplay(post.마감일, post.신청마감일);
+  // 캘린더에 저장할 마감일 — 날짜를 못 읽는 상시·기간 미상이면 null 이라 버튼을 두지 않는다
+  const calendarDay = deadlineEnd(post.신청마감일, post.마감일);
   const dday = dl.days === null ? null : dl.dday;
   const deadline = dday ? `${dl.text} · ${dl.dday}` : dl.text;
   // 본문 속 맨글자 주소(gwwell.kr/…, 네이버 단축 주소)는 눌리게
@@ -529,12 +533,28 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                   </div>
                 )}
               </div>
+
+              {/* 마감일 저장 — 서버에 파일을 만들지 않고 브라우저에서만 .ics 를 만든다(정적 캐시 유지) */}
+              {!post.마감 && calendarDay && (
+                <div className="mt-4">
+                  <AddToCalendar
+                    title={post.제목}
+                    date={calendarDay}
+                    deadlineText={dl.text}
+                    url={`${SITE_URL}/post/${encodeURIComponent(post.슬러그)}`}
+                    siteName={SITE_NAME}
+                  />
+                </div>
+              )}
             </Card></header>
 
             {post.해설?.quick && <GuideQuick quick={post.해설.quick} color={color} />}
 
             {/* 공공임대는 보증금·자격·일정이 가장 먼저 궁금하다 — 요약 바로 아래에 둔다 */}
             <RentalFacts guide={post.해설} color={color} agency={post.공사} complex={post.단지} />
+
+            {/* 보증금·자격·유형 비교로 이어지는 길 — 공급 유형에 맞는 계산기·비교 글 */}
+            <CompareLinks category={post.카테고리} />
 
             {/* 바로가기 — 휴대폰에서 9,000px 넘는 글이라 후기·FAQ 까지 한 번에 내려갈 길을 준다 */}
             {toc.length >= 3 && (
