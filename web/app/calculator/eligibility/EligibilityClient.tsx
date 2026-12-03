@@ -126,7 +126,7 @@ export default function EligibilityClient({
         ))}
       </div>
 
-      <CalcRelatedPrograms groups={related} categories={relatedCategories} limit={5} />
+      <CalcRelatedPrograms groups={related} categories={relatedCategories} limit={3} />
 
       <Card elevation="low" className="mt-6 p-5">
         <Heading level={2} className="text-base">기준을 확인한 공고</Heading>

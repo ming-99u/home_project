@@ -53,7 +53,10 @@ export default async function LatestPage() {
       <header className="mb-8">
         <Heading level={1}>{TITLE}</Heading>
         <Text as="p" display="block" color="secondary" className="mt-2 max-w-2xl text-[15px] leading-[1.75]">{DESCRIPTION}</Text>
-        <Text as="p" display="block" color="secondary" className="mt-2">{today} 기준</Text>
+        <Text as="p" display="block" color="secondary" className="mt-2">
+          {today} 기준 · 지금 신청할 수 있는 공고만 보려면{" "}
+          <Link href="/open" className="text-[var(--accent-dark)] underline underline-offset-2">지금 신청 가능한 공고 총정리</Link>
+        </Text>
       </header>
 
       <section className="mb-10" aria-labelledby="closing">

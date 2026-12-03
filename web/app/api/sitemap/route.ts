@@ -43,6 +43,8 @@ export async function GET() {
   const staticPages: Entry[] = [
     { url: SITE_URL, priority: "1.0", changefreq: "daily", lastmod: today },
     { url: `${SITE_URL}/latest`, priority: "0.7", changefreq: "daily", lastmod: today },
+    // 지금 신청 가능한 공고 허브 — 상시 검색 유입 입구 (2026-12-03)
+    { url: `${SITE_URL}/open`, priority: "0.9", changefreq: "daily", lastmod: today },
     // 후기·꿀팁 게시판 — 검색 유입 입구
     { url: `${SITE_URL}/community`, priority: "0.5", changefreq: "daily", lastmod: today },
     ...TRUST_PAGES.map((p) => ({ url: `${SITE_URL}${p.href}`, priority: "0.3", changefreq: "yearly" })),

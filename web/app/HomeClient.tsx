@@ -64,7 +64,8 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
   const category = params.get("cat") || "전체";
   const agency = (params.get("agency") || "").toUpperCase();
   const query = params.get("q") || "";
-  const sort = params.get("sort") || "latest";
+  // 정렬 3종 — 마감임박순(기본) · 최신순 · 인기순(조회순). 2026-12-03 두 사이트 통일
+  const sort = params.get("sort") || "deadline";
   const offset = String(Math.max(0, parseInt(params.get("offset") || "0", 10) || 0));
 
   useEffect(() => { setSearch(query); }, [query]);
@@ -172,7 +173,7 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
             <div><dt>7일 안에 마감</dt><dd className={initial.week.closing ? "is-soon" : undefined}>{initial.week.closing}건</dd></div>
           </dl>
         ) : <p>새로 올라온 공고와 접수 마감이 가까운 공고를 모아 봤어요.</p>}
-        <Link href="/latest" className="week-link"><span>이번 주 목록 </span>보기</Link>
+        <Link href="/open" className="week-link"><span>지금 신청 가능한 공고 </span>보기</Link>
       </aside>
     </section>
 
@@ -201,7 +202,7 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
             <Button variant={agency ? "ghost" : "secondary"} size="sm" label="전체 공사" className="shrink-0" onClick={() => update({ agency: "" })} />
             {AGENCIES.map(a => <Button key={a} variant={agency === a ? "secondary" : "ghost"} size="sm" label={a} className="shrink-0" onClick={() => update({ agency: a })} />)}
           </div>
-          <div ref={resultsRef} className="results-toolbar" style={{ scrollMarginTop: 80 }}><div><strong>{regionName}</strong><span>{query ? `‘${query}’ 검색 결과` : `공고${!region && stats ? ` ${categoryTotal}건` : ""}`}</span>{region && !query && <small>{regionCounts ? `이 지역 공고 ${regionCounts[region] ?? 0}건 먼저, 전국 공고 ${nationwideCount}건 포함` : "이 지역 공고 먼저, 전국 공고 포함"}</small>}</div><Selector label="정렬 방식" isLabelHidden variant="ghost" size="sm" presentation="adaptive" options={[{ value: "latest", label: "최신 등록순" }, { value: "deadline", label: "마감 임박순" }, { value: "name", label: "이름순" }]} value={sort} onChange={v => v && update({ sort: v })} /></div>
+          <div ref={resultsRef} className="results-toolbar" style={{ scrollMarginTop: 80 }}><div><strong>{regionName}</strong><span>{query ? `‘${query}’ 검색 결과` : `공고${!region && stats ? ` ${categoryTotal}건` : ""}`}</span>{region && !query && <small>{regionCounts ? `이 지역 공고 ${regionCounts[region] ?? 0}건 먼저, 전국 공고 ${nationwideCount}건 포함` : "이 지역 공고 먼저, 전국 공고 포함"}</small>}</div><Selector label="정렬 방식" isLabelHidden variant="ghost" size="sm" presentation="adaptive" options={[{ value: "deadline", label: "마감임박순" }, { value: "latest", label: "최신순" }, { value: "views", label: "인기순(조회순)" }]} value={sort} onChange={v => v && update({ sort: v })} /></div>
           <div aria-live="polite" aria-busy={loading}>
             {loading ? <div className="program-grid">{/* 한 쪽과 같은 수만큼 자리만 잡아 둔다 — 페이지를 넘기거나 뒤로 올 때 화면이 위로 튄다 */}{Array.from({ length: HOME_PAGE_SIZE }, (_, i) => <div className="program-skeleton" key={i}><i/><i/><i/><i/></div>)}</div> : error ? <Banner status="error" title="잠시 연결이 어려워요" description={error} endContent={<Button label="다시 불러오기" variant="secondary" className="shrink-0" onClick={() => setRetry(v => v + 1)} />} /> : records.length ? <div className="program-grid">{records.map((r, i) => <Fragment key={r.id}><ProgramCard data={r}/>{i === 3 && records.length > 4 && <div className="col-span-full"><AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed"/></div>}</Fragment>)}</div> : <Card padding={8}><EmptyState headingLevel={3} title="조건에 맞는 공고가 아직 없어요" description={query ? `‘${query}’ 관련 공고는 아직 없어요. 다른 낱말로 찾아보세요.` : "검색어를 바꾸거나 지역·유형을 넓혀보세요."} actions={<div className="flex flex-wrap justify-center gap-2"><Button label="전체 공고 보기" variant="secondary" onClick={() => update({ region: "", all: "1", cat: "", q: "", agency: "" })} /></div>} /></Card>}
           </div>

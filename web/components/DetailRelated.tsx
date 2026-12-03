@@ -21,6 +21,8 @@ import type { ProgramChange, ProgramRecord } from "@/lib/db";
 
 export interface DetailRelatedQuery {
   slug: string;
+  /** 지금 보고 있는 글 제목 — 유사 공고 점수의 핵심 낱말 겹침에 쓴다(4개 사이트 공통 점수제) */
+  title?: string;
   category?: string;
   /** 시도 (예: "서울") — 같은 지역 조회 기준 */
   region?: string;
@@ -42,6 +44,7 @@ const inflight = new Map<string, Promise<Payload>>();
 
 function load(q: DetailRelatedQuery): Promise<Payload> {
   const params = new URLSearchParams({ slug: q.slug });
+  if (q.title) params.set("title", q.title.slice(0, 120));
   if (q.category) params.set("cat", q.category);
   if (q.region) params.set("region", q.region);
   if (q.district) params.set("district", q.district);
@@ -59,16 +62,16 @@ function load(q: DetailRelatedQuery): Promise<Payload> {
 
 function useDetailRelated(q: DetailRelatedQuery): Payload | null {
   const [data, setData] = useState<Payload | null>(null);
-  const { slug, category, region, district, programId } = q;
+  const { slug, title, category, region, district, programId } = q;
   useEffect(() => {
     let alive = true;
-    void load({ slug, category, region, district, programId }).then((json) => {
+    void load({ slug, title, category, region, district, programId }).then((json) => {
       if (alive) setData(json);
     });
     return () => {
       alive = false;
     };
-  }, [slug, category, region, district, programId]);
+  }, [slug, title, category, region, district, programId]);
   return data;
 }
 
@@ -89,6 +92,7 @@ interface ProgramsProps extends DetailRelatedQuery {
 
 export default function DetailPrograms({
   slug,
+  title,
   category,
   region,
   district,
@@ -99,7 +103,7 @@ export default function DetailPrograms({
   categoryLabel,
   color,
 }: ProgramsProps) {
-  const data = useDetailRelated({ slug, category, region, district, programId });
+  const data = useDetailRelated({ slug, title, category, region, district, programId });
   if (!data) return null;
   const { same, related } = data;
 

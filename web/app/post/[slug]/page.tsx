@@ -13,7 +13,7 @@ import BackButton from "@/components/BackButton";
 import { countReviewsByProgram } from "@/lib/community";
 import { PUBLIC_REVALIDATE } from "@/lib/supabase";
 import DetailPrograms, { DetailChanges } from "@/components/DetailRelated";
-import { findPostBySlug, findProgramForDetail, isExpired, listSitemapPrograms } from "@/lib/db";
+import { findPostBySlug, findProgramForDetail, isExpired, listSitemapPrograms, listTopRelated } from "@/lib/db";
 import { normalizeSido } from "@/lib/regions";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { SITE_NAME, SITE_URL, categoryPageByCategory, metaDescription, plainText } from "@/lib/site";
@@ -329,6 +329,10 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   // 블로그를 읽고 다시 쓴 청약·입주 현장 후기 — 005 이전 DB면 빈 목록이라 이 칸이 뜨지 않는다.
   // 상세 페이지 캐시(revalidate = false)를 깎지 않도록 기본 PUBLIC_REVALIDATE 로 읽는다(lib/reviews.ts).
   const fieldTips = programId ? await listProgramReviews(programId, 3).catch(() => []) : [];
+  // 마감된 글 상단 — 지금 신청 가능한 비슷한 공고 3건(공통 점수제). 마감 글에서만 조회한다(드물게 열린다)
+  const topRelated = post.마감
+    ? await listTopRelated({ slug: post.슬러그, category: post.카테고리, region: post.시도, district: post.시군구, title: post.제목, limit: 3 }).catch(() => [])
+    : [];
   // 지역 표기 → 지역 허브 링크
   const sidoKey = post.시도 ? normalizeSido(post.시도) : null; // 약칭 = URL 키 (lib/regions.ts)
   const regionHref = !sidoKey || sidoKey === "전국" ? null : `/region/${encodeURIComponent(sidoKey)}`;
@@ -416,19 +420,47 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
           <article className="flex-1 min-w-0 space-y-4">
             {/* 마감 정리가 내린 글(소프트 딜리트) — 목록·검색에서는 빠졌고 주소로만 들어온 사람에게 이유와 대안을 준다 */}
             {post.마감 && (
-              <Banner
-                status="warning"
-                title="신청 기간이 지난 자료입니다"
-                description={
-                  <>
-                    <span className="block">
-                      신청 기간이 끝나 목록과 검색에서 내려갔어요. 내용은 참고용으로 남겨 두었으니,
-                      지금 볼 수 있는 비슷한 자료는 아래 ‘이런 자료도 있어요’에서 확인해 보세요.
-                    </span>
-                    {deadline && <span className="mt-1.5 block">신청 기간: {deadline}</span>}
-                  </>
-                }
-              />
+              <div className="space-y-2">
+                <Banner
+                  status="warning"
+                  title="신청 기간이 지난 자료입니다"
+                  description={
+                    <>
+                      <span className="block">
+                        신청 기간이 끝나 목록과 검색에서 내려갔어요. 내용은 참고용으로 남겨 두었으니,
+                        지금 볼 수 있는 비슷한 자료는 아래 ‘이런 자료도 있어요’에서 확인해 보세요.
+                      </span>
+                      {deadline && <span className="mt-1.5 block">신청 기간: {deadline}</span>}
+                    </>
+                  }
+                />
+                {/* 마감 글 상단 — 지금 신청 가능한 대안 3건 (4개 사이트 공통 점수제) */}
+                {topRelated.length > 0 && (
+                  <Card elevation="low" padding={4}>
+                    <p className="text-[13.5px] font-bold text-[var(--text)]">지금 신청할 수 있는 비슷한 공고</p>
+                    <ul className="mt-2 divide-y divide-[var(--border)]">
+                      {topRelated.map((item) => (
+                        <li key={item.id} className="py-2">
+                          <Link
+                            href={`/post/${encodeURIComponent(item.fields.슬러그 || "")}`}
+                            className="text-[13.5px] font-semibold text-[var(--accent-dark)] underline-offset-2 hover:underline"
+                          >
+                            {item.fields.사업명}
+                          </Link>
+                          <p className="mt-0.5 text-[12px] text-[var(--text-subtle)]">
+                            {[item.fields.시도, item.fields.카테고리, deadlineDisplay(item.fields.마감일).text].filter(Boolean).join(" · ")}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-2 text-[12.5px]">
+                      <Link href="/open" className="font-semibold text-[var(--accent-dark)] underline underline-offset-2">
+                        지금 신청 가능한 공고 전체 보기 →
+                      </Link>
+                    </p>
+                  </Card>
+                )}
+              </div>
             )}
             <header id="post-header"><Card elevation="low" padding={6}>
               <div className="flex flex-wrap items-center gap-2 mb-3">
@@ -662,6 +694,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                 서버 HTML 에서 빼서 ISR 재생성 CPU 를 낮췄다. 검색에 실리는 본문이 아니라 탐색용 목록이다. */}
             <DetailPrograms
               slug={post.슬러그}
+              title={post.제목}
               category={post.카테고리}
               region={post.시도}
               district={post.시군구}
