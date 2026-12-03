@@ -1,0 +1,83 @@
+# 화면 캐시 — 왜 시간 갱신(ISR)을 끄고 배포 때 HTML 을 만드는가
+
+2026-12-03 복지모아(`gov_project`) 운영에서 `/` · `/latest` · `/category/*` · `/calculator/*` 가
+**간헐 HTTP 500** 과 **503 (error code: 1102)** 으로 8번 중 3~5번 끊겼다. 원인은 ISR 이었고,
+같은 구조(Next.js 16 + `@opennextjs/cloudflare`, Workers 무료 플랜 CPU 10ms)를 쓰는 공공임대모아도
+같은 사고가 날 수 있어 **같은 방식으로 맞췄다**. 아래는 그 결정과 되돌리는 법이다.
+
+## 증상 (복지모아 실측)
+
+| 경로 | 응답 | 비고 |
+| --- | --- | --- |
+| `/`, `/latest`, `/category/*`, `/calculator/*`, `/post/*`, `/community` | 200 과 500/503 이 섞임 (40~50%) | `export const revalidate` 가 있던 화면 |
+| `/about`, `/privacy`, `/terms` | 항상 200 | `revalidate` 가 없던 정적 화면 |
+| `/api/stats`, `/api/sitemap`, `/rss.xml` | 500 섞임 | `revalidate` 가 있던 라우트 |
+
+500 응답은 본문 `Internal Server Error`(21바이트)에 CPU 5ms — **CPU 초과가 아니라 렌더 도중 던져진
+예외**였고, 503 은 `1102` = 무료 플랜 CPU 10ms 초과였다.
+
+## 원인 — 요청이 끝난 뒤에 끝나야 하는 재생성
+
+```
+Error: This promise was created by a request that has since ended, so it can never settle.
+With the handle_cross_request_promise_resolution compatibility flag, a promise can only settle
+in the request that created it, and settling it after that request ends is dropped.
+    at async rF.get (worker.js)        ← Next 16 ResponseCache.get
+```
+
+1. ISR 화면의 캐시가 `revalidate`(5분·30분) 만큼 지나 STALE 이 된다.
+2. `ResponseCache.get()` 이 **먼저 낡은 HTML 로 응답을 끝낸다**.
+3. 이어지는 재생성(다시 그리기 → R2 쓰기)은 그 요청 컨텍스트에 매달려 있다.
+4. 응답이 끝나 컨텍스트가 사라지면 후속 작업은 **버려진다**.
+5. 재생성 프로미스는 끝나지 않은 채 `ResponseCache.getBatcher.pending` 에 남는다(isolate 공유).
+6. 다음 요청이 같은 화면을 부르면 그 죽은 프로미스를 기다린다 → 500.
+7. isolate 가 살아 있는 동안 그 화면은 계속 500 → 8번 중 3~5번 실패처럼 보인다.
+
+`handle_cross_request_promise_resolution` 은 `compatibility_date` 2024-10-14 부터 기본으로 켜지는
+플래그다(우리는 2026-11-01). 설정 문제가 아니라 **Next 16 과 Workers 요청 수명이 맞지 않는 문제**다.
+
+## 고친 방법 — 캐시가 STALE 이 되는 순간 자체를 없앤다
+
+**1) 화면·라우트의 시간 갱신 끄기** — `export const revalidate = 300 | 1800 | 3600 | 86400` → **`false`**.
+바뀐 곳: `/`, `/latest`, `/category/[slug]`, `/region/[sido]`, `/compare(/[slug])`,
+`/calculator/{deposit,eligibility}` · `/post/[slug](/download)` · `/community(/[id])`,
+`/api/stats`, `/api/sitemap`, `/rss.xml`, `/llms.txt`.
+
+**2) 데이터 fetch TTL 도 배포 주기보다 길게** — `PUBLIC_REVALIDATE` 1800 → 365일(`lib/supabase.ts`).
+OpenNext 는 **페이지 캐시 TTL 을 그 페이지가 부른 fetch TTL 중 가장 짧은 값**으로 잡는다(PR #74 실측).
+화면 revalidate 만 false 로 두면 fetch 1800초가 상한이 되어 30분마다 다시 STALE 이 된다.
+
+후기·게시판은 예외다. **API**(`/api/community/posts`)는 회원이 방금 쓴 글이 바로 보여야 하므로
+5분(`REVIEW_REVALIDATE`)을 유지한다. 다만 **화면 서버 렌더**가 그 값을 쓰면 페이지 TTL 이 5분으로
+깎이므로 `viewer.revalidate = PUBLIC_REVALIDATE` 를 넘긴다(`lib/community.ts` `Viewer`).
+새 글은 화면이 브라우저에서 API 로 받아 덮으므로 첫 그림이 배포 시점이어도 된다.
+
+**3) 카드의 후기 수만 브라우저가 다시 받는다** — 화면이 배포 때 만들어지면 카드의
+`후기·팁 N` 도 그때 값에 머문다. 숫자만은 새 글이 올라오면 바로 보여야 하므로
+`/api/community/counts?ids=…`(최대 100개, `no-store`, 캐시 없이 집계)를 두고
+`components/ReviewBadge.tsx` 가 마운트 때 한 번(카드 여러 장 → 요청 1번) 받아 배지를 덮어쓴다.
+조회가 실패하면 서버가 그린 값을 그대로 둔다.
+
+내용 갱신은 이렇게 이뤄진다.
+
+- **자료·해설·사이트맵**: 매일 수집·가공 뒤 재배포에서 새로 만든다. 5분·30분 지연을 잃는 것이 아니라
+  배포 주기만큼만 늦어진다.
+- **목록·후기·통계**: 화면이 브라우저에서 `/api/programs` · `/api/stats` · 게시판 API 로 받아 덮는다.
+- **계산기 기준값(`home_calc_rules`)·자료 데이터**: DB 수정은 **다음 배포부터** 반영된다
+  (Data Cache 도 배포 전까지 유지된다).
+
+## 배포 직후에 남는 것 — 옛 캐시 항목
+
+OpenNext 의 R2 ISR 캐시 키에는 buildId 가 들어가지만, 복지모아에서는 배포를 넘겨 옛 항목이 남는 것을
+확인했다. 대부분 경로는 배포 때 다시 채워져 `s-maxage=31536000`(시간 갱신 없음)이 되지만, 옛 300초
+항목이 남은 경로는 한 번 더 STALE 이 될 수 있다. 그때 500 이 보이면 R2 버킷의 `incremental-cache/`
+옛 앞머리를 비우면 다음 요청부터 새로 그린다.
+
+## 되돌리는 법
+
+- 화면 파일의 `export const revalidate = false;` 를 원래 초로 바꾸면 ISR 이 돌아온다.
+- 다만 아래 둘 중 하나가 먼저 준비돼야 한다. 안 그러면 500 이 다시 시작된다.
+  1. Workers 유료 플랜(월 $5, CPU 30초)으로 올려 재생성이 끝까지 돌게 한다.
+  2. `@opennextjs/cloudflare` 가 재생성을 요청 컨텍스트 밖(`ctx.waitUntil`/DO 큐)에서 끝내도록 고쳐진 뒤
+     되돌린다(2026-12-03 현재 1.20.19 에 이 수정이 없다 — opennextjs-cloudflare#1464).
+- `PUBLIC_REVALIDATE` 를 짧게 되돌릴 때는 화면 revalidate 를 먼저 숫자로 되돌린 뒤에 줄인다.

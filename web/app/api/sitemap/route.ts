@@ -6,8 +6,9 @@ import { SITE_URL, SIDO_LIST, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
 import { COMPARE_PAGES } from "@/lib/compare-content";
 
 // /sitemap.xml → 이 라우트 (next.config.js rewrites)
-// 15분마다 한 번만 새로 만들고 그 사이에는 만들어 둔 XML 을 그대로 보낸다 (Workers CPU 절약).
-export const revalidate = 900;
+// 배포 때 만든 XML 을 그대로 보낸다 — 시간 갱신(ISR) 없음. 색인 목록은 재배포(매일 수집 뒤)에서 갱신된다.
+// 경위·되돌리는 법: docs/isr-cache.md
+export const revalidate = false;
 
 type Entry = { url: string; priority: string; changefreq: string; lastmod?: string };
 

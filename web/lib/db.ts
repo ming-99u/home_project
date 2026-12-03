@@ -5,7 +5,7 @@
  * UI 컴포넌트는 아직 Airtable 시절의 한글 키({ id, fields: { 사업명 ... } })를 기대합니다.
  * 그 간극을 이 파일의 매퍼가 흡수합니다. UI를 영문 키로 정리하면 매퍼만 걷어내면 됩니다.
  */
-import { db, publicDb, sanitizeSearchTerm } from "./supabase";
+import { db, publicDb, sanitizeSearchTerm, PUBLIC_REVALIDATE } from "./supabase";
 import { countReviewsByProgram } from "./community";
 import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
@@ -125,18 +125,40 @@ export interface ProgramRecord {
 }
 
 /**
- * 카드 목록에 후기 수를 붙인다 — 지원사업 id 를 모아 **한 번** 센다
- * (회원 후기 lib/community.ts + 현장 후기 lib/reviews.ts).
+ * 카드 배지용 후기 수 — 회원 후기(lib/community.ts) + 현장 후기(lib/reviews.ts)를 id 별로 더한 값.
+ *
+ * 서버 렌더(`withReviewCounts`)와 브라우저 실시간 조회(`/api/community/counts`)가 **같은 규칙**을 쓰도록
+ * 한곳에 모은다. 둘이 다른 규칙으로 세면 화면이 열리자마자 배지 숫자가 튄다.
+ *
+ * opts.revalidate — 서버 렌더는 PUBLIC_REVALIDATE(배포 전까지), 실시간 조회는 0(캐시 없음).
+ * 집계가 실패해도 예외를 던지지 않는다(그 id 는 0).
+ */
+export async function countCardReviews(
+  programIds: string[],
+  opts: { revalidate?: number } = {},
+): Promise<Record<string, number>> {
+  const ids = Array.from(new Set(programIds.filter(Boolean))).slice(0, 100);
+  if (!ids.length) return {};
+  const [member, field] = await Promise.all([
+    countReviewsByProgram(ids, opts).catch(() => ({} as Record<string, number>)),
+    countFieldTips(ids, opts).catch(() => ({} as Record<string, number>)),
+  ]);
+  const counts: Record<string, number> = {};
+  for (const id of ids) counts[id] = (member[id] ?? 0) + (field[id] ?? 0);
+  return counts;
+}
+
+/**
+ * 카드 목록에 후기 수를 붙인다 — 지원사업 id 를 모아 **한 번씩** 센다(countCardReviews).
  * 집계가 실패해도 목록은 그대로 돌려준다 (배지만 빠지고 화면은 뜬다).
+ *
+ * 화면은 배포 때 만들어지므로(revalidate = false) 여기 후기 수는 그 뒤로 낡는다. 카드 배지는
+ * components/ReviewBadge.tsx 가 /api/community/counts 로 숫자만 다시 받아 덮는다.
  */
 async function withReviewCounts<T extends { id: string }>(records: T[]): Promise<T[]> {
   if (!records.length) return records;
-  const ids = records.map((r) => r.id);
-  const [member, field] = await Promise.all([
-    countReviewsByProgram(ids).catch(() => ({}) as Record<string, number>),
-    countFieldTips(ids).catch(() => ({}) as Record<string, number>),
-  ]);
-  return records.map((r) => ({ ...r, reviewCount: (member[r.id] ?? 0) + (field[r.id] ?? 0) }));
+  const counts = await countCardReviews(records.map((r) => r.id), { revalidate: PUBLIC_REVALIDATE });
+  return records.map((r) => ({ ...r, reviewCount: counts[r.id] ?? 0 }));
 }
 
 export function toProgramRecord(row: ProgramRow): ProgramRecord {

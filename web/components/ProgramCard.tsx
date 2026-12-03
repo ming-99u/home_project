@@ -8,6 +8,7 @@ import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
 import CategoryIcon from "./CategoryIcon";
 import BookmarkButton from "./BookmarkButton";
+import ReviewBadge from "./ReviewBadge";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { AGENCY_COLORS } from "@/lib/regions";
 import { deadlineDisplay, untilSuffix } from "@/lib/deadline";
@@ -112,10 +113,9 @@ export default function ProgramCard({ data }: ProgramCardProps) {
         )}
         <span className="ml-auto flex min-w-0 items-center justify-end gap-1.5">
           {/* 후기가 쌓인 사업만 — "실제로 신청해 본 사람이 있다" 는 신호가 상세로 들어갈 이유가 된다.
-              회원 후기 + 블로그를 읽고 다시 쓴 현장 후기(lib/reviews.ts)를 함께 센다 */}
-          {reviewCount > 0 && (
-            <Badge variant="info" label={`후기·팁 ${reviewCount}`} />
-          )}
+              회원 후기 + 블로그를 읽고 다시 쓴 현장 후기(lib/reviews.ts)를 함께 센다.
+              숫자는 배포 때 HTML 에 박히므로, 마운트 뒤 ReviewBadge 가 최신 후기 수로 덮어쓴다. */}
+          <ReviewBadge programId={data.id} count={reviewCount} label="후기·팁" />
           <span className="min-w-0 truncate text-right">{deadline}</span>
         </span>
       </div>

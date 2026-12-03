@@ -3,7 +3,8 @@ import { listRecentPrograms } from "@/lib/db";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL, plainText } from "@/lib/site";
 
 // /rss.xml — 네이버 서치어드바이저 수집·구독기용. 최근 등록 30건.
-export const revalidate = 3600;
+// 배포 때 만든 XML 을 그대로 — 시간 갱신(ISR) 없음(docs/isr-cache.md)
+export const revalidate = false;
 
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 

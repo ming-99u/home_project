@@ -4,7 +4,7 @@ import { isThinListing } from "@/lib/ad-policy";
 import { normalizeSido } from "@/lib/regions";
 
 // AI 검색(ChatGPT·Claude·Perplexity 등)이 사이트 구조를 빠르게 파악하도록 하는 안내문 (llmstxt.org 형식)
-export const revalidate = 3600; // 1시간마다 새로 만듦
+export const revalidate = false; // 배포 때 만든 안내문을 그대로 (시간 갱신 없음 — docs/isr-cache.md)
 
 export async function GET() {
   const [programs, stats] = await Promise.all([
