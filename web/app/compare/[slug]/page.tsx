@@ -9,7 +9,8 @@ import { COMPARE_AS_OF, COMPARE_PAGES, comparePageBySlug } from "@/lib/compare-c
 import { listOpenProgramsByCategory } from "@/lib/db";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
-export const revalidate = 1800;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
+export const revalidate = false;
 
 export function generateStaticParams() {
   return COMPARE_PAGES.map((page) => ({ slug: page.slug }));

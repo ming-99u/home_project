@@ -9,13 +9,15 @@ import { getProgramStats } from "@/lib/stats";
 import { homeFilterKey, HOME_PAGE_SIZE } from "@/lib/home-filter";
 
 /**
- * 5분마다 새로 만들고 그 사이에는 만들어 둔 HTML 을 그대로 보낸다 (ISR, 결과는 R2 캐시).
+ * 배포 때 만든 HTML 을 그대로 보낸다 (ISR 시간 갱신 없음).
  *
  * 2026-11-25 이전에는 `force-dynamic` 이라 방문자마다 서버가 이 화면 전체(카드 12개 + 통계 + 주소
  * 조건)를 다시 그렸다. 그 렌더가 Workers 무료 플랜 CPU 10ms 를 넘겨 `/` 가 503(error code: 1102)로
- * 끊겼다. 목록 갱신은 5분이면 충분하고, 조건별 목록은 HomeClient 가 /api/programs 로 받아 덮는다.
+ * 끊겼다. 그 뒤 5분 ISR 을 거쳐, 2026-12-03 에 시간 갱신까지 껐다 — 캐시가 지난 뒤의 재생성이
+ * 요청 밖에서 끝나지 못해 간헐 500 이 났기 때문이다(경위·되돌리는 법: docs/isr-cache.md).
+ * 조건별 목록은 HomeClient 가 /api/programs 로 받아 덮는다.
  */
-export const revalidate = 300;
+export const revalidate = false;
 
 /** 조건 없는 첫 목록 — 주소 조건은 브라우저가 붙은 뒤 HomeClient 가 읽어 다시 불러온다 */
 async function loadInitial(): Promise<HomeInitial | undefined> {

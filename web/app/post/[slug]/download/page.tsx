@@ -35,8 +35,9 @@ import { agencyLabel, contactText, sourceLabel } from "@/lib/program-contact";
 import { parseGuide } from "@/lib/program-guide";
 import { categoryPageByCategory, plainText } from "@/lib/site";
 
-// 상세 페이지와 같은 주기(30분). 공고 데이터는 하루 한 번 갱신되므로 서식 목록도 그보다 자주 바뀌지 않는다.
-export const revalidate = 1800;
+// 상세 페이지와 같은 기준 — 배포 때 만든 HTML 을 그대로 보낸다(시간 갱신 없음, docs/isr-cache.md).
+// 공고·서식 목록은 하루 한 번(수집) 갱신되고 재배포에서 새로 만들어진다.
+export const revalidate = false;
 
 /** 파일 형식 이름 — 서식 이름의 확장자로만 판단한다 (파일을 열어 보지 않는다) */
 const FILE_KIND: Record<string, string> = {

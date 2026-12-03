@@ -14,24 +14,28 @@ let _client: SupabaseClient | null = null;
 const _publicClients = new Map<number, SupabaseClient>();
 
 /**
- * 공개 데이터(지원사업 목록·상세·통계) 캐시 시간(초).
+ * 공개 데이터(공고 목록·상세·통계) 캐시 시간(초) — 365일, 사실상 **다음 배포까지**.
  *
- * 2026-11-26: 300 → 1800. 상세 페이지(`app/post/[slug]/page.tsx`)가 `revalidate = 1800` 을 선언해도
- * 여기 fetch TTL 이 300 이면 OpenNext 가 페이지 캐시 TTL 을 더 짧은 fetch 쪽(300초)으로 잡아
- * `Cache-Control: s-maxage=300` · `x-nextjs-stale-time: 300` 으로 내려갔다(운영 실측).
- * 상세 재생성이 5분마다 필요해져 무료 플랜 CPU 10ms 안에서 STALE 고정·503 이 되풀이되던 원인이라
- * 상세 revalidate 와 같은 30분으로 맞춘다. 공고 데이터는 하루 한 번(07:30 수집) 갱신되므로 내용 지연은 없다.
- * 화면 쪽 주기는 라우트의 `export const revalidate`(목록·커뮤니티·계산기 300, 사이트맵 900)가 그대로 정한다.
+ * 2026-11-26: 300 → 1800(상세 30분). 2026-12-03: 1800 → 365일.
+ * OpenNext 는 **페이지 캐시 TTL 을 그 페이지가 부른 fetch TTL 중 가장 짧은 값**으로 잡는다(PR #74 실측).
+ * 그래서 화면의 `export const revalidate` 를 false 로 꺼도 fetch TTL 이 1800 이면 30분마다 캐시가
+ * STALE 이 되고, 그때의 재생성이 Workers 무료 플랜 CPU 10ms 를 넘기면 요청 간 프로미스가 남아
+ * 그 화면이 간헐 500 이 된다(복지모아 2026-12-03 사고). fetch TTL 까지 배포 주기보다 길게 둬야
+ * **캐시가 낡는 순간 자체가 없어진다**. 경위·되돌리는 법: docs/isr-cache.md
+ *
+ * 내용 갱신은 매일 수집 뒤 재배포가 하고, 목록·후기 수는 화면이 브라우저에서 /api 로 받아 덮는다
+ * (배지 숫자는 /api/community/counts — components/ReviewBadge.tsx).
  */
-export const PUBLIC_REVALIDATE = 1800;
+export const PUBLIC_REVALIDATE = 31536000;
 
 /**
  * 후기·게시판(`home_community_posts`·`home_community_comments`) 공개 읽기 캐시 시간(초).
  *
- * 2026-11-26: 지원사업 공고(하루 1회 갱신)와 달리 후기는 회원이 수시로 쓰므로 5분이면 충분하고,
- * 새 후기가 목록·개수 배지에 30분씩 늦게 뜨지 않게 한다.
- * **상세 페이지(`app/post/[slug]`) 본문에서 이 값을 쓰면 안 된다** — 페이지 캐시 TTL 이 fetch TTL 중
- * 가장 짧은 값으로 잡혀 30분 캐시가 5분으로 깎인다(PR #74 에서 고친 그 문제). 상세 본문은 기본값을 쓴다.
+ * 화면 HTML 은 배포 전까지 그대로지만(위 PUBLIC_REVALIDATE), 게시판 **API**(`/api/community/posts`)는
+ * 회원이 방금 쓴 글이 바로 보여야 하므로 5분만 캐시한다.
+ * **화면 서버 렌더에서 이 값을 쓰면 안 된다** — 페이지 캐시 TTL 이 fetch TTL 중 가장 짧은 값으로 잡혀
+ * 배포 전 캐시가 5분마다 STALE 이 되고 간헐 500 의 원인이 된다(PR #74, 2026-12-03).
+ * 화면은 `viewer.revalidate = PUBLIC_REVALIDATE` 를 넘긴다(lib/community.ts Viewer).
  */
 export const REVIEW_REVALIDATE = 300;
 

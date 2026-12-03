@@ -11,7 +11,8 @@ import { CATEGORIES } from "@/lib/constants";
 import DepositClient from "./DepositClient";
 
 // 전환이율 기본값은 Supabase home_calc_rules(slug='deposit')에서 읽는다 — 없으면 web/data/calc-rules.json 기본값.
-export const revalidate = 300;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
+export const revalidate = false;
 
 export const metadata: Metadata = {
   title: "보증금 ↔ 월세 전환 계산기 — 공공임대",

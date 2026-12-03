@@ -11,7 +11,8 @@ import { CATEGORIES } from "@/lib/constants";
 import EligibilityClient from "./EligibilityClient";
 
 // 소득·자산 기준은 Supabase home_calc_rules(slug='eligibility')에서 읽는다 — 없으면 web/data/calc-rules.json 기본값.
-export const revalidate = 300;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
+export const revalidate = false;
 
 export const metadata: Metadata = {
   title: "공공임대 소득·자산 자격 체크기 — 행복주택·국민임대·영구임대",

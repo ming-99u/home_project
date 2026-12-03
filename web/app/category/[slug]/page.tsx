@@ -23,8 +23,9 @@ import { CATEGORY_PAGES, categoryPageBySlug, SIDO_LIST, SITE_NAME, SITE_URL } fr
 import { regionLabel } from "@/lib/regions";
 import { normalizeSido } from "@/lib/regions";
 
-// 5분마다 새로 만들고 그 사이에는 만들어 둔 페이지를 보낸다 (DB 조회도 5분 캐시)
-export const revalidate = 300;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음. 목록 갱신은 재배포(매일 수집 뒤)에서.
+// 경위·되돌리는 법: docs/isr-cache.md
+export const revalidate = false;
 
 // 6개 분야는 빌드 때 미리 만든다 (없으면 Next 14 가 매 요청 새로 그리는 페이지로 취급)
 export function generateStaticParams() {

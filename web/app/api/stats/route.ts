@@ -1,8 +1,9 @@
 import { NextResponse } from "next/server";
 import { getProgramStats } from "@/lib/stats";
 
-// 통계는 입력이 없는 GET 이라 라우트 자체를 5분 캐시한다 — 홈·필터가 부를 때마다 RPC 를 다시 돌리지 않는다
-export const revalidate = 300;
+// 통계는 입력이 없는 GET 이다. 시간 갱신(ISR)을 끄고 배포 때 만든 응답을 보낸다 — 경위: docs/isr-cache.md.
+// 홈·필터가 부를 때마다 RPC 를 다시 돌리지 않고, 숫자는 재배포(매일 수집 뒤)에서 갱신된다.
+export const revalidate = false;
 
 export async function GET() {
   try {

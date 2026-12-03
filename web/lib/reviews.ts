@@ -8,7 +8,7 @@
  *  2) 005_program_reviews.sql 을 실행하지 않은 DB 에서도 500 이 나지 않는다 — 빈 목록.
  *  3) 글은 파이프라인이 쓴다. 화면은 읽기만 한다(회원 글은 /community 게시판 쪽).
  */
-import { publicDb, PUBLIC_REVALIDATE } from "./supabase";
+import { publicDb, PUBLIC_REVALIDATE, REVIEW_REVALIDATE } from "./supabase";
 
 export interface FieldTip {
   id: string;
@@ -69,8 +69,8 @@ function isMissingRelation(err: { code?: string; message?: string } | null): boo
 /**
  * 공고 상세의 "청약·입주 현장 후기" — 최신순.
  *
- * 상세 페이지는 revalidate 1800 이라 기본 캐시(PUBLIC_REVALIDATE)를 쓴다. 후기 캐시(300초)를 쓰면
- * 페이지 캐시 TTL 이 그쪽으로 깎여 재생성이 6배로 늘어난다(2026-11-26 실측).
+ * 상세 페이지는 배포 때 만든 HTML(revalidate = false)이라 기본 캐시(PUBLIC_REVALIDATE)를 쓴다.
+ * 후기 캐시(300초)를 쓰면 페이지 캐시 TTL 이 그쪽으로 깎여 배포 전 캐시가 5분마다 STALE 이 된다.
  */
 export async function listProgramReviews(programId: string, limit = 3): Promise<FieldTip[]> {
   if (!programId) return [];
@@ -103,11 +103,17 @@ export async function listLatestReviews(limit = 8): Promise<FieldTip[]> {
   return (data ?? []) as unknown as FieldTip[];
 }
 
-/** 목록 카드의 `후기 N` 배지 — 공고 id 여러 개를 한 번에 센다 */
-export async function countFieldTips(programIds: string[]): Promise<Record<string, number>> {
+/** 목록 카드의 `후기·팁 N` 배지 — 공고 id 여러 개를 한 번에 센다
+ * 기본은 후기용 5분 캐시(REVIEW_REVALIDATE). 화면 서버 렌더는 `{ revalidate: PUBLIC_REVALIDATE }` 를
+ * 넘긴다(5분 fetch 가 섞이면 화면 캐시 TTL 이 5분으로 깎인다). `/api/community/counts` 는 0(캐시 없음).
+ */
+export async function countFieldTips(
+  programIds: string[],
+  opts: { revalidate?: number } = {},
+): Promise<Record<string, number>> {
   const ids = [...new Set(programIds.filter(Boolean))].slice(0, 100);
   if (!ids.length) return {};
-  const { data, error } = await publicDb(PUBLIC_REVALIDATE)
+  const { data, error } = await publicDb(opts.revalidate ?? REVIEW_REVALIDATE)
     .from("home_program_reviews_public")
     .select("program_id")
     .in("program_id", ids);

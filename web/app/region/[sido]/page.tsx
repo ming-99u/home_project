@@ -18,8 +18,9 @@ import { hubDescription, hubTitle } from "@/lib/seo";
 import { CATEGORIES } from "@/lib/constants";
 import { SITE_URL } from "@/lib/site";
 
-// ?cat= 을 읽어서 요청마다 그리지만, DB 조회는 5분 캐시(publicDb)를 쓴다
-export const revalidate = 300;
+// ?cat= 을 읽어서 요청마다 그리지만, DB 조회는 배포 전까지 캐시(publicDb)를 쓴다.
+// 시간 갱신(ISR)은 끈다 — 이 화면은 요청마다 SSR 이라 화면 캐시 주기가 의미 없다(docs/isr-cache.md).
+export const revalidate = false;
 
 
 export async function generateMetadata({

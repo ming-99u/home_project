@@ -16,7 +16,8 @@ import { listLatestAndClosing } from "@/lib/db";
 import { isThinListing } from "@/lib/ad-policy";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
-export const revalidate = 300;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
+export const revalidate = false;
 
 const TITLE = "이번 주 새 공공임대 공고·접수 마감 임박";
 const DESCRIPTION =

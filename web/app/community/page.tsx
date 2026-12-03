@@ -6,7 +6,7 @@
  * 다만 **건의·제보 글은 작성한 본인과 관리자만** 본다 — 목록 API 가 남의 건의를 내리지 않고,
  * 상세(/community/[id])는 캐시 HTML 에 내용을 넣지 않고 PrivateSuggestionView 가 세션으로 확인해 그린다.
  * 로그인 상태·새 글·작성 폼은 CommunityBoard 가 브라우저에서 API 로 받아 덮는다.
- * 그래서 이 페이지는 회원별로 달라지지 않고(ISR 300초) 캐시 페이지로 남는다.
+ * 그래서 이 페이지는 회원별로 달라지지 않고 배포 때 만든 캐시 페이지로 남는다.
  */
 import { Breadcrumbs, BreadcrumbItem } from "@astryxdesign/core/Breadcrumbs";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -15,13 +15,13 @@ import type { Metadata } from "next";
 import CommunityBoard from "@/components/CommunityBoard";
 import { FieldTipCard } from "@/components/FieldTips";
 import { listBoardPosts } from "@/lib/community";
+import { PUBLIC_REVALIDATE } from "@/lib/supabase";
 import { FIELD_TIPS_NOTE, listLatestReviews } from "@/lib/reviews";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
 
-// 5분마다 새로 만들고 그 사이에는 만들어 둔 페이지를 보낸다 (ISR)
-// 60초였을 때는 매분 재생성이 요청 안에서 일어나 Workers 무료 플랜 CPU 10ms 를 넘겼다 —
-// 글 목록은 5분이면 충분하고, 재생성은 open-next.config.ts 의 큐가 요청 밖에서 한다
-export const revalidate = 300;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
+// 새 글·댓글은 CommunityBoard 가 브라우저에서 /api/community 로 받아 덮는다.
+export const revalidate = false;
 
 const TITLE = "청약 팁·경험 & 건의 — 공공임대 청약 경험과 제보";
 const DESCRIPTION =
@@ -36,7 +36,7 @@ export const metadata: Metadata = {
 
 export default async function CommunityPage() {
   // 테이블이 아직 없어도(025 실행 전) 화면은 뜬다 — 빈 목록 + ready:false
-  const initial = await listBoardPosts({ limit: 20 }, { memberId: null }).catch(() => ({
+  const initial = await listBoardPosts({ limit: 20 }, { memberId: null, revalidate: PUBLIC_REVALIDATE }).catch(() => ({
     items: [], lockedCount: 0, total: 0, ready: false,
   }));
   // 청약·입주 현장 후기 — 공고에 붙은 팁 중 최신 몇 건. 005 이전 DB면 빈 목록이라 이 칸이 뜨지 않는다.

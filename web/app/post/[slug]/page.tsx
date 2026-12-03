@@ -38,12 +38,12 @@ import PitfallsBlock from "@/components/PitfallsBlock";
 import YearChangesBlock from "@/components/YearChangesBlock";
 import FloatingNav from "@/components/FloatingNav";
 
-// 30분마다 새로 만든다. 2026-11-25 이전에는 300초였는데, 상세 142건을 5분마다 다시 그리려면
-// 분당 28번의 재생성이 필요했다. 무료 플랜에서 실제로 성공하는 재생성은 분당 10번 안팎이라
-// (142건을 한 번씩 방문시킨 뒤 12분에 121건이 HIT 로 돌아왔다) 캐시가 늘 STALE 에 머물렀다.
-// 공고 데이터는 하루 한 번(07:30 수집) 갱신되므로 30분 지연은 내용에 영향이 없고,
-// 재생성 부하는 6분의 1 로 줄어 CPU 10ms 를 넘기던 글이 새로 그려질 여지가 생긴다.
-export const revalidate = 1800;
+// 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음.
+// 2026-11-25 이전에는 300초, 그 뒤로는 1800초 ISR 이었는데, 캐시가 지난 뒤의 재생성이 Workers 무료
+// 플랜 CPU 10ms 안에서 끝나지 못해 요청 간 프로미스가 남고 그 화면이 간헐 500 이 됐다(2026-12-03).
+// 공고 데이터는 하루 한 번(수집) 갱신되고 재배포에서 새로 그려지므로 지연은 배포 주기만큼이다.
+// 경위·되돌리는 법: docs/isr-cache.md
+export const revalidate = false;
 
 /**
  * 빌드할 때 공개 글의 페이지를 **미리 다 그려** R2 ISR 캐시에 넣어 둔다.
@@ -317,9 +317,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   // 하단의 "같은 지역"·"이런 지원사업도" 카드와 원문 변경 이력, 회원 후기 글 목록은
   // 브라우저가 /api/post/related · /api/community/posts 로 받아 그린다 (DetailPrograms · DetailChanges).
   // 서버는 제목 위 "회원 후기 N" 배지에 쓸 개수만 가볍게 센다 — 조회 수를 10번대에서 3번으로 줄였다.
-  // 이 개수는 후기 글이라 기본이 5분 캐시(REVIEW_REVALIDATE)지만, 여기서 그 값을 쓰면 아래 revalidate=1800
-  // 페이지 캐시가 fetch TTL 쪽(5분)으로 깎인다(PR #74 에서 고친 문제). 상세 본문은 PUBLIC_REVALIDATE 로 센다 —
-  // 배지 숫자가 최대 30분 낡는 것보다 상세 30분 캐시가 풀리는 쪽이 훨씬 비싸다.
+  // 이 개수는 후기 글이라 기본이 5분 캐시(REVIEW_REVALIDATE)지만, 여기서 그 값을 쓰면 페이지 캐시
+  // TTL 이 fetch TTL 쪽(5분)으로 깎인다(PR #74 에서 고친 문제). 상세 본문은 PUBLIC_REVALIDATE 로 센다 —
+  // 배지 숫자가 낡는 것보다 상세 캐시가 배포 전에 풀리는 쪽이 훨씬 비싸다.
   const programId = post.id;
   const reviewTotal = programId
     ? await countReviewsByProgram([programId], { revalidate: PUBLIC_REVALIDATE })
@@ -327,7 +327,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         .catch(() => 0)
     : 0;
   // 블로그를 읽고 다시 쓴 청약·입주 현장 후기 — 005 이전 DB면 빈 목록이라 이 칸이 뜨지 않는다.
-  // 상세 페이지 캐시(1800초)를 깎지 않도록 기본 PUBLIC_REVALIDATE 로 읽는다(lib/reviews.ts).
+  // 상세 페이지 캐시(revalidate = false)를 깎지 않도록 기본 PUBLIC_REVALIDATE 로 읽는다(lib/reviews.ts).
   const fieldTips = programId ? await listProgramReviews(programId, 3).catch(() => []) : [];
   // 지역 표기 → 지역 허브 링크
   const sidoKey = post.시도 ? normalizeSido(post.시도) : null; // 약칭 = URL 키 (lib/regions.ts)
