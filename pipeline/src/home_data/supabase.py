@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import urllib.error
 import urllib.parse
@@ -99,6 +100,27 @@ class Supabase:
             return int(result) if result is not None else 0
         except (TypeError, ValueError):
             return 0
+
+    def retire_programs(self, ids: list[str]) -> int:
+        """지정한 글을 목록에서 내린다(소프트 삭제, status='expired') — 실제로 내려간 건수.
+
+        규칙이 바뀌기 전에 이미 들어간 글을 정리할 때 쓴다(data/retired.json).
+        'expired' 는 화면에서 내리는 값이라 목록·검색·사이트맵에서 빠지고 상세만 마감 안내로 남는다.
+        되살리려면 status='published' 로 되돌리면 된다.
+        """
+        safe = [str(i) for i in ids if i and not any(ch in str(i) for ch in '()," ')]
+        if not safe:
+            return 0
+        result = self._request(
+            "PATCH",
+            f"home_programs?id=in.({','.join(safe)})&status=in.(published,draft)",
+            {
+                "status": "expired",
+                "updated_at": dt.datetime.now(dt.UTC).isoformat(timespec="seconds"),
+            },
+            prefer="return=representation",
+        )
+        return len(result) if isinstance(result, list) else 0
 
     def upsert_review(self, payload: dict[str, Any]) -> str:
         """청약·입주 후기·팁 1건 적재(005) — 'inserted' | 'updated' | 'unchanged'.

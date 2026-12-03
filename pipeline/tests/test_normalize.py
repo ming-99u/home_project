@@ -27,6 +27,25 @@ class ClassifyTest(unittest.TestCase):
         for title, expected in cases.items():
             self.assertEqual(normalize.classify(title), expected, title)
 
+    def test_공사_분류_이름을_6종으로_맞춘다(self):
+        # 2026-12-04 라이브: 탭에 없는 분류로 들어가 유형 필터·통계에서 빠진 6건
+        cases = {
+            "매입임대": "매입·전세임대",
+            "전세임대": "매입·전세임대",
+            "공공임대": "국민임대",
+            "통합공공임대": "국민임대",
+        }
+        for raw, expected in cases.items():
+            self.assertEqual(normalize.canonical_category(raw), expected, raw)
+        self.assertEqual(normalize.canonical_category("행복주택"), "행복주택")
+        self.assertEqual(normalize.canonical_category("가정어린이집"), "")
+        # 단서가 없으면 공사가 준 분류를 6종으로 맞춰 쓴다
+        self.assertEqual(
+            normalize.classify("충북혁신클러스터 통합공공임대(일자리연계형 지원주택)", default="통합공공임대"),
+            "국민임대",
+        )
+        self.assertEqual(normalize.classify("○○단지 임대주택", default="매입임대"), "매입·전세임대")
+
     def test_title_wins_over_body(self):
         body = "국민임대주택 소득·자산 기준 안내"
         self.assertEqual(normalize.classify("행복주택 예비입주자 모집", body), "행복주택")
@@ -71,6 +90,11 @@ class DateTest(unittest.TestCase):
     def test_period_same_year(self):
         start, end = normalize.parse_period("인터넷 접수: 2026. 12. 15.(화) 10:00 ~ 12. 17.(목) 17:00")
         self.assertEqual((start, end), ("2026-12-15", "2026-12-17"))
+
+    def test_서류접수기간은_신청기간이_아니다(self):
+        # 매입임대 공고: 접수기간이 비고 서류접수기간만 적혀 있다 (2026-12-04 lh-2015122300021072)
+        text = "공급일정 접수기간 : 서류제출대상자 발표일 : 2026.12.04 서류접수기간 : 2026.12.04 ~ 2026.12.09"
+        self.assertEqual(normalize.parse_period(text), (None, None))
 
     def test_deadline(self):
         self.assertEqual(normalize.parse_deadline("2026.12.09.(수) 까지"), "2026-12-09")
@@ -164,6 +188,9 @@ class NonResidentialTest(unittest.TestCase):
             "LH 기간제 근로자 채용 공고",
             "단지 관리사무소 직원모집 공고",
             "공공임대주택 청소 용역 입찰 공고",
+            # 단지 안 복리시설 운영자를 뽑는 공고 — 입주자 모집이 아니다 (2026-12-04 발견)
+            "충북혁신도시 센텀클래스(B3-1BL) 10년공공임대리츠 가정어린이집 운영예정자 모집 공고",
+            "○○ 행복주택 주민공동시설 운영예정자 모집 공고",
         ):
             self.assertTrue(normalize.is_non_residential(title), title)
 

@@ -133,6 +133,9 @@ class GhSource:
         region, district = normalize.normalize_region(entry.region_raw, fallback="경기")
         start, end = normalize.parse_period(text)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
+        # 목록이 이미 '접수마감'이라고 적었으면 끝을 마감일로 고정한다 (LH 와 같은 이유)
+        if entry.status_raw in ("접수마감", "마감") and deadline:
+            end = deadline
         deposit, rent = normalize.rent_money(text)
         return NormalizedProgram(
             source=self.code,

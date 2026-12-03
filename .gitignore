@@ -6,6 +6,7 @@ __pycache__/
 .venv/
 pipeline/data/*.json
 !pipeline/data/.gitkeep
+!pipeline/data/retired.json
 
 # Node / Next
 node_modules

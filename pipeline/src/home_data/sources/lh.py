@@ -198,6 +198,10 @@ class LhSource:
         category = normalize.classify(entry.title, text, default=entry.category_raw)
         start, end = normalize.parse_period(text)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
+        # 목록이 이미 '접수마감'이라고 적었으면 끝을 마감일로 고정한다 — 본문에서 더 늦은 날짜
+        # (서류 제출 기간 등)를 잡아 마감된 공고가 신청 가능으로 보이는 일을 막는다
+        if entry.status_raw in ("접수마감", "마감") and deadline:
+            end = deadline
         deposit, rent = normalize.rent_money(text)
         contact = detail.contact or "LH콜센터 1600-1004"
         programs_text = _target_text(text)

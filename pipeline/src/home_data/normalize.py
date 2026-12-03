@@ -17,6 +17,24 @@ from collections.abc import Iterable
 
 CATEGORIES = ("행복주택", "국민임대", "영구임대", "매입·전세임대", "장기전세·안심주택", "신혼희망타운")
 
+# 공사가 주는 분류 이름이 우리 6종과 다를 때 — 화면·통계의 탭에 반드시 들어가게 맞춘다.
+#   탭에 없는 분류로 들어가면 전체 목록에서만 보이고, 유형 필터·통계에서는 빠진다 (2026-12-04: 41건 중 6건).
+#   원래 이름은 subcategory 에 그대로 남으므로, 나중에 '통합공공임대'를 따로 떼고 싶으면 DB 값만 바꾸면 된다.
+CATEGORY_ALIASES: dict[str, str] = {
+    "매입임대": "매입·전세임대",
+    "전세임대": "매입·전세임대",
+    "공공임대": "국민임대",
+    "통합공공임대": "국민임대",
+}
+
+
+def canonical_category(value: object) -> str:
+    """분류 이름을 6종 중 하나로 맞춘다 — 모르는 이름이면 빈 문자열."""
+    text = clean(value)
+    if text in CATEGORIES:
+        return text
+    return CATEGORY_ALIASES.get(text, "")
+
 # 유형별 키워드 — (단어, 가중치). 제목 3배, 본문 1배.
 CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
     "행복주택": (("행복주택", 6), ("행복 주택", 6)),
@@ -183,16 +201,26 @@ def all_dates(value: object) -> list[str]:
     return out
 
 
+# '접수기간' 앞에 붙어 있으면 신청 기간이 아닌 말 — 매입임대 공고는 접수기간이 비어 있고
+#   '서류접수기간 : 2026. 12. 04. ~ 12. 09.' 만 적혀 있어, 그것을 신청 기간으로 읽으면
+#   마감된 공고가 "D-5 신청 가능"으로 보인다 (2026-12-04 lh-2015122300021072 에서 발견)
+_PERIOD_NOT_APPLY = re.compile(r"서류\s*$")
+
+
 def parse_period(text: object) -> tuple[str | None, str | None]:
-    """본문에서 '접수기간 2026. 12. 07. ~ 2026. 12. 09.' 같은 구간을 찾는다."""
+    """본문에서 '접수기간 2026. 12. 07. ~ 2026. 12. 09.' 같은 구간을 찾는다.
+
+    '서류접수기간'은 신청 기간이 아니라 서류 제출 기간이라 건너뛴다.
+    """
     body = clean(text)
-    match = _PERIOD.search(body)
-    if not match:
-        return None, None
-    start = ymd(match.group(1))
-    year = match.group(2) or (start[:4] if start else "")
-    end = ymd(f"{year}.{match.group(3)}.{match.group(4)}") if year else None
-    return start, end
+    for match in _PERIOD.finditer(body):
+        if _PERIOD_NOT_APPLY.search(body[max(0, match.start() - 6) : match.start()]):
+            continue
+        start = ymd(match.group(1))
+        year = match.group(2) or (start[:4] if start else "")
+        end = ymd(f"{year}.{match.group(3)}.{match.group(4)}") if year else None
+        return start, end
+    return None, None
 
 
 def parse_deadline(text: object) -> str | None:
@@ -220,6 +248,7 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     """제목·본문 키워드 점수로 공급 유형 하나. 단서가 없으면 default, 그것도 없으면 행복주택."""
     title_text = clean(title)
     body_text = clean(body)[:4000]
+    fallback = canonical_category(default)
     scores: dict[str, int] = {}
     for category, words in CATEGORY_KEYWORDS.items():
         score = 0
@@ -231,12 +260,12 @@ def classify(title: str, body: str = "", default: str = "") -> str:
         if score:
             scores[category] = score
     if not scores:
-        return default or "행복주택"
+        return fallback or "행복주택"
     best = max(scores.values())
     for category in PRIORITY:
         if scores.get(category) == best:
             return category
-    return default or "행복주택"
+    return fallback or "행복주택"
 
 
 def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
@@ -341,6 +370,9 @@ NON_HOUSING_DECISIVE: tuple[str, ...] = (
     "상가", "점포", "근린생활시설", "근생시설", "상업시설", "업무시설",
     "개찰", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
     "채용", "구인", "응시", "면접", "돌보미", "인력모집", "직원모집", "근로자모집",
+    # 단지 안 복리시설의 운영자를 뽑는 공고 — 입주자 모집이 아니다
+    #   2026-12-04 발견: "충북혁신도시 센텀클래스 10년공공임대리츠 가정어린이집 운영예정자 모집 공고"
+    "어린이집", "운영예정자", "복리시설", "주민공동시설",
 )
 # 본문까지 볼 때 쓰는 신호 — 제목이 "공고" 뿐인 상가 분양·채용 글을 잡는다
 NON_HOUSING_BODY: tuple[str, ...] = (
