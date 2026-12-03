@@ -6,6 +6,10 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  // 관측 — 2026-12-04 사고를 로그로 잡을 수 있게 Workers 로그를 켜 둔다(대시보드 설정과 같은 값).
+  "observability": {
+    "logs": { "enabled": true, "head_sampling_rate": 1, "invocation_logs": true, "persist": true }
+  },
   "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "home-project" }],
   // ISR(5분 갱신) 결과를 담는 곳
   "r2_buckets": [{ "binding": "NEXT_INC_CACHE_R2_BUCKET", "bucket_name": "home-project-inc-cache" }],
