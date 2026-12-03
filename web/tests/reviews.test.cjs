@@ -45,7 +45,10 @@ const source = fs.readFileSync(path.join(__dirname, '../lib/reviews.ts'), 'utf8'
 const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 // 후기 5분 캐시는 카드 배지 집계(countFieldTips) 한 곳에서만 — 화면에 그리는 목록 조회에 섞이면
 // 페이지 캐시 TTL 이 5분으로 깎여 배포 전 캐시가 STALE 이 된다.
-const reviewUses = code.split('\n').filter((line) => line.includes('REVIEW_REVALIDATE'));
+const reviewUses = code
+  .split('\n')
+  .filter((line) => line.includes('REVIEW_REVALIDATE'))
+  .filter((line) => !/^import\b/.test(line.trim())); // import 줄은 값이 아니라 이름만 가져온다
 assert.equal(reviewUses.length, 1, `REVIEW_REVALIDATE 는 카드 집계 한 곳에서만: ${reviewUses.join(' / ')}`);
 assert.match(reviewUses[0], /opts\.revalidate \?\? REVIEW_REVALIDATE/, '카드 집계는 기본 5분 + opts.revalidate');
 assert.match(code, /publicDb\(PUBLIC_REVALIDATE\)/, '후기 목록 조회는 PUBLIC_REVALIDATE(배포 전까지)를 쓴다');
