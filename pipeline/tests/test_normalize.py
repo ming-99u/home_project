@@ -72,6 +72,11 @@ class DateTest(unittest.TestCase):
         start, end = normalize.parse_period("인터넷 접수: 2026. 12. 15.(화) 10:00 ~ 12. 17.(목) 17:00")
         self.assertEqual((start, end), ("2026-12-15", "2026-12-17"))
 
+    def test_서류접수기간은_신청기간이_아니다(self):
+        # 매입임대 공고: 접수기간이 비고 서류접수기간만 적혀 있다 (2026-12-04 lh-2015122300021072)
+        text = "공급일정 접수기간 : 서류제출대상자 발표일 : 2026.12.04 서류접수기간 : 2026.12.04 ~ 2026.12.09"
+        self.assertEqual(normalize.parse_period(text), (None, None))
+
     def test_deadline(self):
         self.assertEqual(normalize.parse_deadline("2026.12.09.(수) 까지"), "2026-12-09")
 
@@ -164,6 +169,9 @@ class NonResidentialTest(unittest.TestCase):
             "LH 기간제 근로자 채용 공고",
             "단지 관리사무소 직원모집 공고",
             "공공임대주택 청소 용역 입찰 공고",
+            # 단지 안 복리시설 운영자를 뽑는 공고 — 입주자 모집이 아니다 (2026-12-04 발견)
+            "충북혁신도시 센텀클래스(B3-1BL) 10년공공임대리츠 가정어린이집 운영예정자 모집 공고",
+            "○○ 행복주택 주민공동시설 운영예정자 모집 공고",
         ):
             self.assertTrue(normalize.is_non_residential(title), title)
 

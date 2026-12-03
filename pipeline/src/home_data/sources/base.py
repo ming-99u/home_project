@@ -149,16 +149,30 @@ def between(text: str, start: str, end: str) -> str:
     return text[i:] if j < 0 else text[i:j]
 
 
+# 제목에 있으면 모집 공고가 아니라 결과·안내 글 — 게시판에 같이 올라온다.
+#   SH 실제 사례(2026-12-04): "[당첨자발표] 2026년 다자녀 매입임대주택 예비자 공급 계약대상자 발표",
+#   "제5차 장기전세주택2(2025.07.28.공고) 예비 5차 입주대상자 발표"(2025년 글인데 2026-12 신청 기간으로 보였다),
+#   "장기안심주택 2027년 5월 재계약 대상자 입주자격 심사서류 제출 안내"
+_NOTICE_ONLY: tuple[str, ...] = (
+    "당첨자", "당첨 결과", "결과 발표", "발표", "계약 안내", "계약안내", "재계약",
+    "심사서류", "서류 제출 안내", "서류제출 안내", "입주대상자 명부",
+)
+
+
 def is_recruit_notice(title: str) -> bool:
     """모집공고인지 — 게시판에는 공사 공지(공기질 측정, 채용, 시스템 점검)도 섞여 있다.
 
     모집과 무관한 공지를 상세에 올리면 보증금·자격 칸이 비고, 검색 결과만 늘어난다.
     상가 분양·개찰결과·채용·면접심사처럼 주거와 무관한 공고는 normalize.is_non_residential 이 거른다.
+    당첨자 발표·계약 안내·재계약 안내처럼 '모집'이 아닌 글도 내보내지 않는다 —
+    신청 기간이 비어 있거나 엉뚱한 날짜(서류 제출 기간 등)가 신청 기간으로 보인다.
     """
     text = (title or "").strip()
     if not text:
         return False
     if normalize.is_non_residential(text):
+        return False
+    if "모집" not in text and any(word in text for word in _NOTICE_ONLY):
         return False
     if "모집" in text or "입주자" in text or "공급" in text:
         return True

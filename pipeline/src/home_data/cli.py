@@ -19,6 +19,9 @@
   python -m home_data apply-refined --in ../web/data/programs.json --max-new 30  # 하루 신규 상한(기본 30)
   python -m home_data apply-refined --in ../web/data/programs.json --no-indexnow  # 검색엔진 알림 생략
 
+  내림 목록(규칙 변경 전에 들어간 글 정리 — 입력 파일 옆 retired.json 을 자동으로 읽는다):
+  python -m home_data apply-refined --in data/programs.json --retire data/retired.json
+
   계산기 기준값(전환이율·도시근로자 소득표·자산 한도 → home_calc_rules):
   python -m home_data rules --dry-run          # 무엇이 들어갈지만 본다
   python -m home_data rules                    # DB 에 반영(멱등) — SUPABASE 키 필요
@@ -111,6 +114,28 @@ def cmd_refine(args: argparse.Namespace) -> int:
     return 0
 
 
+def _retired_ids(path: Path) -> list[str]:
+    """retired.json — 목록에서 내릴 글 id 목록.
+
+    모양: {"retired": [{"id": "sh:314317", "reason": "..."}, ...]} 또는 ["sh:314317", ...]
+    """
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        print(f"  {path.name} 을 읽지 못했습니다 — {error}", file=sys.stderr)
+        return []
+    rows = data.get("retired") if isinstance(data, dict) else data
+    ids: list[str] = []
+    for row in rows or []:
+        if isinstance(row, str):
+            ids.append(row)
+        elif isinstance(row, dict) and row.get("id"):
+            ids.append(str(row["id"]))
+    return ids
+
+
 def cmd_apply_refined(args: argparse.Namespace) -> int:
     rows = pipeline.load_rows(args.input)
     db = None if args.dry_run else Supabase.from_env()
@@ -131,6 +156,16 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
         print(f"DB 반영 실패: {error}", file=sys.stderr)
         return 1
     print(" · ".join(f"{key} {value}" for key, value in counts.items()))
+    if not args.dry_run and db is not None:
+        # 규칙이 바뀌기 전에 들어간 글 중 지금 규칙으로는 내보내면 안 되는 것 — retired.json
+        retire_path = Path(args.retire) if args.retire else Path(args.input).parent / "retired.json"
+        retired = _retired_ids(retire_path)
+        if retired:
+            try:
+                gone = db.retire_programs(retired)
+                print(f"  내림 {gone}건 — {retire_path.name} 목록")
+            except SupabaseError as error:
+                print(f"  내림 목록 반영 건너뜀 — {error}", file=sys.stderr)
     if not args.dry_run and not args.no_rules:
         # 계산기 기준값도 함께 맞춘다 — 웹은 이 표를 읽으므로, 파일(web/data/calc-rules.json)만 고쳐도
         # 다음 수집에서 DB 에 들어가 배포 없이 화면에 반영된다. 표가 없으면(004 전) 그 줄만 건너뛴다.
@@ -364,6 +399,11 @@ def build_parser() -> argparse.ArgumentParser:
     apply.add_argument("--no-close", action="store_true", help="마감일 지난 글 내리기를 건너뛴다")
     apply.add_argument("--no-rules", action="store_true", help="계산기 기준값(home_calc_rules) 반영을 건너뛴다")
     apply.add_argument("--no-indexnow", action="store_true", help="검색엔진(IndexNow) 알림을 건너뛴다")
+    apply.add_argument(
+        "--retire",
+        default=None,
+        help="목록에서 내릴 글 id 파일 (기본: 입력 파일과 같은 폴더의 retired.json)",
+    )
     apply.set_defaults(func=cmd_apply_refined)
 
     reviews_cmd = sub.add_parser("reviews", help="청약·입주 후기·팁 후보 수집 + 1인칭 각색")

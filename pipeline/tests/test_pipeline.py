@@ -157,5 +157,55 @@ class ApplyRowsTest(unittest.TestCase):
         self.assertEqual(counts["uploaded"], 2)
 
 
+class RetiredListTest(unittest.TestCase):
+    """retired.json — 규칙 변경 전에 들어간 글 내리기 목록."""
+
+    def test_reads_ids_from_file(self):
+        import json
+        import tempfile
+
+        from home_data.cli import _retired_ids
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = pathlib.Path(folder) / "retired.json"
+            path.write_text(
+                json.dumps({"retired": [{"id": "sh:314317"}, "lh:0000061214", {"slug": "no-id"}]}),
+                encoding="utf-8",
+            )
+            self.assertEqual(_retired_ids(path), ["sh:314317", "lh:0000061214"])
+
+    def test_missing_file_is_empty(self):
+        from home_data.cli import _retired_ids
+
+        self.assertEqual(_retired_ids(pathlib.Path("없는파일.json")), [])
+
+    def test_retire_patch_shape(self):
+        """retire_programs 는 id 목록으로 status='expired' PATCH 를 보내고 내려간 건수를 돌려준다."""
+        from home_data.supabase import Supabase
+
+        calls: list[tuple[str, str, dict, str | None]] = []
+
+        class Fake(Supabase):
+            def __init__(self) -> None:  # noqa: D401 — URL·키 없이 호출 모양만 본다
+                super().__init__("https://example.supabase.co", "service-key")
+
+            def _request(self, method, path, payload=None, *, prefer=None):  # type: ignore[override]
+                calls.append((method, path, payload or {}, prefer))
+                return [{"id": "sh:314317"}]
+
+        self.assertEqual(Fake().retire_programs(["sh:314317", "lh:0000061214"]), 1)
+        method, path, payload, prefer = calls[0]
+        self.assertEqual(method, "PATCH")
+        self.assertIn("id=in.(sh:314317,lh:0000061214)", path)
+        self.assertEqual(payload["status"], "expired")
+        self.assertEqual(prefer, "return=representation")
+
+    def test_retire_skips_empty(self):
+        from home_data.supabase import Supabase
+
+        self.assertEqual(Supabase("https://example.supabase.co", "k").retire_programs([]), 0)
+
+
+
 if __name__ == "__main__":
     unittest.main()

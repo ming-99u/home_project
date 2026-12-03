@@ -12,6 +12,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from home_data.sources import gh, lh, sh
+from home_data.sources.base import is_recruit_notice
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 
@@ -163,6 +164,27 @@ class SourceListFilterTest(unittest.TestCase):
         finally:
             http.get_text = original  # type: ignore[assignment]
         self.assertEqual([entry.source_id for entry in entries], ["2015122300021145"])
+
+
+class RecruitNoticeFilterTest(unittest.TestCase):
+    """모집 공고가 아닌 결과·안내 글은 상세를 받지 않는다 (2026-12-04 SH 게시판에서 확인)."""
+
+    def test_notices_skipped(self):
+        for title in (
+            "[당첨자발표] 2026년 다자녀 매입임대주택 예비자 공급 계약대상자 발표(2026년 예비3차) 및 계약 안내",
+            "제5차 장기전세주택2(2025.07.28.공고) 예비 5차 입주대상자 발표",
+            "장기안심주택 2027년 5월 재계약 대상자 입주자격 심사서류 제출 안내",
+        ):
+            self.assertFalse(is_recruit_notice(title), title)
+
+    def test_recruit_titles_kept(self):
+        for title in (
+            "서울가좌,휘경 행복주택 예비입주자 모집공고(2026.11.30)",
+            "안양냉천 경기행복주택 입주자 모집 공고",
+            # 당첨자 발표가 섞여 있어도 모집 공고면 그대로 둔다
+            "2026년 입주자 모집공고 및 당첨자 발표 일정 안내",
+        ):
+            self.assertTrue(is_recruit_notice(title), title)
 
 
 if __name__ == "__main__":
