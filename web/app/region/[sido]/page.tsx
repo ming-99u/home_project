@@ -15,9 +15,15 @@ import { SITE_URL } from "@/lib/site";
 // 분야 탭의 `?cat=` 은 서버가 읽지 않는다 — 그 목록만 브라우저가 고른다(components/RegionProgramList.tsx).
 export const revalidate = false;
 
-/** 배포 때 지역 허브를 모두 그려 둔다 — 첫 방문 요청에서 렌더하지 않게(Workers CPU 절약) */
-export function generateStaticParams() {
-  return SIDO_LIST.map((sido) => ({ sido }));
+/**
+ * 배포 때 지역 허브를 모두 그려 둔다 — 첫 방문 요청에서 렌더하지 않게(Workers CPU 절약).
+ *
+ * 빌드 때 DB 를 못 읽으면 미리 그리기를 건너뛴다 — 그러면 각 지역 허브는 첫 요청 때 그려진다(예전과 같다).
+ * DB 가 잠깐 막혔다고 배포 자체가 실패하지 않게 하는 안전장치다(post/[slug] 의 generateStaticParams 와 같은 태도).
+ */
+export async function generateStaticParams() {
+  const reachable = await listProgramsByRegion(SIDO_LIST[0], null, 1).then(() => true).catch(() => false);
+  return reachable ? SIDO_LIST.map((sido) => ({ sido })) : [];
 }
 
 
