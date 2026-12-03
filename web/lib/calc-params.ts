@@ -118,3 +118,19 @@ export function parseEligibilityParams(params: CalcSearchParams | undefined): El
   };
   return Object.fromEntries(Object.entries(initial).filter(([, value]) => value !== undefined)) as EligibilityInitial;
 }
+
+/**
+ * `URLSearchParams` → `CalcSearchParams`.
+ *
+ * 화면은 주소를 브라우저에서 직접 읽는다(`app/useUrlParams.ts`). `useSearchParams` 는 정적 페이지에서
+ * 그 트리를 클라이언트에서만 그려 서버 HTML 에서 계산기를 떼어 내므로 쓰지 않는다.
+ * 여러 번 온 키(`?cat=a&cat=b`)는 첫 값만 쓰는 규칙이 이미 있으니 첫 값만 담는다.
+ */
+export function queryRecord(params: URLSearchParams): CalcSearchParams {
+  const out: CalcSearchParams = {};
+  for (const [key, value] of params.entries()) {
+    if (key in out) continue;
+    out[key] = value;
+  }
+  return out;
+}

@@ -50,3 +50,24 @@ export function otherForms(
 export function downloadPath(slug: string, index: number): string {
   return `/post/${encodeURIComponent(slug)}/download?i=${index}`;
 }
+
+/** 파일 형식 이름 — 서식 이름의 확장자로만 판단한다 (파일을 열어 보지 않는다) */
+const FILE_KIND: Record<string, string> = {
+  hwp: "한글(HWP)",
+  hwpx: "한글(HWPX)",
+  hml: "한글(HML)",
+  pdf: "PDF",
+  doc: "Word",
+  docx: "Word",
+  xls: "Excel",
+  xlsx: "Excel",
+  ppt: "PowerPoint",
+  pptx: "PowerPoint",
+  zip: "압축(ZIP)",
+};
+
+/** 서식 이름 → 화면에 적을 파일 형식 (모르는 확장자는 대문자로) */
+export function fileKind(name: string): string | undefined {
+  const ext = /\.([a-z0-9]{2,5})$/i.exec(name.trim())?.[1]?.toLowerCase();
+  return ext ? FILE_KIND[ext] ?? ext.toUpperCase() : undefined;
+}

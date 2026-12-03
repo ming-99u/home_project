@@ -4,11 +4,10 @@ import { Heading } from "@astryxdesign/core/Heading";
 import Link from "next/link";
 import { SITE_URL } from "@/lib/site";
 import { loadCalcRule } from "@/lib/calc-config";
-import { parseDepositParams } from "@/lib/calc-params";
 import { DEPOSIT_FAQ, calculatorJsonLd, depositReferenceTable } from "@/lib/calc-content";
 import { listOpenProgramsByCategory } from "@/lib/db";
 import { CATEGORIES } from "@/lib/constants";
-import DepositClient from "./DepositClient";
+import DepositWithParams from "./DepositWithParams";
 
 // 전환이율 기본값은 Supabase home_calc_rules(slug='deposit')에서 읽는다 — 없으면 web/data/calc-rules.json 기본값.
 // 배포 때 만든 HTML 을 그대로 보낸다 — 시간 갱신(ISR) 없음(docs/isr-cache.md).
@@ -22,15 +21,10 @@ export const metadata: Metadata = {
   alternates: { canonical: `${SITE_URL}/calculator/deposit` },
 };
 
-type SearchParams = Record<string, string | string[] | undefined>;
-
-export default async function Page({ searchParams }: { searchParams: Promise<SearchParams> }) {
+export default async function Page() {
   const rules = await loadCalcRule("deposit");
-  const initial = parseDepositParams(await searchParams);
-  // 결과 아래 공고 — 유형을 골랐으면 그 유형만, 아니면 전체 유형의 모집 중 공고를 미리 받아 둔다
-  const related = await listOpenProgramsByCategory(initial.category ? [initial.category] : [...CATEGORIES], 3).catch(
-    () => ({})
-  );
+  // 결과 아래 공고 — 유형은 브라우저가 `?cat=` 으로 고르므로 전체 유형을 미리 받아 두고 화면이 걸러 낸다
+  const related = await listOpenProgramsByCategory([...CATEGORIES], 3).catch(() => ({}));
   const table = depositReferenceTable(rules);
   const jsonLd = calculatorJsonLd("deposit", {
     name: "보증금 ↔ 월세 전환 계산기",
@@ -43,7 +37,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<Sea
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <DepositClient rules={rules} initial={initial} related={related} />
+      <DepositWithParams rules={rules} related={related} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">
         {/* 정적 기준표 — 계산기를 쓰지 않고 들어와도 바로 읽고 인용할 수 있게 서버 HTML 에 그린다 */}
