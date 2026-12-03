@@ -59,6 +59,122 @@ class StatusTest(unittest.TestCase):
         self.assertEqual(row["status"], "published")
 
 
+class ClosedNoticeTest(unittest.TestCase):
+    """이미 신청이 끝난 공고는 수집에서 뺀다 — 마감일 당일은 아직 접수 중, 상시는 통과."""
+
+    def setUp(self) -> None:
+        self.today = dt.date(2026, 12, 4)
+
+    def test_past_deadline_is_closed(self):
+        self.assertTrue(pipeline.is_closed_notice("2026-12-03", today=self.today))
+
+    def test_same_day_is_still_open(self):
+        self.assertFalse(pipeline.is_closed_notice("2026-12-04", today=self.today))
+
+    def test_future_is_open(self):
+        self.assertFalse(pipeline.is_closed_notice("2026-12-31", today=self.today))
+
+    def test_always_recruit_and_unknown_pass(self):
+        for value in (None, "", "  ", "상시모집", "2026년 하반기"):
+            self.assertFalse(pipeline.is_closed_notice(value, today=self.today), str(value))
+
+
+class CollectSkipClosedTest(unittest.TestCase):
+    """collect — 마감된 공고는 상세·첨부를 받지 않고, 자리(limit)도 쓰지 않는다."""
+
+    class FakeSource:
+        code = "gh"
+        agency = "GH"
+        label = "가짜 GH"
+
+        def __init__(self, entries, ends):
+            self.entries = entries
+            self.ends = ends
+            self.details = []
+
+        def list(self):
+            return list(self.entries)
+
+        def detail(self, entry):
+            from home_data.sources.base import Detail
+
+            self.details.append(entry.source_id)
+            return Detail(title=entry.title, body_text=f"신청기간 2026.11.01 ~ {self.ends[entry.source_id]}")
+
+        def to_program(self, entry, detail):
+            from home_data import normalize
+
+            start, end = normalize.parse_period(detail.body_text)
+            return program(
+                source_id=entry.source_id,
+                name=entry.title,
+                apply_start=start,
+                apply_end=end,
+                deadline=entry.deadline,
+            )
+
+    def setUp(self) -> None:
+        self.today = dt.date(2026, 12, 4)
+
+    def _day(self, offset: int) -> str:
+        return (self.today + dt.timedelta(days=offset)).isoformat()
+
+    def _run(self, entries, ends, **kwargs):
+        fake = self.FakeSource(entries, ends)
+        original = pipeline.adapter
+        pipeline.adapter = lambda code, timeout=40: fake  # type: ignore[assignment]
+        try:
+            rows = pipeline.collect(sources=["gh"], with_text=False, today=self.today, **kwargs)
+        finally:
+            pipeline.adapter = original  # type: ignore[assignment]
+        return fake, rows
+
+    def _entries(self):
+        from home_data.sources.base import ListEntry
+
+        return (
+            [
+                ListEntry(source_id="1", title="마감된 공고", deadline=self._day(-3)),
+                ListEntry(source_id="2", title="진행 중 공고", deadline=self._day(10)),
+                ListEntry(source_id="3", title="마감일 모르는 공고"),
+            ],
+            {"1": self._day(-3), "2": self._day(10), "3": self._day(-1)},
+        )
+
+    def test_list_deadline_is_filtered_before_detail(self):
+        entries, ends = self._entries()
+        fake, rows = self._run(entries, ends)
+        self.assertNotIn("1", fake.details)  # 목록 마감일로 먼저 걸러 상세를 안 받는다
+        self.assertEqual([row["source_id"] for row in rows], ["2"])
+
+    def test_body_period_catches_what_list_missed(self):
+        entries, ends = self._entries()
+        fake, rows = self._run(entries, ends)
+        self.assertIn("3", fake.details)  # 목록엔 마감일이 없어 상세는 받아 본다
+        self.assertNotIn("3", [row["source_id"] for row in rows])  # 본문 기간이 지나 저장하지 않는다
+
+    def test_limit_counts_only_open_notices(self):
+        from home_data.sources.base import ListEntry
+
+        entries = [ListEntry(source_id=str(i), title=f"마감 공고 {i}", deadline=self._day(-5)) for i in range(5)]
+        entries.append(ListEntry(source_id="9", title="진행 중 공고", deadline=self._day(20)))
+        ends = {entry.source_id: self._day(20) for entry in entries}
+        _fake, rows = self._run(entries, ends, limit=1)
+        self.assertEqual([row["source_id"] for row in rows], ["9"])
+
+    def test_include_closed_keeps_them(self):
+        entries, ends = self._entries()
+        _fake, rows = self._run(entries, ends, skip_closed=False)
+        self.assertEqual(sorted(row["source_id"] for row in rows), ["1", "2", "3"])
+        by_id = {row["source_id"]: row for row in rows}
+        self.assertEqual(by_id["1"]["status"], "expired")  # 마감된 공고는 'expired' 로 남는다
+
+
+class TodayTest(unittest.TestCase):
+    def test_today_kst_is_date(self):
+        self.assertIsInstance(pipeline.today_kst(), dt.date)
+
+
 class RowTest(unittest.TestCase):
     def test_row_has_rental_fields(self):
         row = pipeline.program_to_row(program(), refined={"guide": {"rent": {}}, "pitfalls": [], "checklist_docs": []})

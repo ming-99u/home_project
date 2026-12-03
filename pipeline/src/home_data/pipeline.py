@@ -25,6 +25,31 @@ from .supabase import Supabase
 
 QUEUE_VERSION = 1
 
+# 날짜는 한국 시간 기준 — 실행 환경(UTC 러너)과 상관없이 사이트·사용자가 보는 날과 같게
+KST = dt.timezone(dt.timedelta(hours=9))
+
+
+# ── 날짜 기준 ───────────────────────────────────────────────
+def today_kst() -> dt.date:
+    """오늘(KST). 사용자가 보는 날짜와 같은 기준으로 마감을 판단한다."""
+    return dt.datetime.now(KST).date()
+
+
+def is_closed_notice(apply_end: str | None, *, today: dt.date | None = None) -> bool:
+    """신청 마감일이 이미 지났나 — 신규 공고를 수집에서 걸러 낼 때 쓰는 기준.
+
+    마감일 당일은 아직 접수 중으로 본다(하루 일찍 내리지 않는다).
+    상시모집·기간 미상(None·빈 값·날짜가 아닌 글자)은 걸러지지 않는다.
+    """
+    end = str(apply_end or "").strip()
+    if not end:
+        return False
+    try:
+        end_date = dt.date.fromisoformat(end[:10])
+    except ValueError:
+        return False
+    return end_date < (today or today_kst())
+
 
 # ── 파일 입출력 ─────────────────────────────────────────────
 def load_rows(path: str | Path) -> list[dict[str, Any]]:
@@ -97,8 +122,7 @@ def paragraphs_html(text: str) -> str:
 
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
     row = program.to_dict()
-    today = dt.date.today().isoformat()
-    row["status"] = "expired" if (program.apply_end and program.apply_end < today) else "published"
+    row["status"] = "expired" if is_closed_notice(program.apply_end) else "published"
     row["slug"] = slug_for(program.source, program.source_id)
     row["content_html"] = paragraphs_html(program.extra.get("body_text") or program.summary or "")
     row["provider_name"] = program.provider
@@ -123,9 +147,18 @@ def collect(
     limit: int | None = None,
     with_text: bool = True,
     timeout: float = 40,
+    skip_closed: bool = True,
+    today: dt.date | None = None,
     log: Any = None,
 ) -> list[dict[str, Any]]:
-    """등록된 공사 소스를 차례로 수집한다. 한 소스가 실패해도 나머지는 계속 간다."""
+    """등록된 공사 소스를 차례로 수집한다. 한 소스가 실패해도 나머지는 계속 간다.
+
+    skip_closed: 이미 신청이 끝난 공고는 수집하지 않는다(기본). 마감일이 지난 공고를 새로 넣으면
+                 목록에서 곧바로 내려가면서 첨부 다운로드·가공 자리만 차지한다
+                 (2026-12-04 GH 마감 공고 8건이 그래서 하루 자리를 먹었다).
+                 대신 이미 DB에 있는 공고의 마감 처리는 apply-refined 의 `close_expired` 가 한다.
+    today      : 마감일 판단 기준일(기본 KST 오늘). 테스트에서 날짜를 고정하려고 받는다.
+    """
     codes = list(sources or SOURCES.keys())
     rows: list[dict[str, Any]] = []
     for code in codes:
@@ -143,6 +176,12 @@ def collect(
             if log:
                 log(f"[{code}] 목록 실패: {error}")
             continue
+        if skip_closed:
+            # 목록에 마감일이 있으면 상세·첨부를 받기 전에 거른다 — 자리(limit)도 쓰지 않게 먼저 뺀다
+            alive = [entry for entry in entries if not is_closed_notice(entry.deadline, today=today)]
+            if len(alive) != len(entries) and log:
+                log(f"[{code}] 이미 마감된 공고 {len(entries) - len(alive)}건 — 목록에서 걸렀습니다")
+            entries = alive
         picked = entries[: limit or len(entries)]
         if log:
             log(f"[{code}] 목록 {len(entries)}건 (수집 {len(picked)}건)")
@@ -159,6 +198,12 @@ def collect(
             if normalize.is_non_residential(program.name, detail.body_text):
                 if log:
                     log(f"[{code}] 비주거 공고 건너뜀 — {entry.title[:40]}")
+                continue
+            if skip_closed and is_closed_notice(program.apply_end, today=today):
+                # 목록에 마감일이 없던 공고도 본문에서 신청 기간을 읽은 뒤 한 번 더 본다 —
+                # 첨부를 내려받기 전에 거르므로 다운로드·가공 자리를 아낀다
+                if log:
+                    log(f"[{code}] 이미 마감된 공고 건너뜀 — {entry.title[:40]} ({program.apply_end})")
                 continue
             if with_text and detail.attachments:
                 from .sources.base import extract_attachments

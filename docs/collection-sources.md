@@ -53,6 +53,14 @@ PYTHONPATH=src python tools/verify_sources.py --source gh --limit 2
 - 원래 화면은 폼 POST 로 상세를 열지만, 위 주소로 **GET 해도 200** 입니다 — 그대로 공개 링크로 씁니다.
 - 첨부는 HWP5 와 PDF 를 함께 주는 공고가 많습니다. `pick_text_attachments` 가 "공고/모집"이 들어간 파일을 먼저 고릅니다.
 
+## 수집 기준 — 이미 마감된 공고는 새로 넣지 않는다 (2026-12-04)
+
+- 목록의 마감일(`ListEntry.deadline`)이 KST 오늘보다 앞선 공고는 **상세를 받기 전에** 건너뜁니다 — 마감된 공고가 소스별 `--limit` 자리와 첨부 다운로드를 쓰지 않습니다.
+- 목록에 마감일이 없는 공고는 상세 본문의 신청 기간(`apply_end`)을 읽은 뒤 한 번 더 봅니다. 지나 있으면 첨부를 내려받지 않고 버립니다.
+- 마감일 **당일**은 아직 접수 중으로 봅니다. 상시모집·기간 미상(빈 값)은 그대로 수집합니다.
+- 이미 DB에 있던 공고의 마감 처리는 그대로입니다: `apply-refined` 가 끝나면 `home_close_expired` 가 지난 공고를 `status='expired'` 로 내리고, 목록·검색에서만 빠지며 상세 주소는 남습니다.
+- 마감된 공고까지 다시 받아야 할 때(점검·백필)는 `collect --include-closed`.
+
 ## 새 공사를 붙이는 법
 
 1. `pipeline/src/home_data/sources/<code>.py` 에 `list()·detail()·to_program()` 을 구현합니다 (`lh.py` 를 본보기로).
