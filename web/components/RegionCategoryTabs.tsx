@@ -8,13 +8,22 @@ import { ALL_CATEGORIES, categoryLabel } from "@/lib/constants";
 interface RegionCategoryTabsProps {
   activeCat: string;
   counts?: Record<string, number>;
+  /**
+   * 분야를 골랐을 때 할 일 — 주소만 바꾸고 화면은 부모(RegionProgramList)가 다시 그린다.
+   * 없으면 이 컴포넌트가 주소를 바꾸고 라우터에 맡긴다(예전 동작).
+   */
+  onSelect?: (cat: string) => void;
 }
 
-export default function RegionCategoryTabs({ activeCat, counts }: RegionCategoryTabsProps) {
+export default function RegionCategoryTabs({ activeCat, counts, onSelect }: RegionCategoryTabsProps) {
   const router = useRouter();
   const pathname = usePathname();
 
   const handleChange = (cat: string) => {
+    if (onSelect) {
+      onSelect(cat);
+      return;
+    }
     if (cat === "전체") {
       router.push(pathname);
     } else {

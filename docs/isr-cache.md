@@ -73,6 +73,22 @@ OpenNext 의 R2 ISR 캐시 키에는 buildId 가 들어가지만, 복지모아�
 항목이 남은 경로는 한 번 더 STALE 이 될 수 있다. 그때 500 이 보이면 R2 버킷의 `incremental-cache/`
 옛 앞머리를 비우면 다음 요청부터 새로 그린다.
 
+## searchParams 로 요청마다 SSR 이던 두 화면 — 2026-12-03 정적화
+
+`/region/[sido]`(=`?cat=`) 와 `/post/[slug]/download`(=`?i=`) 는 서버가 `searchParams` 를 읽어
+`revalidate = false` 인데도 **요청마다 다시 그리는 화면**이었다(Workers 무료 CPU 10ms 초과 → 503/1102).
+주소 조건을 브라우저가 읽게 바꿔 두 화면을 배포 때 한 번 그리는 정적으로 만들었다.
+
+- `/region/[sido]`: 서버는 분야와 무관한 그 지역 전체(최대 50건)를 그리고, 분야 탭의 `?cat=` 은
+  `components/RegionProgramList.tsx` 가 읽어 거른다. `generateStaticParams`(= `SIDO_LIST`)로 모든
+  지역 허브를 배포 때 그려 첫 방문 요청에서 렌더하지 않는다.
+- `/post/[slug]/download`: 글(slug)로 정해지는 내용은 서버가, 서식 번호(`?i=`)로 정해지는 조각
+  (형식 배지·제목·다운로드 카드·서식 정보 두 줄·다른 서식 목록)은 `components/FormDownloadParts.tsx`
+  가 브라우저에서 고른다. 범위 밖 `?i=` 는 404 대신 첫 서식을 연다(화면은 noindex, 들어오는 링크는
+  모두 상세 페이지가 만드는 올바른 번호).
+- 주소를 읽는 방식은 홈과 같다 — `next/navigation` 의 `useSearchParams` 가 아니라 `app/useUrlParams.ts`
+  (정적 HTML 에서 목록을 떼어 내지 않으려고 브라우저에서 주소를 직접 읽는다).
+
 ## 되돌리는 법
 
 - 화면 파일의 `export const revalidate = false;` 를 원래 초로 바꾸면 ISR 이 돌아온다.

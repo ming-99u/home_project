@@ -1,26 +1,30 @@
-import { Fragment } from "react";
 import { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Button } from "@astryxdesign/core/Button";
-import { EmptyState } from "@astryxdesign/core/EmptyState";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
-import ProgramCard from "@/components/ProgramCard";
-import AdGate from "@/components/AdGate";
-import { LIST_AD_AFTER } from "@/lib/ad-policy";
-import NoAds from "@/components/NoAds";
+import RegionProgramList from "@/components/RegionProgramList";
 import { isThinListing } from "@/lib/ad-policy";
-import RegionCategoryTabs from "@/components/RegionCategoryTabs";
 import { listProgramsByRegion, countProgramsByCategoryInRegion } from "@/lib/db";
 import { regionLabel, SIDO_LIST } from "@/lib/regions";
 import { hubDescription, hubTitle } from "@/lib/seo";
-import { CATEGORIES } from "@/lib/constants";
 import { SITE_URL } from "@/lib/site";
 
-// ?cat= 을 읽어서 요청마다 그리지만, DB 조회는 배포 전까지 캐시(publicDb)를 쓴다.
-// 시간 갱신(ISR)은 끈다 — 이 화면은 요청마다 SSR 이라 화면 캐시 주기가 의미 없다(docs/isr-cache.md).
+// 배포 때 만든 HTML 을 그대로 보낸다(시간 갱신 없음, docs/isr-cache.md).
+// 분야 탭의 `?cat=` 은 서버가 읽지 않는다 — 그 목록만 브라우저가 고른다(components/RegionProgramList.tsx).
 export const revalidate = false;
+
+/**
+ * 배포 때 지역 허브를 모두 그려 둔다 — 첫 방문 요청에서 렌더하지 않게(Workers CPU 절약).
+ *
+ * 빌드 때 DB 를 못 읽으면 미리 그리기를 건너뛴다 — 그러면 각 지역 허브는 첫 요청 때 그려진다(예전과 같다).
+ * DB 가 잠깐 막혔다고 배포 자체가 실패하지 않게 하는 안전장치다(post/[slug] 의 generateStaticParams 와 같은 태도).
+ */
+export async function generateStaticParams() {
+  const reachable = await listProgramsByRegion(SIDO_LIST[0], null, 1).then(() => true).catch(() => false);
+  return reachable ? SIDO_LIST.map((sido) => ({ sido })) : [];
+}
 
 
 export async function generateMetadata({
@@ -60,26 +64,13 @@ export async function generateMetadata({
   };
 }
 
-export default async function RegionPage({
-  params,
-  searchParams,
-}: {
-  params: Promise<{ sido: string }>;
-  searchParams: Promise<{ cat?: string }>;
-}) {
-  const [{ sido: sidoParam }, sp] = await Promise.all([params, searchParams]);
+export default async function RegionPage({ params }: { params: Promise<{ sido: string }> }) {
+  const { sido: sidoParam } = await params;
   const sido = decodeURIComponent(sidoParam);
   if (!SIDO_LIST.includes(sido)) notFound();
 
-  const activeCat = sp.cat && (CATEGORIES as readonly string[]).includes(sp.cat)
-    ? sp.cat
-    : "전체";
-
-  const programs = await listProgramsByRegion(
-    sido,
-    activeCat === "전체" ? null : activeCat,
-    50
-  );
+  // 분야와 무관한 그 지역 전체 — 걸러 내는 일은 브라우저가 `?cat=` 으로 한다
+  const programs = await listProgramsByRegion(sido, null, 50);
 
   // 카테고리별 건수
   const counts = await countProgramsByCategoryInRegion(sido);
@@ -88,8 +79,6 @@ export default async function RegionPage({
 
   return (
     <div className="min-h-screen bg-[var(--bg)]">
-      {/* 보이는 목록이 얇으면 광고를 거둔다 (lib/ad-policy.ts) */}
-      {isThinListing(programs.length) && <NoAds />}
       <div className="max-w-5xl mx-auto px-4 py-8">
         {/* 헤더 */}
         <div className="mb-6">
@@ -106,38 +95,13 @@ export default async function RegionPage({
           </Text>
         </div>
 
-        {/* 카테고리 탭 */}
-        <div className="mb-6">
-          <RegionCategoryTabs activeCat={activeCat} counts={counts} />
-        </div>
-
-        {/* 결과 수 */}
-        <Text as="p" display="block" color="secondary" className="mb-4">
-          {activeCat === "전체" ? `${sido} 전체` : `${sido} · ${activeCat}`} {programs.length}건
-        </Text>
-
-        {/* 카드 그리드 */}
-        {programs.length === 0 ? (
-          <EmptyState
-            headingLevel={2}
-            title="아직 이 조건에 맞는 자료가 없어요."
-            actions={<Button href={`/region/${encodeURIComponent(sido)}`} label="전체 보기" />}
-          />
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {programs.map((rec, i) => (
-              <Fragment key={rec.id}>
-                <ProgramCard data={rec as Parameters<typeof ProgramCard>[0]["data"]} />
-                {/* 모바일: 4번째마다, 데스크탑: 9번째마다 광고 */}
-                {LIST_AD_AFTER.has(i) && (
-                  <div className="col-span-full">
-                    <AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed" />
-                  </div>
-                )}
-              </Fragment>
-            ))}
-          </div>
-        )}
+        {/* 분야 탭 · 결과 수 · 카드 그리드 — `?cat=` 으로 정해지는 부분은 브라우저가 고른다 */}
+        <RegionProgramList
+          sido={sido}
+          programs={programs}
+          counts={counts}
+          emptyTitle="아직 이 조건에 맞는 자료가 없어요."
+        />
 
         {/* 다른 지역 링크 */}
         <div className="mt-12 pt-8 border-t border-[var(--border)]">
