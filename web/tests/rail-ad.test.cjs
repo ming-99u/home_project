@@ -67,6 +67,9 @@ assert.ok(cmp.includes('REVEAL_SCROLL_Y'), '스크롤 뒤에만 그린다');
 assert.ok(cmp.includes('documentElement.clientWidth'), '스크롤바 폭을 뺀 화면 폭으로 전체 폭 띠를 가른다');
 assert.ok(cmp.includes('leftmostContentLeft') && cmp.includes('fitRail'), '재는 값과 자리 계산은 lib/rail-ad.ts 한 곳');
 assert.ok(cmp.includes('if (!allowed || !rail || !revealed) return null;'), '그릴 자리가 없으면 렌더링하지 않는다');
+assert.ok(cmp.includes('NEXT_PUBLIC_ADSENSE_ID'), '애드센스 클라이언트 ID 가 없으면 광고를 부르지 않는다');
+const css = read('app/globals.css');
+assert.ok(css.includes('.left-rail-ad:not(:has(ins))'), '광고가 안 붙으면 라벨만 남기지 않는다');
 assert.ok(cmp.indexOf('ad-banner') === -1, '레일 안에 배너 자리 클래스를 섞지 않는다');
 
 const deposit = read('app/calculator/deposit/DepositClient.tsx');

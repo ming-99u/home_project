@@ -22,11 +22,14 @@ import {
  *   (lib/rail-ad.ts). 창 크기·본문 폭(ResizeObserver)·경로가 바뀔 때마다 다시 잰다.
  * - 모든 페이지에서 화면을 조금(240px) 내린 뒤에만 그린다. 첫 화면은 콘텐츠로 시작한다.
  * - 숨길 때는 아예 렌더링하지 않는다 (display:none 광고는 정책 위반 + 폭 0 오류).
+ * - 애드센스 클라이언트 ID(NEXT_PUBLIC_ADSENSE_ID)가 없는 빌드에서는 광고 단위를 부르지 않는다.
  */
 export default function LeftRailAd() {
   const pathname = usePathname() || "/";
   const suppressed = useAdsSuppressed();
-  const allowed = isAllowed(pathname, "side") && !suppressed;
+  // 애드센스 클라이언트 ID 가 없으면 그리지 않는다 — 승인 전 화면에 빈 자리나 '광고' 라벨만 남지 않게
+  const configured = Boolean(process.env.NEXT_PUBLIC_ADSENSE_ID);
+  const allowed = isAllowed(pathname, "side") && !suppressed && configured;
   const [rail, setRail] = useState<RailPlacement | null>(null);
   /** 화면을 조금 내렸는지 — 모든 페이지 공통 */
   const [revealed, setRevealed] = useState(false);
