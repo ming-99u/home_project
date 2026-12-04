@@ -69,6 +69,8 @@ function yearsOf(value: string): number[] {
 export function isPastMoveIn(value: string, referenceDate?: string | null): boolean {
   const years = yearsOf(value);
   if (years.length === 0) return false;
-  const reference = yearsOf(String(referenceDate ?? ""))[0] ?? new Date(Date.now() + 9 * 3600 * 1000).getFullYear();
+  // 기준일을 모르면(false 로 두고) 그대로 보여 준다 — 애꿎은 과거 공고의 일정을 숨기지 않게
+  const reference = yearsOf(String(referenceDate ?? ""))[0];
+  if (reference === undefined) return false;
   return Math.max(...years) < reference;
 }

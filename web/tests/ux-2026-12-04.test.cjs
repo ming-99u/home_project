@@ -47,6 +47,7 @@ for (const past of ["2022.02", "2018.04", "2011.04"]) {
 }
 assert.equal(isPastMoveIn("2027.03", "2026-12-04"), false, "앞으로의 입주예정은 남긴다");
 assert.equal(isPastMoveIn("입주 시기 미정", "2026-12-04"), false, "연도가 없는 값은 과거로 보지 않는다");
+assert.equal(isPastMoveIn("2022.02", null), false, "기준일을 모르면 숨기지 않는다");
 
 const rentalFacts = read("components/RentalFacts.tsx");
 assert.match(rentalFacts, /isPastMoveIn\(String\(value\), referenceDate\)/, "상세 일정에서도 과거 입주예정을 거른다");
