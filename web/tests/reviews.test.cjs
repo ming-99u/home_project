@@ -53,4 +53,17 @@ assert.equal(reviewUses.length, 1, `REVIEW_REVALIDATE 는 카드 집계 한 곳�
 assert.match(reviewUses[0], /opts\.revalidate \?\? REVIEW_REVALIDATE/, '카드 집계는 기본 5분 + opts.revalidate');
 assert.match(code, /publicDb\(PUBLIC_REVALIDATE\)/, '후기 목록 조회는 PUBLIC_REVALIDATE(배포 전까지)를 쓴다');
 
+// ── 고정 안내문 제거 (2026-12-05) ───────────────────────────
+// 예전에는 모든 후기 끝에 같은 문구가 붙어 AI 티가 났다 — 화면에서도 한 번 더 떼어 낸다.
+assert.equal(
+  R.stripTipBoilerplate('계약까지 두 달 걸렸어요. 금액·기한은 공고문 재확인 권장.'),
+  '계약까지 두 달 걸렸어요.',
+);
+assert.equal(
+  R.stripTipBoilerplate('서류는 미리 챙겨야 해요. 금액이나 기한은 공고문을 한 번 더 확인하는 게 안전해요.'),
+  '서류는 미리 챙겨야 해요.',
+);
+assert.equal(R.stripTipBoilerplate('그냥 본문만 있어요.'), '그냥 본문만 있어요.');
+assert.equal(R.stripTipBoilerplate(''), '');
+
 console.log('reviews: ok');

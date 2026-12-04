@@ -66,10 +66,47 @@ def _strip_bullet(line: str) -> str:
     return _BULLET.sub("", line).strip()
 
 
+# 공고문을 글자로 풀면 표가 `셀 | 셀 | 셀` 한 줄로 붙어 나온다. 문장을 고를 때 표 칸 경계를 넘으면
+# 소득 문장 뒤에 서류 표(`| 북한이탈주민등록확인서 | X | 시·군·구청 …`)가 붙는다(2026-12-05 하남풍산3단지).
+_TABLE_CELL = re.compile(r"\s*\|\s*")
+# 표 칸 안에서도 문장이 끝난다 — 이 끝 뒤에 다른 칸이 붙으면 그 앞까지만 쓴다
+_SENTENCE_END = re.compile(r"(?:다\.|요\.|음\.|함\.|입니다\.|합니다\.|이하|이상|미만|초과)(?=\s|$)")
+
+
+def _cell_text(line: str) -> str:
+    """한 줄이 표 행이면 문장이 들어 있는 첫 칸만 — 표 조각이 문장에 섞이지 않게.
+
+    `소득 70% 이하이고 | 북한이탈주민등록확인서 | X | 시·군·구청` → `소득 70% 이하이고`
+    """
+    if "|" not in line:
+        return line
+    for cell in _TABLE_CELL.split(line):
+        plain = cell.strip()
+        if len(plain) >= 8:
+            return plain
+    return _TABLE_CELL.split(line)[0].strip()
+
+
+def _plain_sentence(line: str) -> str:
+    """해설 값으로 쓸 문장 한 줄 — 목록 표시를 떼고 표 칸 경계에서 끊는다.
+
+    표가 아닌 줄은 건드리지 않는다(문장 중간의 '이하 이고' 같은 말을 자르면 뜻이 없어진다).
+    """
+    plain = _strip_bullet(line)
+    if "|" not in line:
+        return plain
+    plain = _cell_text(plain)
+    # 같은 칸 뒤에 서류명·머리글이 이어 붙어 있으면 문장이 끝난 곳에서 끊는다
+    match = _SENTENCE_END.search(plain)
+    if match and 8 <= match.end() < len(plain) - 2:
+        plain = plain[: match.end()].strip()
+    return plain
+
+
 def _sentence_with(text: str, *keywords: str, limit: int = 220) -> str:
     """키워드가 들어간 첫 문장을 원문 그대로 잘라 온다."""
     for line in _lines(text):
-        plain = _strip_bullet(line)
+        plain = _plain_sentence(line)
         if all(k in plain for k in keywords) and 8 <= len(plain):
             return plain[:limit]
     return ""
@@ -176,7 +213,7 @@ def qualification(text: str) -> dict[str, str]:
 def _income_sentence(text: str) -> str:
     """'전년도 도시근로자 … 70% 이하' 문장 — 계층 설명문(대학생·청년 …)이 먼저 걸리지 않게."""
     for line in _lines(text):
-        plain = _strip_bullet(line)
+        plain = _plain_sentence(line)
         if "도시근로자" not in plain or ("%" not in plain and "이하" not in plain):
             continue
         if len(plain) > 160 or any(mark in plain for mark in ("㉮", "㉯", "①-", "대학생", "청년 계층")):

@@ -52,6 +52,8 @@ export interface ProgramRow {
   managing_agency?: string | null;
   /** 단지명 (예: 안양냉천 행복주택) */
   complex_name?: string | null;
+  /** 수집·가공 부가 정보 — 정정공고 승계(extra.superseded_by) 등 (pipeline 006) */
+  extra?: unknown;
   /** 임대보증금·월임대료 범위(원) — 카드·상세가 금액을 숫자로도 쓴다 */
   deposit_min?: number | null;
   deposit_max?: number | null;
@@ -766,20 +768,39 @@ export async function findPostBySlug(slug: string): Promise<BlogPostRow | null> 
   return (data as BlogPostRow | null) ?? null;
 }
 
+/** llms.txt 한 줄에 필요한 칸 — 유형·보증금·월세·접수기간 (2026-12-05) */
+export interface LlmsProgramRow {
+  name: string;
+  slug: string;
+  category: string | null;
+  region: string | null;
+  district: string | null;
+  summary: string | null;
+  complex_name: string | null;
+  amount: string | null;
+  deposit_min: number | null;
+  deposit_max: number | null;
+  rent_min: number | null;
+  rent_max: number | null;
+  apply_start: string | null;
+  apply_end: string | null;
+}
+
 /** llms.txt 용 — 공개 지원사업 요약 목록 (최근 수집 순) */
-export async function listProgramsForLlms(limit = 300): Promise<
-  { name: string; slug: string; category: string | null; region: string | null; district: string | null; summary: string | null }[]
-> {
+export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]> {
+  // AI 에이전트가 인용할 숫자(임대조건·접수기간)를 그대로 준다 — 요약문 대신 유형·보증금·월세·기간으로 줄을 만든다
+  const columns =
+    "name,slug,category,region,district,summary,complex_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end";
   const { data, error } = await publicDb()
     .from("home_programs")
-    .select("name,slug,category,region,district,summary")
+    .select(columns)
     .in("status", VISIBLE_STATUS)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .not("slug", "is", null)
     .order("collected_at", { ascending: false, nullsFirst: false })
     .limit(limit);
   if (error) throw new Error(`llms home_programs 조회 실패: ${error.message}`);
-  return (data ?? []) as { name: string; slug: string; category: string | null; region: string | null; district: string | null; summary: string | null }[];
+  return (data ?? []) as unknown as LlmsProgramRow[];
 }
 
 /** 사이트맵용 — 공개 중인 지원사업 slug·갱신일 */

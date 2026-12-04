@@ -10,6 +10,21 @@
  */
 import { publicDb, PUBLIC_REVALIDATE, REVIEW_REVALIDATE } from "./supabase";
 
+/**
+ * 2026-12-05 이전 각색이 모든 글 끝에 붙이던 같은 안내문 — 화면에서도 한 번 더 떼어 낸다.
+ * (파이프라인은 006 SQL 과 reviews.py 에서 정리하지만, 배포 전 캐시·과거 데이터를 위해 여기서도 지운다)
+ */
+const BOILERPLATE_TAIL = /\s*(?:금액(?:이나|·)\s*기한은\s*공고문[^.]{0,30}\.)\s*$/;
+export function stripTipBoilerplate(text: string): string {
+  let cleaned = String(text ?? "");
+  for (let i = 0; i < 3; i += 1) {
+    const next = cleaned.replace(BOILERPLATE_TAIL, "").trim();
+    if (next === cleaned) break;
+    cleaned = next;
+  }
+  return cleaned;
+}
+
 export interface FieldTip {
   id: string;
   program_id: string | null;
@@ -85,7 +100,7 @@ export async function listProgramReviews(programId: string, limit = 3): Promise<
     else console.warn("[reviews] 공고 후기 조회 실패:", error.message);
     return [];
   }
-  return (data ?? []) as unknown as FieldTip[];
+  return ((data ?? []) as unknown as FieldTip[]).map(withCleanBody);
 }
 
 /** 게시판의 현장 후기 — 최신순 */
@@ -100,7 +115,12 @@ export async function listLatestReviews(limit = 8): Promise<FieldTip[]> {
     else console.warn("[reviews] 현장 후기 조회 실패:", error.message);
     return [];
   }
-  return (data ?? []) as unknown as FieldTip[];
+  return ((data ?? []) as unknown as FieldTip[]).map(withCleanBody);
+}
+
+/** 화면에 내보내기 전에 고정 안내문만 떼어 낸다(글 자체는 그대로) */
+function withCleanBody(tip: FieldTip): FieldTip {
+  return { ...tip, body: stripTipBoilerplate(tip.body) };
 }
 
 /** 목록 카드의 `후기·팁 N` 배지 — 공고 id 여러 개를 한 번에 센다

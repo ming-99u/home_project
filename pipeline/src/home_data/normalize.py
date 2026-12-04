@@ -53,6 +53,65 @@ CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
 # 같은 점수일 때 더 구체적인 유형을 먼저 (예: "행복주택 매입임대" → 행복주택)
 PRIORITY = ("신혼희망타운", "행복주택", "국민임대", "영구임대", "장기전세·안심주택", "매입·전세임대")
 
+# ── 정정·재공고 표시 ──────────────────────────────────────────
+# LH·SH 는 같은 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다(원 공고는 그대로 남는다).
+# 제목 표시를 떼고 같은 공고인지 비교하고(amendment_key), 표시가 두 번 붙은 제목은 한 번으로 줄인다
+# (2026-12-05: `(정정공고)(정정공고)대전광역시 유성구…` — 같은 표시가 두 번 붙어 화면·llms.txt에 나왔다).
+AMENDMENT_MARK = re.compile(r"[\[\(]\s*(?:정정|재공고|변경)\s*(?:공고)?\s*[\]\)]|(?:정정|변경)\s*공고|재공고")
+
+
+def is_amendment(name: object) -> bool:
+    """제목이 정정·재공고·변경공고인지."""
+    return bool(AMENDMENT_MARK.search(clean(name)))
+
+
+def amendment_base_name(name: object) -> str:
+    """제목에서 정정·재공고 표시를 뗀 기본 이름 — 같은 공고를 묶는 기준."""
+    return clean(AMENDMENT_MARK.sub(" ", clean(name)))
+
+
+def normalized_title(name: object) -> str:
+    """정정 표시가 두 번 이상 붙은 제목을 한 번으로 줄인다.
+
+    `(정정공고)(정정공고)대전광역시 유성구 국민임대…` → `(정정공고)대전광역시 유성구 국민임대…`
+    첫 표시는 그대로 두고 뒤에 이어진 표시만 지운다(공고 이름 자체는 건드리지 않는다).
+    """
+    text = clean(name)
+    marks = list(AMENDMENT_MARK.finditer(text))
+    if len(marks) < 2 or marks[0].start() != 0:
+        return text
+    first = marks[0]
+    # 첫 표시 뒤에 다른 글자가 나오기 전까지 이어진 표시는 모두 지운다
+    end = first.end()
+    while end < len(text):
+        nxt = AMENDMENT_MARK.match(text, end)
+        if not nxt:
+            break
+        end = nxt.end()
+    rest = AMENDMENT_MARK.sub("", text[end:]).lstrip()
+    return clean(first.group(0) + rest)
+
+
+def amendment_key(
+    name: object,
+    region: object = "",
+    district: object = "",
+    complex_name: object = "",
+    source: object = "",
+) -> tuple[str, str, str, str, str]:
+    """같은 공고 묶음 키 — 공사·시도·시군구·단지(표시 제거)·기본 이름이 모두 같으면 같은 공고의 정정판이다.
+
+    공사(source)를 꼭 넣는다: LH·SH·GH 는 서로 다른 접수처·공고 번호를 쓰므로, 제목이 같아도
+    한 공사의 정정공고가 다른 공사의 공고를 내리면 안 된다.
+    """
+    return (
+        clean(source),
+        clean(region),
+        clean(district),
+        amendment_base_name(complex_name),
+        amendment_base_name(name),
+    )
+
 _WS = re.compile(r"[\s\u00a0]+")
 _TAGS = re.compile(r"<[^>]+>")
 # 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은

@@ -214,5 +214,30 @@ class ScriptFragmentTest(unittest.TestCase):
         self.assertNotIn("function", p.summary)
 
 
+class QualificationTableJunkTests(unittest.TestCase):
+    """표 조각이 소득 문장에 섞이지 않게 (2026-12-05 하남풍산3단지)."""
+
+    def test_income_sentence_stops_at_table_cell(self):
+        text = (
+            "하남풍산3단지 국민임대 예비입주자 모집\n"
+            "전년도 도시근로자 가구원수별 가구당 월평균소득의 70% 이하이고 | 북한이탈주민등록확인서 | X | 시·군·구청 제출\n"
+            "무주택세대구성원\n"
+        )
+        income = refine.qualification(text).get("income", "")
+        self.assertIn("도시근로자", income)
+        self.assertNotIn("북한이탈주민등록확인서", income)
+        self.assertNotIn("|", income)
+
+    def test_plain_sentence_with_connector_kept(self):
+        # 표가 아닌 줄은 '이하이고' 같은 연결어에서 자르지 않는다
+        text = (
+            "무주택세대구성원인 자로서 총자산가액 34,500만원 이하이고, 자동차가액이 4,542만원 이하\n"
+            "전년도 도시근로자 가구원수별 가구당 월평균소득의 70% 이하인 자\n"
+        )
+        qual = refine.qualification(text)
+        self.assertEqual(qual.get("income"), "전년도 도시근로자 가구원수별 가구당 월평균소득의 70% 이하인 자")
+        self.assertIn("4,542만원", qual.get("vehicle", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

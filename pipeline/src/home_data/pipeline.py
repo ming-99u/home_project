@@ -134,6 +134,8 @@ def fix_money_order(program: NormalizedProgram) -> None:
 
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
     fix_money_order(program)
+    # 정정 표시가 두 번 붙은 제목은 하나로 — 화면·llms.txt·검색 결과에 `(정정공고)(정정공고)…` 가 나가지 않게
+    program.name = normalize.normalized_title(program.name)
     row = program.to_dict()
     row["status"] = "expired" if is_closed_notice(program.apply_end) else "published"
     row["slug"] = slug_for(program.source, program.source_id)
@@ -298,14 +300,19 @@ def refine_rows(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], i
 # ── 반영 ────────────────────────────────────────────────────
 def upsert_payload(row: dict[str, Any]) -> dict[str, Any]:
     """home_upsert_program(payload) — DB 함수가 읽는 키만 담는다."""
+    # 공급 유형은 화면 탭 6종으로 맞춰서 보낸다(단일 소스: normalize.CATEGORIZATION).
+    #   공사가 주는 '매입임대'·'전세임대'·'공공임대'·'통합공공임대' 같은 옛 이름이 그대로 들어가면
+    #   홈 유형 칩·배지·유형 페이지 숫자가 서로 어긋난다 (2026-12-05: 4건 남음).
+    raw_category = str(row.get("category") or "")
+    category = normalize.canonical_category(raw_category) or raw_category
     return {
         "id": row.get("id") or "",
         "slug": row.get("slug") or slug_for(str(row.get("source") or ""), str(row.get("source_id") or "")),
         "source": row.get("source") or "",
         "source_id": row.get("source_id") or "",
-        "name": row.get("name") or "",
+        "name": normalize.normalized_title(row.get("name") or ""),
         "url": row.get("url") or "",
-        "category": row.get("category") or "",
+        "category": category,
         "region": row.get("region") or "전국",
         "district": row.get("district") or "",
         "provider_name": row.get("provider_name") or row.get("provider") or "",
@@ -411,3 +418,72 @@ def apply_rows(
         except Exception:  # noqa: BLE001 — 마감 정리는 실패해도 반영 결과를 버리지 않는다
             counts["errors"] += 1
     return counts
+
+
+# ── 정정공고 승계 ────────────────────────────────────────────
+def amendment_groups(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], list[dict[str, Any]]]:
+    """같은 공고의 정정판을 한 묶음으로 모은다 — 키는 시도·시군구·단지·기본 이름(normalize.amendment_key).
+
+    LH·SH 는 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다. 원 공고도 그대로 남아
+    같은 단지·같은 공고가 두 페이지로 공개되고, 사이트맵·검색 결과에 중복이 쌓인다
+    (2026-12-05: 대전 유성타워 원본 `…1075` + 정정 `…1111`, 유성구 원본 `…1036` + 정정 `…1135`).
+    """
+    groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
+    for row in rows:
+        if not row.get("id"):
+            continue
+        key = normalize.amendment_key(
+            row.get("name"),
+            row.get("region"),
+            row.get("district"),
+            row.get("complex_name"),
+            row.get("source"),
+        )
+        groups.setdefault(key, []).append(row)
+    return groups
+
+
+def _amendment_order(row: dict[str, Any]) -> tuple[str, str, str]:
+    """정정판 중 가장 최근 글을 고르는 순서 — 게시일 → 수집일 → id."""
+    return (
+        str(row.get("posted_at") or ""),
+        str(row.get("collected_at") or ""),
+        str(row.get("source_id") or row.get("id") or ""),
+    )
+
+
+def supersede_amendments(
+    rows: Iterable[dict[str, Any]],
+    db: Any,
+    *,
+    log: Any = None,
+) -> list[str]:
+    """정정공고가 공개 중이면 같은 공고의 옛 글을 목록에서 내린다.
+
+    · 가장 최근 정정판만 `published` 로 두고, 원 공고·지난 정정판은 `expired` 로 내린다.
+    · 내린 글에는 `extra.superseded_by`(정정판 slug·이름)를 남겨, 상세 페이지가 "정정공고로 대체되었습니다"와
+      함께 지금 유효한 공고로 보내 준다(주소는 살아 있고 검색·사이트맵에서만 빠진다).
+    · 목록 화면은 이미 web/lib/amendments.ts 가 한 장으로 합치지만, 상세 페이지·사이트맵·IndexNow 까지
+      중복이 남지 않게 하려면 DB 상태를 내리는 편이 맞다(2026-12-05 사용자 승인).
+
+    돌려주는 값: 내려간 글 id (IndexNow 에서 빼기 위해). home_supersede_program RPC(006) 가 없으면 빈 목록.
+    """
+    retired: list[str] = []
+    for members in amendment_groups(rows).values():
+        amendments = [row for row in members if normalize.is_amendment(row.get("name"))]
+        if not amendments or len(members) < 2:
+            continue
+        primary = max(amendments, key=_amendment_order)
+        ids = [str(row["id"]) for row in members if row.get("id") and str(row["id"]) != str(primary.get("id"))]
+        if not ids:
+            continue
+        try:
+            gone = db.supersede_program(ids, str(primary.get("slug") or ""), str(primary.get("name") or ""))
+        except Exception as error:  # noqa: BLE001 — 승계는 실패해도 반영 결과를 버리지 않는다
+            if log:
+                log(f"  정정공고 승계 건너뜀 — {error}")
+            continue
+        retired.extend(ids[:gone] if gone else ids)
+        if log and gone:
+            log(f"  정정공고 승계 — {primary.get('name')[:40]} 로 {gone}건 내림")
+    return retired

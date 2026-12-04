@@ -219,5 +219,37 @@ class NonResidentialTest(unittest.TestCase):
         self.assertFalse(normalize.is_non_residential("2026년 하반기 공고", "입주자 모집 일정을 안내합니다"))
 
 
+class AmendmentTests(unittest.TestCase):
+    """정정·재공고 표시 — 제목 정리와 같은 공고 묶기 (2026-12-05)."""
+
+    def test_double_mark_collapses_to_one(self):
+        # 라이브에 실제로 나간 제목: (정정공고)(정정공고)대전광역시 유성구 국민임대 …
+        self.assertEqual(
+            normalize.normalized_title("(정정공고)(정정공고)대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)"),
+            "(정정공고)대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)",
+        )
+        self.assertEqual(
+            normalize.normalized_title("[정정공고][정정공고] 수원시지역 호매실21단지"),
+            "[정정공고]수원시지역 호매실21단지",
+        )
+
+    def test_single_mark_and_plain_title_unchanged(self):
+        self.assertEqual(normalize.normalized_title("[정정공고]대전 유성타워"), "[정정공고]대전 유성타워")
+        self.assertEqual(normalize.normalized_title("안양냉천 경기행복주택 입주자 모집 공고"), "안양냉천 경기행복주택 입주자 모집 공고")
+
+    def test_group_key_ignores_mark_in_name_and_complex(self):
+        base = normalize.amendment_key("대전 유성타워 국민임대", "대전", "", "대전 유성타워 국민임대")
+        amend = normalize.amendment_key("[정정공고]대전 유성타워 국민임대", "대전", "", "[정정공고]대전 유성타워 국민임대")
+        self.assertEqual(base, amend)
+        other = normalize.amendment_key("대전 유성구 국민임대", "대전", "", "대전 유성구 국민임대")
+        self.assertNotEqual(base, other, "이름이 다른 공고는 다른 묶음이어야 한다")
+
+    def test_is_amendment(self):
+        self.assertTrue(normalize.is_amendment("[정정공고]수원 호매실21"))
+        self.assertTrue(normalize.is_amendment("(정정공고)대전 유성구"))
+        self.assertTrue(normalize.is_amendment("2026년 3차 매입임대 재공고"))
+        self.assertFalse(normalize.is_amendment("안양냉천 경기행복주택 입주자 모집 공고"))
+
+
 if __name__ == "__main__":
     unittest.main()

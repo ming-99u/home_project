@@ -33,6 +33,7 @@ import html as html_lib
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from html.parser import HTMLParser
 from typing import Any
 from urllib.parse import parse_qs, urlparse
@@ -358,11 +359,6 @@ _OPENINGS = {
         "{topic}, 해보니 요령 생김.",
     ),
 }
-_CLOSINGS = {
-    "해요체": "금액이나 기한은 공고문을 한 번 더 확인하는 게 안전해요.",
-    "반말": "금액·기한은 공고문 한 번 더 보는 게 안전하다.",
-    "음슴체": "금액·기한은 공고문 재확인 권장.",
-}
 _DROP_LINE = re.compile(
     r"안녕하세요|반갑습니다|오늘은|이번에는|지금부터|함께 알아|알려드릴|정리해\s*보|포스팅|블로그|"
     r"구독|이웃|공감|댓글|스크랩|출처|링크|http|카테고리|방문|감사합니다|다음\s*글|이전\s*글|"
@@ -519,7 +515,8 @@ def rewrite_tip(text: str, topic: ReviewTopic, *, seed: str = "", max_chars: int
     body = " ".join(lines)
     if len(body) > max_chars - 100:
         body = body[: max_chars - 100].rsplit(" ", 1)[0] + "."
-    body = f"{opening} {body} {_CLOSINGS[voice]}".strip()
+    # 모든 글 끝에 같은 안내문을 붙이면 한 사람이 쓴 것처럼 보인다(2026-12-05 "AI 티"). 끝은 본문으로 맺는다.
+    body = f"{opening} {body}".strip()
     body = re.sub(r"\s{2,}", " ", body)
 
     headline = _headline(topic, lines, digest)
@@ -587,6 +584,73 @@ def validate_tip(payload: dict[str, Any], *, source_text: str = "") -> list[str]
     return problems
 
 
+# ── 고정 문구·중복 정리 ─────────────────────────────────────
+# 2026-12-05 이전 각색은 모든 글 끝에 같은 안내문을 붙였다 — 그대로 남으면 한 사람이 쓴 것처럼 보인다.
+_BOILERPLATE_TAIL = re.compile(
+    r"\s*(?:금액(?:이나|·)\s*기한은\s*공고문[^.]{0,30}\.|금액이나\s*기한은\s*공고문을\s*한\s*번\s*더\s*확인하는\s*게\s*안전해요\.)\s*$"
+)
+
+
+def strip_boilerplate(text: str) -> str:
+    """후기 끝에 기계적으로 붙어 있던 안내문을 뗀다 — 이미 DB 에 저장된 글도 같은 문구를 쓴다."""
+    cleaned = str(text or "")
+    before = cleaned
+    for _ in range(3):
+        cleaned = _BOILERPLATE_TAIL.sub("", cleaned).strip()
+        if cleaned == before:
+            break
+        before = cleaned
+    return cleaned
+
+
+def _body_signature(body: str) -> str:
+    """글을 비교할 때 숫자·문장부호·공백을 지운 한글만 — 같은 원문을 두 번 각색한 글을 잡는다."""
+    return re.sub(r"[^가-힣]", "", re.sub(r"\d", "", str(body or "")))
+
+
+def similar_bodies(left: str, right: str, *, threshold: float = 0.85) -> bool:
+    """거의 같은 글인지 — 앞 60자(한글 기준)가 같거나 전체 유사도가 문턱을 넘으면 같은 원문으로 본다."""
+    a, b = _body_signature(left), _body_signature(right)
+    if not a or not b:
+        return False
+    if len(a) >= 40 and a[:60] == b[:60]:
+        return True
+    if abs(len(a) - len(b)) > max(len(a), len(b)) * 0.5:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= threshold
+
+
+def dedupe_tips(items: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
+    """같은 원문·거의 같은 글은 한 번만 — 먼저 온 글을 남긴다.
+
+    하루에 주제(서류·심사, 청년안심주택 …)를 돌며 같은 블로그 글을 서로 다른 검색어로 두 번 집어 오면,
+    화면에 거의 같은 후기가 두 장나란히 걸렸다(2026-12-05). DB 는 source_key 로만 막아서 이 경우를 못 잡는다.
+    """
+    kept: list[dict[str, Any]] = []
+    dropped: list[dict[str, str]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if item.get("body"):
+            item = {**item, "body": strip_boilerplate(item["body"])}
+        key = str(item.get("source_key") or "")
+        body = str(item.get("body") or "")
+        same = None
+        for other in kept:
+            other_key = str(other.get("source_key") or "")
+            if key and other_key and key == other_key:
+                same = "같은 원문"
+                break
+            if similar_bodies(body, str(other.get("body") or "")):
+                same = "거의 같은 글"
+                break
+        if same:
+            dropped.append({"headline": str(item.get("headline") or "")[:40], "reason": same})
+            continue
+        kept.append(item)
+    return kept, dropped
+
+
 def build_review(
     *,
     topic: ReviewTopic,
@@ -606,7 +670,7 @@ def build_review(
         "kind": tip.get("kind") or "tip",
         "voice": tip.get("voice") or "해요체",
         "headline": tip.get("headline") or "",
-        "body": tip.get("body") or "",
+        "body": strip_boilerplate(tip.get("body") or ""),
         "confidence": tip.get("confidence") or "rule",
         "source_key": source_key(item.get("link", "")),
         "source_site": site_name(item.get("link", "")),

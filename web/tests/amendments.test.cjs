@@ -76,4 +76,23 @@ assert.equal(amendments.baseName("[정정공고][정정공고]대전 유성구 �
 assert.equal(amendments.isAmendment("재공고 OO단지"), true);
 assert.equal(amendments.isAmendment("OO단지 입주자 모집"), false);
 
+// 같은 제목이라도 공사가 다르면 다른 공고 — 한 공사의 정정공고가 다른 공사 글을 삼키면 안 된다
+const agencies = amendments.collapseAmendments([
+  { id: "lh-1", fields: { 사업명: "2026년 3차 매입임대 예비입주자 모집", 시도: "서울", 공사: "LH" } },
+  { id: "sh-1", fields: { 사업명: "[정정공고]2026년 3차 매입임대 예비입주자 모집", 시도: "서울", 공사: "SH" } },
+]);
+assert.equal(agencies.length, 2, "공사가 다르면 합치지 않는다");
+assert.equal(agencies[0].fields.정정, undefined);
+
+// ── 정정공고로 대체된 글 (2026-12-05) ────────────────────────
+// 파이프라인이 원 공고를 내리며 extra.superseded_by 에 정정판 slug 를 남긴다(006).
+assert.deepEqual(amendments.supersededBy({ superseded_by: "lh-2015122300021111", superseded_name: "[정정공고]대전 유성타워" }), {
+  slug: "lh-2015122300021111",
+  name: "[정정공고]대전 유성타워",
+});
+assert.equal(amendments.supersededBy({ superseded_by: "" }), null, "slug 가 비면 대체된 글이 아니다");
+assert.equal(amendments.supersededBy({}), null);
+assert.equal(amendments.supersededBy(null), null);
+assert.equal(amendments.supersededBy("문자열"), null);
+
 console.log("amendments·card-summary: OK");

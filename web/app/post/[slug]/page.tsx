@@ -37,7 +37,8 @@ import CompareLinks from "@/components/CompareLinks";
 import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
-import { baseName, isAmendment } from "@/lib/amendments";
+import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
+import { calculatorHref, rentalLine, type RentalTerms } from "@/lib/rental-terms";
 import { tidyAmountText } from "@/lib/display-format";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
@@ -142,6 +143,10 @@ interface PostData {
   상세?: DetailSource;
   /** 마감 정리가 내린 글(status='expired') — 목록에는 없고 주소로만 들어올 수 있다. "마감" 안내를 띄운다 */
   마감?: boolean;
+  /** 임대보증금·월임대료 범위(원) — JSON-LD·계산기 딥링크 (2026-12-05) */
+  임대조건?: RentalTerms;
+  /** 정정공고로 대체되어 내려간 글 — 정정판 slug·이름 (pipeline 006 extra.superseded_by) */
+  정정대체?: { slug: string; name: string } | null;
 }
 
 // generateMetadata 와 페이지 본문이 같은 요청에서 두 번 부른다 — cache 로 한 번만 읽고 한 번만 가공한다.
@@ -216,6 +221,13 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         // migration 022 컬럼 + elig_* — 상세 페이지 위젯의 1순위 재료 (없으면 guide·target 으로 대체)
         상세: program,
         마감: isExpired(program.status),
+        임대조건: {
+          depositMin: program.deposit_min,
+          depositMax: program.deposit_max,
+          rentMin: program.rent_min,
+          rentMax: program.rent_max,
+        },
+        정정대체: supersededBy(program.extra),
       },
       source: "program",
     };
@@ -234,8 +246,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const pageUrl = `${SITE_URL}/post/${encodeURIComponent(data.슬러그)}`;
   // 레이아웃 template 이 "| 공공임대모아" 를 붙인다. 규칙은 lib/seo.ts
   const baseTitle = source === "program" ? programTitle(data.제목, data.확인일, data.지원유형) : data.제목;
-  // 마감으로 내려간 글은 제목에도 표시한다 — 검색 결과에서 지난 공고를 새 공고로 오해하지 않게
-  const title = data.마감 ? `(마감) ${baseTitle}` : baseTitle;
+  // 마감·정정으로 내려간 글은 제목에도 표시한다 — 검색 결과에서 지난 공고를 새 공고로 오해하지 않게
+  const title = data.정정대체 ? `(정정) ${baseTitle}` : data.마감 ? `(마감) ${baseTitle}` : baseTitle;
   return {
     title,
     description,
@@ -251,8 +263,8 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     },
     twitter: { card: "summary_large_image", title, description },
     alternates: { canonical: pageUrl },
-    // 마감으로 내려간 글 — 링크로는 열리지만 검색 결과에 지난 공고를 남기지 않는다 (유예 30일 뒤엔 404)
-    ...(data.마감 && { robots: { index: false, follow: true } }),
+    // 마감·정정으로 내려간 글 — 링크로는 열리지만 검색 결과에 지난 공고를 남기지 않는다 (유예 30일 뒤엔 404)
+    ...((data.마감 || data.정정대체) && { robots: { index: false, follow: true } }),
   };
 }
 
@@ -269,6 +281,55 @@ function postDescription(post: PostData): string {
       deadline: post.마감일,
     }) || metaDescription(post.메타설명 || post.지원대상)
   );
+}
+
+/**
+ * 임대조건·접수기간 구조화 데이터 — Offer(월 임대료) + additionalProperty(보증금·월세 범위) +
+ * 계산기 딥링크. 값이 없으면 아무것도 붙이지 않는다(추측값을 만들지 않는다).
+ */
+function rentalLd(post: PostData): Record<string, unknown> {
+  const terms = post.임대조건 ?? {};
+  const line = rentalLine(terms);
+  if (!line) return {};
+  const calc = calculatorHref(terms, post.카테고리);
+  const rentMin = Number(terms.rentMin);
+  const rentMax = Number(terms.rentMax);
+  const depositMin = Number(terms.depositMin);
+  const depositMax = Number(terms.depositMax);
+  const properties: Record<string, unknown>[] = [];
+  if (Number.isFinite(depositMin) && depositMin > 0) {
+    properties.push({
+      "@type": "PropertyValue",
+      name: "임대보증금",
+      minValue: depositMin,
+      maxValue: Number.isFinite(depositMax) && depositMax > 0 ? depositMax : depositMin,
+      unitText: "KRW",
+    });
+  }
+  if (Number.isFinite(rentMin) && rentMin >= 0) {
+    properties.push({
+      "@type": "PropertyValue",
+      name: "월임대료",
+      minValue: rentMin,
+      maxValue: Number.isFinite(rentMax) && rentMax > 0 ? rentMax : rentMin,
+      unitText: "KRW",
+    });
+  }
+  const open = post.신청마감일 ? new Date(post.신청마감일).getTime() >= Date.now() : true;
+  return {
+    offers: {
+      "@type": "Offer",
+      name: `${post.제목} 임대조건`,
+      priceCurrency: "KRW",
+      ...(Number.isFinite(rentMin) && rentMin > 0 && { price: rentMin }),
+      availability: post.마감 || post.정정대체 ? "https://schema.org/SoldOut" : open ? "https://schema.org/InStock" : "https://schema.org/SoldOut",
+      ...(post.신청시작일 && { availabilityStarts: post.신청시작일.slice(0, 10) }),
+      ...(post.신청마감일 && { availabilityEnds: post.신청마감일.slice(0, 10) }),
+      // 신청은 각 공사 사이트에서 한다 — 이 링크는 조건을 담아 여는 계산기(지원금 아님)다
+      ...(calc && { url: `${SITE_URL}${calc}` }),
+    },
+    ...(properties.length > 0 && { additionalProperty: properties }),
+  };
 }
 
 /** 검색·AI 검색용 구조화 데이터 */
@@ -292,6 +353,8 @@ function jsonLd(post: PostData, source: string) {
       }),
       ...(post.발행일 && { datePublished: post.발행일 }),
       ...(post.확인일 && { dateModified: post.확인일 }),
+      // 임대조건·접수기간·계산기 동선 — AI 검색이 "보증금 얼마·월세 얼마·언제까지"를 그대로 인용하게 (2026-12-05)
+      ...rentalLd(post),
     },
     {
       "@type": "BreadcrumbList",
@@ -441,8 +504,29 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
         <div className="flex flex-col lg:flex-row gap-6 mt-4">
           {/* ── 본문 ── */}
           <article className="flex-1 min-w-0 space-y-4">
+            {/* 정정공고로 대체된 글 — 원 공고가 같은 공고의 정정판으로 넘어갔다. 지금 유효한 공고로 바로 보낸다 (2026-12-05) */}
+            {post.정정대체 && (
+              <Banner
+                status="warning"
+                title="정정공고로 대체된 공고입니다"
+                description={
+                  <>
+                    <span className="block">
+                      이 공고는 같은 단지·같은 공고의 정정공고가 새로 올라와 목록과 검색에서 내려갔어요. 조건·일정은
+                      정정공고에서 확인하세요.
+                    </span>
+                    <Link
+                      href={`/post/${encodeURIComponent(post.정정대체.slug)}`}
+                      className="mt-1.5 inline-block font-semibold text-[var(--accent-dark)] underline underline-offset-2"
+                    >
+                      {post.정정대체.name ? `${baseName(post.정정대체.name)} 정정공고 보기` : "정정공고 보기"} →
+                    </Link>
+                  </>
+                }
+              />
+            )}
             {/* 마감 정리가 내린 글(소프트 딜리트) — 목록·검색에서는 빠졌고 주소로만 들어온 사람에게 이유와 대안을 준다 */}
-            {post.마감 && (
+            {post.마감 && !post.정정대체 && (
               <div className="space-y-2">
                 <Banner
                   status="warning"

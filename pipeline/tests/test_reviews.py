@@ -183,5 +183,30 @@ class CollectTest(unittest.TestCase):
             self.assertIn(needed, codes)
 
 
+class ReviewQualityTests(unittest.TestCase):
+    """고정 문구·중복 제거 (2026-12-05)."""
+
+    def test_no_fixed_closing_phrase(self):
+        tip = reviews.rewrite_tip(BLOG, topic_of("haengbok"), seed="https://m.blog.naver.com/a/1")
+        for phrase in ("재확인 권장", "공고문을 한 번 더 확인하는 게 안전해요", "공고문 한 번 더 보는 게 안전하다"):
+            self.assertNotIn(phrase, tip["body"])
+
+    def test_strip_boilerplate_from_old_rows(self):
+        self.assertEqual(
+            reviews.strip_boilerplate("계약은 두 달 걸렸어요. 금액·기한은 공고문 재확인 권장."),
+            "계약은 두 달 걸렸어요.",
+        )
+        self.assertEqual(reviews.strip_boilerplate("그냥 문장이에요."), "그냥 문장이에요.")
+
+    def test_dedupe_same_source_and_near_identical(self):
+        one = {"source_key": "k1", "headline": "A", "body": "서류 준비하면서 알게 된 점을 적어 둡니다. " * 3}
+        same_source = {**one, "headline": "B"}
+        near = {"source_key": "k2", "headline": "C", "body": one["body"].replace("적어 둡니다", "적어둠")}
+        other = {"source_key": "k3", "headline": "D", "body": "전혀 다른 경험입니다. 보증금 5,000만원에 월세 20만원이었고 계약은 금방 끝났어요."}
+        kept, dropped = reviews.dedupe_tips([one, same_source, near, other])
+        self.assertEqual([item["headline"] for item in kept], ["A", "D"])
+        self.assertEqual(len(dropped), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

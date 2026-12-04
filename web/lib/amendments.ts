@@ -21,6 +21,8 @@ export interface AmendableProgram {
     시도?: string;
     시군구?: string;
     단지?: string;
+    /** 공사 코드 (LH/SH/GH) — 다른 공사의 같은 제목 공고를 한 장으로 합치지 않는다 */
+    공사?: string;
     정정?: boolean;
     정정횟수?: number;
   };
@@ -39,6 +41,22 @@ export function isAmendment(name: string): boolean {
   return AMEND_TEST.test(name || "");
 }
 
+/**
+ * 정정공고로 대체되어 내려간 글인가 — 파이프라인이 `extra.superseded_by` 를 남긴다(006).
+ *
+ * 2026-12-05: 정정공고가 들어오면 같은 공고의 원본·지난 정정판을 status='expired' 로 내리고,
+ * 그 글의 extra 에 정정판 slug·이름을 적는다. 상세 페이지는 이 값으로 "정정공고로 대체되었습니다"
+ * 안내와 지금 유효한 공고 링크를 보여 준다(주소는 살아 있다).
+ */
+export function supersededBy(extra: unknown): { slug: string; name: string } | null {
+  if (!extra || typeof extra !== "object") return null;
+  const raw = (extra as Record<string, unknown>).superseded_by;
+  const slug = typeof raw === "string" ? raw.trim() : "";
+  if (!slug) return null;
+  const nameRaw = (extra as Record<string, unknown>).superseded_name;
+  return { slug, name: typeof nameRaw === "string" ? nameRaw : "" };
+}
+
 /** 묶음 키 — 같은 공사·지역·단지(있으면)의 같은 이름
  *
  * ★ 단지 값도 `[정정공고]` 표시를 뗀다 (2026-12-04 배포 뒤 라이브에서 확인).
@@ -48,7 +66,9 @@ export function isAmendment(name: string): boolean {
 function groupKey(program: AmendableProgram): string {
   const f = program.fields;
   const site = baseName((f.단지 || "").trim());
-  return [f.시도 ?? "", f.시군구 ?? "", site, baseName(f.사업명)].join("|");
+  // 공사(agency)도 키에 넣는다 — LH·SH·GH 는 접수처·공고 번호가 달라, 제목이 같아도 같은 공고가 아니다
+  // (파이프라인 normalize.amendment_key 와 같은 규칙 — 2026-12-05)
+  return [f.공사 ?? "", f.시도 ?? "", f.시군구 ?? "", site, baseName(f.사업명)].join("|");
 }
 
 /**
