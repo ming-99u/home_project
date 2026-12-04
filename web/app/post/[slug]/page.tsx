@@ -34,6 +34,7 @@ import CompareLinks from "@/components/CompareLinks";
 import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
+import { tidyAmountText } from "@/lib/display-format";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
 import PitfallsBlock from "@/components/PitfallsBlock";
@@ -390,9 +391,20 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
     g?.reviews?.length && { id: "reviews", label: "신청 후기" },
   ].filter(Boolean) as { id: string; label: string }[];
 
+  // 공고문에서 뽑은 보증금·월세 — '한눈에 보기'와 제목 카드가 같이 쓴다(빈 금액 줄 방지, 2026-12-04)
+  const amountFallback = [
+    g?.rent?.deposit ? `보증금 ${tidyAmountText(g.rent.deposit)}` : "",
+    g?.rent?.monthly ? `월 ${tidyAmountText(g.rent.monthly)}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const referenceDate = (post.신청마감일 || post.마감일 || post.확인일 || "").slice(0, 10) || null;
+
   const facts: { label: string; value: string; strong?: boolean }[] = [
     // 2차 가공 본문에는 '이만큼 받아요' 섹션이 같은 내용을 담고 있어 카드로 한 번 더 보여주지 않는다
     !post.가공본문 && post.지원금액 && { label: "지원 내용", value: plainText(post.지원금액), strong: true },
+    // 금액 칸이 비는 공고 — 원문에서 뽑은 보증금·월세를 대신 적고, 그것도 없으면 '공고문 확인'
+    !post.가공본문 && !post.지원금액 && { label: "금액", value: amountFallback || "공고문 확인", strong: !!amountFallback },
     { label: "신청 기간", value: dl.text }, // D-day 는 바로 위 배지에 있다
     region && { label: "지역", value: region },
     // 문의처가 부서 이름까지 담고 있으면 담당 칸은 같은 말의 반복이다
@@ -508,6 +520,35 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                 ))}
               </dl>
 
+              {/*
+                상단 신청 바로가기 — 공식 원문·신청 링크가 본문 맨 끝에만 있어서 휴대폰에서는 4,700px 아래까지
+                내려가야 했다(2026-12-04 이용자 체험 보고서: 공고 원문 4,788 / 8,642). 제목 카드의 한눈에 보기
+                바로 아래에서 같은 목적지로 바로 갈 수 있게 한다. 아래 '신청은 이렇게' 로 가는 길도 함께 둔다.
+              */}
+              {primaryHref && (
+                <div className="mt-4 flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 sm:flex-row sm:items-center sm:justify-between">
+                  <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">{cta.lead}</p>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    <a
+                      href={applyAnchor}
+                      className="rounded-lg px-2 py-2 text-[13px] font-semibold text-[var(--text-muted)] underline underline-offset-2"
+                    >
+                      신청 방법 먼저 보기
+                    </a>
+                    <TrackedLink
+                      event="official_click"
+                      params={{ slug: post.슬러그, place: "top" }}
+                      href={primaryHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      button="primary"
+                    >
+                      {cta.label}
+                    </TrackedLink>
+                  </div>
+                </div>
+              )}
+
               {(post.출처 || post.확인일) && (
                 <p className="mt-4 text-xs text-[var(--text-subtle)]">
                   {post.출처 && <>출처: {post.출처}</>}
@@ -519,16 +560,13 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               {/* 공유 + 휴대폰 신청·찜 (넓은 화면은 오른쪽 카드가 맡는다) */}
               <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <ShareButtons title={post.제목} text={post.요약 ? plainText(post.요약) : undefined} url={`${SITE_URL}/post/${encodeURIComponent(post.슬러그)}`} slug={post.슬러그} />
-                {(primaryHref || post.id || downloadHref) && (
+                {(post.id || downloadHref) && (
                   <div className="flex items-center gap-2 lg:hidden">
                     {post.id && <BookmarkButton programId={post.id} name={post.제목} size="sm" />}
                     {downloadHref && (
                       <a href={downloadHref} target="_blank" rel="noopener noreferrer" className="shrink-0 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-[13px] font-semibold text-[var(--accent-dark)]">
                         공식 문서 다운받기 ↗
                       </a>
-                    )}
-                    {primaryHref && (
-                      <Button label="신청 방법 보기 ↓" href={applyAnchor} />
                     )}
                   </div>
                 )}
@@ -548,10 +586,10 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               )}
             </Card></header>
 
-            {post.해설?.quick && <GuideQuick quick={post.해설.quick} color={color} />}
+            {post.해설?.quick && <GuideQuick quick={post.해설.quick} color={color} fallbackAmount={amountFallback} />}
 
             {/* 공공임대는 보증금·자격·일정이 가장 먼저 궁금하다 — 요약 바로 아래에 둔다 */}
-            <RentalFacts guide={post.해설} color={color} agency={post.공사} complex={post.단지} />
+            <RentalFacts guide={post.해설} color={color} agency={post.공사} complex={post.단지} referenceDate={referenceDate} />
 
             {/* 보증금·자격·유형 비교로 이어지는 길 — 공급 유형에 맞는 계산기·비교 글 */}
             <CompareLinks category={post.카테고리} />

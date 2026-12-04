@@ -78,6 +78,45 @@ class QualificationTest(unittest.TestCase):
         self.assertNotIn("qualification", guide)
 
 
+class AmountRangeTest(unittest.TestCase):
+    """같은 금액이 띄어쓰기만 달라 두 값처럼 보이던 표기 (2026-12-04)."""
+
+    def test_same_value_with_spaces_is_single(self):
+        text = (
+            "총자산가액 24,500만원 이하\n"
+            "총자산가액 24,500 만원 이하\n"
+            "자동차가액 4,542만원 이하, 자동차가액 4,542 만원 이하\n"
+        )
+        qual = refine.qualification(text)
+        self.assertEqual(qual["asset"], "총자산 24,500만원 이하")
+        self.assertEqual(qual["vehicle"], "자동차 4,542만원 이하")
+
+    def test_tiers_sorted_small_to_large(self):
+        text = "총자산가액 34,500만원 이하\n총자산가액 1억 800만원 이하\n"
+        qual = refine.qualification(text)
+        self.assertEqual(qual["asset"], "총자산 계층별 1억 800만원 ~ 34,500만원 이하")
+
+
+class MoveInTest(unittest.TestCase):
+    """2026년 모집 공고에 실린 옛 예시·사업준공일을 입주 예정일로 쓰지 않는다."""
+
+    def test_past_move_in_dropped(self):
+        for value in ("2022.02", "2018.04", "2011.04"):
+            p = program(extra={"schedule": {}, "supply": {"입주예정": value}})
+            guide = refine.refine_program(p)["guide"]
+            self.assertNotIn("입주예정", guide.get("schedule", {}), value)
+
+    def test_future_move_in_kept(self):
+        p = program(extra={"schedule": {}, "supply": {"입주예정": "2027.03"}})
+        guide = refine.refine_program(p)["guide"]
+        self.assertEqual(guide["schedule"]["입주예정"], "2027.03")
+
+    def test_unknown_value_kept(self):
+        p = program(extra={"schedule": {}, "supply": {"입주예정": "입주 시기 미정"}})
+        guide = refine.refine_program(p)["guide"]
+        self.assertEqual(guide["schedule"]["입주예정"], "입주 시기 미정")
+
+
 class ScheduleTest(unittest.TestCase):
     def test_schedule_from_extra_and_dates(self):
         schedule = refine.refine_program(program())["guide"]["schedule"]
