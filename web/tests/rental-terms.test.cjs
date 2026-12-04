@@ -23,7 +23,7 @@ assert.equal(
   R.rentalLine({ depositMin: 19_445_000, depositMax: 31_940_000, rentMin: 147_210, rentMax: 210_000 }),
   "보증금 1,944만원~3,194만원 · 월 14만원~21만원",
 );
-assert.equal(R.rentalLine({ depositMin: 39_900_000, depositMax: 39_900_000, rentMin: 150_000, rentMax: 150_000 }), "보증금 3,900만원 · 월 15만원");
+assert.equal(R.rentalLine({ depositMin: 39_900_000, depositMax: 39_900_000, rentMin: 150_000, rentMax: 150_000 }), "보증금 3,990만원 · 월 15만원");
 assert.equal(R.rentalLine({ rentMin: 150_000 }), "월 15만원", "보증금이 없어도 월세만 있으면 적는다");
 assert.equal(R.rentalLine({}), "");
 assert.equal(R.rentalLine(null), "");
