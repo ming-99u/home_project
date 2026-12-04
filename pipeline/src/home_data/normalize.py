@@ -516,15 +516,50 @@ def unique(items: Iterable[str]) -> list[str]:
 # 표를 그대로 읽지 않으면 "100만원 단위" 같은 문장의 숫자를 보증금으로 잘못 집는다.
 _NUM = re.compile(r"\d[\d,]{2,}")
 
+# 표 머리글의 단위 표기 — 영구임대는 보증금이 몇백만원이라 크기만으로는 원/천원을 가릴 수 없다.
+#   속초청초1(2026-12-05): "임대보증금(원)" 아래 `2,520,000 | 126,000 | 2,394,000 | 50,160` 인데,
+#   크기 규칙(5백만원 이상 = 원)이 이 값을 천원으로 오해해 표를 통째로 버려 보증금 칸이 비었다.
+_UNIT_WON = re.compile(r"임대\s*보증금[^\n]{0,12}?[\(\[]\s*원\s*[\)\]]")
+_UNIT_CHEON = re.compile(r"임대\s*보증금[^\n]{0,12}?[\(\[]\s*천\s*원\s*[\)\]]")
 
-def _numbers(text: str) -> list[int]:
-    out: list[int] = []
+
+def deposit_unit(text: str, pos: int, *, window: int = 3000) -> int | None:
+    """pos 앞쪽에서 가장 가까운 '임대보증금(원)'·'임대보증금(천원)' 머리글의 단위 — 없으면 None."""
+    head = text[max(0, pos - window): pos]
+    won = [match.start() for match in _UNIT_WON.finditer(head)]
+    cheon = [match.start() for match in _UNIT_CHEON.finditer(head)]
+    last_won = won[-1] if won else -1
+    last_cheon = cheon[-1] if cheon else -1
+    if last_won < 0 and last_cheon < 0:
+        return None
+    return 1 if last_won > last_cheon else 1000
+
+
+def _deposit_value(value: int, unit: int | None) -> int | None:
+    """보증금 칸 숫자 → 원. 머리글 단위를 먼저 따르고, 맞지 않으면 크기로 판단한다(예전 규칙 그대로)."""
+    if unit == 1 and 100_000 <= value <= 900_000_000:
+        return value
+    if unit == 1000 and 5_000 <= value <= 400_000:
+        return value * 1_000
+    if 5_000 <= value <= 400_000:
+        return value * 1_000
+    if 5_000_000 <= value <= 900_000_000:
+        return value
+    return None
+
+
+def _number_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
     for match in _NUM.finditer(text):
         try:
-            out.append(int(match.group(0).replace(",", "")))
+            out.append((match.start(), int(match.group(0).replace(",", ""))))
         except ValueError:
             continue
     return out
+
+
+def _numbers(text: str) -> list[int]:
+    return [value for _, value in _number_spans(text)]
 
 
 def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
@@ -533,20 +568,17 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     네 칸이 산술적으로 맞는 줄만 쓴다(계약금+잔금≈보증금, 월임대료는 원 단위 범위) —
     표가 두 칸씩 겹쳐 인쇄된 공고에서도 엉뚱한 숫자를 집지 않게.
     """
-    values = _numbers(text)
+    values = _number_spans(text)
     deposits: list[int] = []
     rents: list[int] = []
     for i in range(len(values) - 3):
-        n1, n2, n3, n4 = values[i : i + 4]
+        pos, n1 = values[i]
+        n2, n3, n4 = values[i + 1][1], values[i + 2][1], values[i + 3][1]
         # 공고마다 단위가 다르다 — 어떤 곳은 천원(85,680), 어떤 곳은 원(15,762,000)
-        if 5_000 <= n1 <= 400_000:
-            deposit = n1 * 1_000
-            tolerance = max(3, n1 * 0.02)
-        elif 5_000_000 <= n1 <= 900_000_000:
-            deposit = n1
-            tolerance = max(1_000, n1 * 0.02)
-        else:
+        deposit = _deposit_value(n1, deposit_unit(text, pos))
+        if deposit is None:
             continue
+        tolerance = max(3, n1 * 0.02)
         if not (0 < n2 < n1 and 0 < n3 < n1):
             continue
         if abs((n2 + n3) - n1) > tolerance:   # 계약금+잔금 = 보증금

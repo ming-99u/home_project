@@ -219,6 +219,47 @@ class NonResidentialTest(unittest.TestCase):
         self.assertFalse(normalize.is_non_residential("2026년 하반기 공고", "입주자 모집 일정을 안내합니다"))
 
 
+class MoneyTableUnitTests(unittest.TestCase):
+    """임대조건 표의 단위 — 영구임대처럼 보증금이 몇백만원인 표도 읽는다 (2026-12-05)."""
+
+    # 속초청초1 영구임대 공고문(2026-12-05 확인)의 표 모양 그대로
+    WON_TABLE = (
+        "■ 임대조건\n"
+        "공급형별(㎡) | 가군 (생계·의료급여수급자 등) |  |  |  | 나군 (일반 등)\n"
+        " | 임대보증금(원) |  |  | 월 임대료(원) | 임대보증금(원) |  |  | 월 임대료(원)\n"
+        " | 계 | 계약금(계약 시) | 잔금(입주 시) |  | 계 | 계약금(계약 시) | 잔금(입주 시)\n"
+        "39.16 | 2,520,000 | 126,000 | 2,394,000 | 50,160 | 3,522,000 | 176,100 | 3,345,900 | 78,340\n"
+        "44.49 | 2,993,000 | 149,650 | 2,843,350 | 59,860 | 4,183,000 | 209,150 | 3,973,850 | 93,050\n"
+    )
+
+    # 매입임대 공고문은 보증금을 천원 단위로 적는다: 85,680천원 = 85,680,000원
+    CHEON_TABLE = (
+        "임대보증금(천원) | 계 | 계약금 | 잔금 | 월임대료(원)\n"
+        "85,680 | 8,568 | 77,112 | 246,000\n"
+    )
+
+    def test_won_header_reads_small_deposit(self):
+        deposit, rent = normalize.money_table(self.WON_TABLE)
+        self.assertEqual(deposit, (2_520_000, 4_183_000))
+        self.assertEqual(rent, (50_160, 93_050))
+
+    def test_cheon_header_unchanged(self):
+        deposit, rent = normalize.money_table(self.CHEON_TABLE)
+        self.assertEqual(deposit, (85_680_000, 85_680_000))
+        self.assertEqual(rent, (246_000, 246_000))
+
+    def test_won_marker_does_not_break_thousand_table(self):
+        """머리글이 (원)인데 표는 천원으로 적힌 공고 — 예전 크기 규칙으로 되돌아가 읽는다."""
+        text = "임대보증금(원)\n85,680 | 8,568 | 77,112 | 246,000\n"
+        deposit, rent = normalize.money_table(text)
+        self.assertEqual(deposit, (85_680_000, 85_680_000))
+
+    def test_no_marker_uses_magnitude(self):
+        text = "39.16 | 2,520,000 | 126,000 | 2,394,000 | 50,160\n"
+        # 단위 표기가 없으면 크기 규칙(5백만원 이상 = 원)을 따른다 — 작은 값은 천원으로 읽히지 않는다
+        self.assertEqual(normalize.money_table(text), ((None, None), (None, None)))
+
+
 class AmendmentTests(unittest.TestCase):
     """정정·재공고 표시 — 제목 정리와 같은 공고 묶기 (2026-12-05)."""
 
