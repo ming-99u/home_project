@@ -142,6 +142,7 @@ export default function CommunityProgramReviews({ programId, programName, initia
               <li key={post.id}>
                 <CommunityPostCard
                   post={post}
+                  href={`/community/${post.id}`}
                   onEdit={loggedIn ? (p) => { setEditing(p); setWriting(true); } : undefined}
                   onDelete={loggedIn ? remove : undefined}
                 />

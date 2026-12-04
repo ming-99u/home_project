@@ -89,6 +89,26 @@ OpenNext 의 R2 ISR 캐시 키에는 buildId 가 들어가지만, 복지모아�
 - 주소를 읽는 방식은 홈과 같다 — `next/navigation` 의 `useSearchParams` 가 아니라 `app/useUrlParams.ts`
   (정적 HTML 에서 목록을 떼어 내지 않으려고 브라우저에서 주소를 직접 읽는다).
 
+## 게시판 글 상세(/community/[id]) — 구운 글과 배포 뒤 새 글
+
+2026-12-04. 이 화면은 `revalidate = false` 지만 `generateStaticParams` 가 없어서, **배포 뒤 처음 열리는
+주소는 늘 그 자리에서 서버 렌더**를 했다. 공고와 달리 글은 사용자가 배포 뒤에도 새로 올리므로, 새 글의
+첫 방문이 Workers 무료 CPU 10ms 를 넘기면 503(1102) 이 날 수 있었다.
+
+- **구운 글** — `scripts/community-ids.mjs` 가 `npm run build` 앞(prebuild)에서 공개 글 id 목록을
+  `web/lib/community-static-ids.json` 에 적고, `generateStaticParams` 가 그 목록으로 HTML 을 미리 그린다.
+  이 글은 정적 HTML 그대로 나가서 서버가 아무것도 그리지 않는다.
+- **배포 뒤 새 글(목록에 없는 id)** — 서버는 DB 를 읽지 않고 `components/CommunityPostShell` 만 보낸다.
+  껍데기는 브라우저에서 `/api/community/posts/[id]` 를 불러 글·댓글을 그린다. 404(없는 글)·403(건의·제보)도
+  API 응답에 맞춰 안내한다. `dynamicParams` 는 기본값(true)이라 새 글이 404 가 되지 않는다.
+- 껍데기 화면은 검색에 남길 내용이 없으므로 `noindex` 다. 다음 배포에서 그 글도 목록에 들어가 구워지면
+  그때부터 진짜 제목·본문·JSON-LD 가 HTML 에 들어간다.
+- 목록은 **한 파일**을 구울 때와 화면이 같이 본다 — 두 곳이 어긋나면 조용히 한쪽만 동작한다
+  (`tests/community-static-ids.test.cjs` 가 규칙을 고정한다).
+- 환경값이 없거나 DB 가 잠깐 막히면 스크립트는 지난 목록을 그대로 두고 빌드는 계속된다. 목록이 비면
+  미리 굽는 글은 없고 모든 글이 껍데기로 열린다(기능은 그대로, 첫 그림만 브라우저가 채운다).
+- 되돌리려면 `prebuild` 를 빼고 `generateStaticParams`·껍데기 분기를 지우면 예전처럼 첫 요청이 그린다.
+
 ## 되돌리는 법
 
 - 화면 파일의 `export const revalidate = false;` 를 원래 초로 바꾸면 ISR 이 돌아온다.
