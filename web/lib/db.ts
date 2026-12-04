@@ -244,10 +244,9 @@ export async function listPrograms(
     let q = publicDb().from("home_programs").select(PROGRAM_LIST_COLUMNS).in("status", VISIBLE_STATUS);
     // 이중 방어 — 마감 정리(status='expired')가 하루 늦어도 마감일이 지난 글은 목록에 내보내지 않는다
     q = q.or(`apply_end.gte.${today},apply_end.is.null`);
-    // 6종에 들어가지 않는 분류는 목록·건수 어디에도 내보내지 않는다 (탭 건수 합 = 전체 건수)
-    q = q.in("category", DB_CATEGORY_VALUES);
-    // 옛 이름(매입임대·공공임대 등)으로 저장된 글도 같은 탭에서 보이게
-    if (params.cat) q = q.in("category", categoryDbValues(params.cat));
+    // 6종에 들어가지 않는 분류는 목록·건수 어디에도 내보내지 않는다 (탭 건수 합 = 전체 건수).
+    // 분야를 고르면 그 분야의 정식 이름 + 옛 이름(매입임대·공공임대 등)을 함께 본다.
+    q = q.in("category", params.cat ? categoryDbValues(params.cat) : DB_CATEGORY_VALUES);
     if (params.agency) q = q.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) {
       q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
@@ -272,8 +271,7 @@ export async function listPrograms(
     // 지역 전용 건수 — 전국 공통 쿼리의 시작 위치(offset)를 맞추는 데 쓴다 (같은 분야·검색 조건)
     let countQ = publicDb().from("home_programs").select("id", { count: "exact", head: true }).in("status", VISIBLE_STATUS);
     countQ = countQ.or(`apply_end.gte.${today},apply_end.is.null`);
-    countQ = countQ.in("category", DB_CATEGORY_VALUES);
-    if (params.cat) countQ = countQ.in("category", categoryDbValues(params.cat));
+    countQ = countQ.in("category", params.cat ? categoryDbValues(params.cat) : DB_CATEGORY_VALUES);
     if (params.agency) countQ = countQ.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) countQ = countQ.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
     const { count, error: countError } = await localOf(countQ);
@@ -573,14 +571,13 @@ export async function listProgramsByRegion(
   category: string | null,
   limit = 50
 ): Promise<ProgramRecord[]> {
-  let query = publicDb()
+  const query = publicDb()
     .from("home_programs")
     .select(PROGRAM_LIST_COLUMNS)
     .in("region", sidoAliases(sido))
     .in("status", VISIBLE_STATUS)
-    .in("category", DB_CATEGORY_VALUES)
+    .in("category", category ? categoryDbValues(category) : DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`);
-  if (category) query = query.in("category", categoryDbValues(category));
 
   const { data, error } = await query.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }).limit(limit);
   if (error) throw new Error(`지역별 home_programs 조회 실패: ${error.message}`);
