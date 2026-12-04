@@ -39,10 +39,15 @@ export function isAmendment(name: string): boolean {
   return AMEND_TEST.test(name || "");
 }
 
-/** 묶음 키 — 같은 공사·지역·단지(있으면)의 같은 이름 */
+/** 묶음 키 — 같은 공사·지역·단지(있으면)의 같은 이름
+ *
+ * ★ 단지 값도 `[정정공고]` 표시를 뗀다 (2026-12-04 배포 뒤 라이브에서 확인).
+ *   LH 는 정정 글을 올릴 때 제목뿐 아니라 단지 칸에도 `[정정공고]수원시지역 호매실21단지…` 처럼
+ *   표시를 붙여 넣는다. 사업명만 정리하면 단지가 달라져 키가 갈리고, 목록에 같은 단지가 두 장 남았다.
+ */
 function groupKey(program: AmendableProgram): string {
   const f = program.fields;
-  const site = (f.단지 || "").trim();
+  const site = baseName((f.단지 || "").trim());
   return [f.시도 ?? "", f.시군구 ?? "", site, baseName(f.사업명)].join("|");
 }
 

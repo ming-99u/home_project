@@ -40,6 +40,29 @@ assert.equal(merged[1].id, "3");
 assert.equal(merged[1].fields.정정횟수, 1, "정정공고 글이 하나면 1회 — 제목의 표시가 두 번이어도 한 번이다");
 assert.equal(merged[2].id, "5", "정정과 무관한 공고는 그대로");
 
+// 단지 칸에 정정 표시가 붙어 있어도 합친다 — 라이브 데이터가 이 모양이었다(2026-12-04)
+const siteMarked = amendments.collapseAmendments([
+  {
+    id: "p1",
+    fields: {
+      사업명: "수원시지역 호매실21단지, 고등2단지 행복주택 입주자격완화[선계약 후검증] 입주자 모집(2026.11.23)",
+      시도: "경기",
+      단지: "수원시지역 호매실21단지, 고등2단지 행복주택",
+    },
+  },
+  {
+    id: "p2",
+    fields: {
+      사업명: "[정정공고]수원시지역 호매실21단지, 고등2단지 행복주택 입주자격완화[선계약 후검증] 입주자 모집(2026.11.23)",
+      시도: "경기",
+      단지: "[정정공고]수원시지역 호매실21단지, 고등2단지 행복주택",
+    },
+  },
+]);
+assert.equal(siteMarked.length, 1, "단지 칸의 [정정공고] 표시 때문에 두 장으로 갈리지 않는다");
+assert.equal(siteMarked[0].id, "p1");
+assert.equal(siteMarked[0].fields.정정횟수, 1);
+
 // 정정 글만 있고 원 공고가 없으면 정정 글을 남긴다
 const onlyAmend = amendments.collapseAmendments([
   { id: "a", fields: { 사업명: "[정정공고] OO단지 국민임대 모집", 시도: "서울", 단지: "OO" } },
