@@ -14,6 +14,7 @@ import type { DepositRules } from "@/lib/calc-rules";
 import type { DepositInitial } from "@/lib/calc-params";
 import type { ProgramRecord } from "@/lib/db";
 import { CATEGORIES } from "@/lib/constants";
+import AdGate from "@/components/AdGate";
 import CalcRelatedPrograms from "@/components/CalcRelatedPrograms";
 
 const comma = (raw: string) => {
@@ -180,6 +181,9 @@ export default function DepositClient({
           )}
         </Card>
       )}
+
+      {/* 계산 결과 바로 아래 — 결과를 읽고 해설·관련 공고로 넘어가기 전 (2026-12-04) */}
+      <AdGate surface="in-article" slot="calc-mid" className="ad-banner-wrap mt-6" />
 
       <CalcRelatedPrograms
         groups={related}

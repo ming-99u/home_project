@@ -15,13 +15,13 @@ import { track } from "@/lib/track";
 export type AdSlotName =
   | "post-top"        // 상세 '한눈에 보기' 아래 (gov-post-top, 2026-11-08 생성)
   | "post-bottom"     // 상세 글 맨 끝, 우리 글 추천 다음 (반응형 디스플레이)
-  | "calc-footer"     // 계산기 하단 — 홈 푸터와 단위를 나눠 위치별 성과를 본다 (gov-calc-footer)
+  | "calc-footer"     // 계산기 하단 — 2026-12-04 부터 쓰지 않는다 (푸터 배너 광고 제거)
   | "post-mid"        // 상세 본문 중간
   | "calc-mid"        // 계산기 결과 ↔ 해설 사이
   | "calc-guide"      // 계산기 해설 중간 (사례 ↔ 달라진 점)
   | "list-feed"       // 홈·분야·지역·latest 목록 안
   | "glossary-mid"    // 용어 사전 중간
-  | "footer-banner"
+  | "footer-banner" // 2026-12-04 부터 쓰지 않는다 (푸터 배너 광고 제거)
   | "sidebar-sticky";
 
 interface AdSlotProps {

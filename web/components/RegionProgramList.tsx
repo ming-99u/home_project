@@ -81,7 +81,7 @@ export default function RegionProgramList({
           {visible.map((rec, i) => (
             <Fragment key={rec.id}>
               <ProgramCard data={rec as Parameters<typeof ProgramCard>[0]["data"]} />
-              {/* 모바일: 4번째마다, 데스크탑: 9번째마다 광고 */}
+              {/* 4번째·12번째 카드 뒤 — 목록 흐름의 쉼표 (LIST_AD_AFTER) */}
               {LIST_AD_AFTER.has(i) && (
                 <div className="col-span-full">
                   <AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed" />

@@ -14,23 +14,23 @@
  *  4. 왼쪽 사이드바는 고정 지면 (데스크탑, 본문과 겹치지 않을 때만).
  *     오른쪽은 신청 정보·버튼 자리라 광고를 두지 않는다.
  *
- * 지면별 최대 개수
+ * 지면별 최대 개수 (2026-12-04 정리)
  *  - 상세: '한눈에 보기' 아래(post-top) + 본문 중간(post-mid) + 글 맨 끝(post-bottom) = 3
- *    + 왼쪽 사이드바. 2026-11-10 까지는 해설 아래·관련 사업 사이까지 5개였는데, 휴대폰에서 광고가 글 높이의 1/4 이라 뺐다.
- *    첫 광고는 제목·요약·한눈에 보기를 읽은 뒤에 나온다 — 첫 화면은 여전히 콘텐츠.
- *  - 목록(메인·지역·분야): 왼쪽 사이드바 + 목록 아래 + 푸터 = 3
- *  - 계산기: 왼쪽 사이드바 + 결과↔해설 사이 + 해설 중간 + 푸터 = 4 (휴대폰 3)
- *  - 상황별 가이드·제도 비교(상세): 왼쪽 사이드바 + 본문 중간 + 푸터 = 3
- *  - 목록: 3번째·12번째 카드 뒤 (LIST_AD_AFTER)
- *  - 서식 다운로드(/post/.../download): 왼쪽 사이드바 + 본문 위·중간 + 푸터 = 4
+ *    + 왼쪽 사이드바. 첫 광고는 제목·요약·한눈에 보기를 읽은 뒤에 나온다 — 첫 화면은 여전히 콘텐츠.
+ *  - 목록(메인·지역·분야·최신·신청 총정리): 왼쪽 사이드바 + 4번째 카드 뒤 인피드(LIST_AD_AFTER) = 2
+ *  - 계산기: 왼쪽 사이드바 + 결과 바로 아래(calc-mid) = 2
+ *  - 비교 페이지: 왼쪽 사이드바 + 본문 중간 = 2
+ *  - 서식 다운로드(/post/.../download): 왼쪽 사이드바 + 본문 위·중간 = 3
  *    파일 버튼만 있는 화면은 도어웨이 페이지가 되므로 사업 안내·준비 서류·주의할 점을 함께 둔다(2026-11-30)
+ *  - 푸터 배너는 걷었다(2026-12-04) — 스크롤을 다 내려야 보이는 자리라 채움률·수익이 낮고,
+ *    '하단 구석 광고'로 보여 사이트 인상만 깎았다. 그 자리는 레일·본문 중간·목록 인피드가 맡는다.
  *
  * 내용이 얇은 화면 — 광고도, 검색 색인도 하지 않는다
  *  - 목록(분야·지역) 건수가 MIN_LISTING_ITEMS 미만 → 광고 없음 + noindex
  *  - 404 → 광고 없음
  *  페이지는 isThinListing() 으로 판단하고, 광고를 끌 때는 <NoAds /> 를 그린다.
  *  메인은 예외다 — 검색 결과가 0건이어도 히어로·계산기·지역 패널이 남아 얇은 화면이 아니다.
- *  0건일 때 거두는 건 목록 안의 인피드 광고뿐이고 푸터·레일은 그대로 둔다 (app/HomeClient.tsx).
+ *  0건일 때 거두는 건 목록 안의 인피드 광고뿐이고 레일은 그대로 둔다 (app/HomeClient.tsx).
  *
  * '공식 정부 사이트 아님' 고지 — 광고가 나오는 경로는 본문 위에 항상 보인다 (showsNotOfficialNotice).
  *  서브도메인이 gov. 로 시작해 공공기관으로 오인할 수 있기 때문.
@@ -38,8 +38,12 @@
  * AdSense 대시보드의 자동 광고(인텐트 기반 형식·비네트·앵커)는 끈다 — 이 정책 밖에서 광고가 늘어난다.
  */
 
-/** 목록 그리드에서 광고를 끼우는 위치 — 이 번호(0부터)의 카드 뒤. 3번째·12번째 뒤 = 휴대폰 1열·데스크톱 3열 모두 줄 사이 */
-export const LIST_AD_AFTER = new Set([2, 11]);
+/**
+ * 목록 그리드에서 광고를 끼우는 위치 — 이 번호(0부터)의 카드 뒤.
+ * 4번째 카드 뒤(3) = 목록 흐름을 네 개쯤 읽은 자연스러운 쉼표(2026-12-04 통일).
+ * 12번째 뒤(11)는 긴 목록에서만 한 번 더 — 그 사이에 카드가 남아 있을 때만 그린다.
+ */
+export const LIST_AD_AFTER = new Set([3, 11]);
 
 /** 목록 페이지가 광고·색인 대상이 되는 최소 건수 */
 export const MIN_LISTING_ITEMS = 5;
@@ -52,8 +56,7 @@ export function isThinListing(count: number): boolean {
 export type AdSurface =
   | "in-article"  // 본문 중간 — 읽기 흐름의 자연스러운 쉼표
   | "grid"        // 목록 카드 아래
-  | "side"        // 데스크탑 왼쪽 고정 사이드바
-  | "footer";     // 페이지 하단 배너
+  | "side";       // 데스크탑 왼쪽 고정 사이드바
 
 const NONE: AdSurface[] = [];
 
@@ -71,33 +74,33 @@ export function allowedSurfaces(pathname: string): AdSurface[] {
   if (pathname === "/community" || pathname.startsWith("/community/")) return NONE;
 
   // ── 서식 다운로드 안내 — 같은 글의 서식 파일을 받으러 한 번 거치는 화면 ──
-  //    상세(`/post/`)보다는 가벼운 화면이라 지면을 셋 다 허용한다(본문 위·중간 + 왼쪽 레일 + 푸터).
+  //    상세(`/post/`)보다는 가벼운 화면이라 본문 위·중간 + 왼쪽 레일을 허용한다.
   //    파일 버튼과 광고는 my-8 로 떨어뜨리고, 사업 안내·준비 서류·주의할 점을 함께 두어 도어웨이 페이지가 되지 않게 한다
-  //    (app/post/[slug]/download/page.tsx). 이 규칙은 아래 `/post/` 규칙보다 먼저 걸려야 한다
-  //    — `/post/` 는 footer 를 빼기 때문.
-  if (/^\/post\/[^/]+\/download\/?$/.test(pathname)) return ["in-article", "side", "footer"];
+  //    (app/post/[slug]/download/page.tsx). 이 규칙은 아래 `/post/` 규칙보다 먼저 걸려야 한다.
+  if (/^\/post\/[^/]+\/download\/?$/.test(pathname)) return ["in-article", "side"];
 
-  // ── 읽기 화면 — 주력 지면 (푸터 배너는 빼서 3개로 제한) ──
+  // ── 읽기 화면 — 주력 지면 ──
   if (pathname.startsWith("/post/")) return ["in-article", "side"];
 
-  // ── 계산기: 입력 칸 사이에는 넣지 않고, 결과↔해설 사이 1개 + 해설 중간 1개 ──
-  if (pathname === "/calculator") return ["side", "footer"];
-  if (pathname.startsWith("/calculator/")) return ["in-article", "side", "footer"];
+  // ── 계산기: 입력 칸 사이에는 넣지 않고, 결과 바로 아래 1개 (+해설 중간 1개) ──
+  if (pathname === "/calculator") return ["side"];
+  if (pathname.startsWith("/calculator/")) return ["in-article", "side"];
 
   // ── 상황별 가이드·제도 비교 (2026-11-18 추가) ──────────
   //    읽기 화면이므로 계산기와 같은 지면을 쓴다. 첫 화면은 콘텐츠로 시작하고(맨 위 광고 없음),
   //    단계·비교표를 읽은 중간에 1개만. 외부 공식 사이트 링크·계산기 버튼과는 떨어뜨렸다.
   //    인피드 단위는 쓰지 않고 상세와 같은 디스플레이 단위(post-mid)를 쓴다 — 전용 단위를 만들기 전까지.
-  if (pathname === "/guide" || pathname === "/compare") return ["side", "footer"];
-  if (pathname.startsWith("/guide/") || pathname.startsWith("/compare/")) return ["in-article", "side", "footer"];
+  if (pathname === "/guide" || pathname === "/compare") return ["side"];
+  if (pathname.startsWith("/guide/") || pathname.startsWith("/compare/")) return ["in-article", "side"];
 
   // ── 용어 사전: 근거 있는 정의 15개 — 중간에 1개 ──
-  if (pathname === "/glossary") return ["in-article", "side", "footer"];
+  if (pathname === "/glossary") return ["in-article", "side"];
 
   // ── 목록 ──────────────────────────────────────────────
-  if (pathname === "/" || pathname === "/latest" || pathname.startsWith("/region/") || pathname.startsWith("/category/")) return ["grid", "side", "footer"];
+  //    /open(신청 총정리)도 목록이다 — 예전엔 기본값에 걸려 인피드 광고가 그려지지 않았다.
+  if (pathname === "/" || pathname === "/latest" || pathname === "/open" || pathname.startsWith("/region/") || pathname.startsWith("/category/")) return ["grid", "side"];
 
-  return ["footer"];
+  return NONE;
 }
 
 export function isAllowed(pathname: string, surface: AdSurface): boolean {
@@ -117,7 +120,3 @@ export function loadsAdSense(pathname: string): boolean {
   return allowedSurfaces(pathname).length > 0;
 }
 
-/** 푸터 배너 단위 — 계산기는 홈과 단위를 나눠 위치별 성과를 본다 */
-export function footerSlotFor(pathname: string): "footer-banner" | "calc-footer" {
-  return pathname.startsWith("/calculator") ? "calc-footer" : "footer-banner";
-}

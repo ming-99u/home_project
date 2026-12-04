@@ -308,6 +308,8 @@ ins.adsbygoogle[data-ad-status="unfilled"] { display: none !important; }
   top: 112px;
   z-index: 10;
 }
+/* 광고가 하나도 안 붙었으면(광고 단위 없음·미채움) 라벨만 떠 있지 않게 통째로 접는다 */
+.left-rail-ad:not(:has(ins)), .left-rail-ad:has(ins[data-ad-status="unfilled"]) { display: none; }
 .left-rail-label {
   display: block;
   font-size: 12px;
