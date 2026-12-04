@@ -24,11 +24,25 @@ function SectionHeading({ children, color, id }: { children: React.ReactNode; co
   );
 }
 
-/** 상단 4문장 — 누가·얼마·언제·어디서 */
-export function GuideQuick({ quick, color }: { quick: NonNullable<ProgramGuide["quick"]>; color: string }) {
+/**
+ * 상단 4문장 — 누가·얼마·언제·어디서.
+ *
+ * '얼마'는 비워 두지 않는다(2026-12-04 이용자 체험 보고서: 공고에 따라 한눈에 보기에서 금액 줄이
+ * 통째로 빠져 보증금·월세를 찾을 수 없었다). 원문에서 뽑은 임대보증금·월임대료를 fallback 으로 받고,
+ * 그것도 없으면 "공고문 확인" 이라고 적는다.
+ */
+export function GuideQuick({
+  quick,
+  color,
+  fallbackAmount,
+}: {
+  quick: NonNullable<ProgramGuide["quick"]>;
+  color: string;
+  fallbackAmount?: string;
+}) {
   const rows = [
     { k: "누가", v: quick.who },
-    { k: "얼마", v: quick.amount },
+    { k: "얼마", v: quick.amount || fallbackAmount || "공고문 확인" },
     { k: "언제", v: quick.when },
     { k: "어디서", v: quick.where },
   ].filter((r) => r.v);

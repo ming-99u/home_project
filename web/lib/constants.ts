@@ -16,6 +16,36 @@ export const CATEGORIES = [
 
 export type Category = (typeof CATEGORIES)[number];
 
+/**
+ * 공사가 준 분류 이름이 6종과 다를 때 — 파이프라인(`pipeline/src/home_data/normalize.py` 의
+ * CATEGORY_ALIASES)과 같은 표. 수집이 고쳐지기 전에 저장된 글도 같은 탭·같은 건수로 보이게 한다.
+ *
+ * 탭에 없는 분류로 들어간 글은 전체 목록에만 보이고 유형 건수에서는 빠져
+ * "카테고리 합 31 vs 공고 35건" 같은 숫자 불일치를 만들었다(2026-12-04 이용자 체험 보고서).
+ */
+export const CATEGORY_ALIASES: Record<string, string> = {
+  매입임대: "매입·전세임대",
+  전세임대: "매입·전세임대",
+  공공임대: "국민임대",
+  통합공공임대: "국민임대",
+};
+
+/** 분류 이름을 6종 중 하나로 — 모르는 이름이면 "" */
+export function canonicalCategory(value: string | null | undefined): string {
+  const text = (value ?? "").trim();
+  if ((CATEGORIES as readonly string[]).includes(text)) return text;
+  return CATEGORY_ALIASES[text] ?? "";
+}
+
+/** DB에서 그 분류로 저장된 값들(정식 이름 + 옛 이름) — 필터·통계가 함께 본다 */
+export function categoryDbValues(category: string): string[] {
+  const canonical = canonicalCategory(category) || category;
+  return [canonical, ...Object.entries(CATEGORY_ALIASES).filter(([, value]) => value === canonical).map(([alias]) => alias)];
+}
+
+/** 6종 + 옛 이름 전체 — 이 목록에 없는 분류는 화면(목록·통계)에 내보내지 않는다 */
+export const DB_CATEGORY_VALUES: string[] = [...CATEGORIES, ...Object.keys(CATEGORY_ALIASES)];
+
 /** DB 값과 화면 이름이 다른 분류 — 표시명은 여기서만 바꾼다 (탭·카드·상세·분류 페이지가 모두 이걸 쓴다) */
 export const CATEGORY_LABELS: Record<string, string> = {};
 

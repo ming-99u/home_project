@@ -8,6 +8,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ProgramGuide } from "@/lib/program-guide";
+import { isPastMoveIn, tidyAmountText } from "@/lib/display-format";
 
 const SCHEDULE_LABEL: Record<string, string> = {
   접수: "접수 기간",
@@ -27,19 +28,30 @@ export default function RentalFacts({
   color,
   agency,
   complex,
+  referenceDate,
 }: {
   guide: ProgramGuide | null | undefined;
   color?: string;
   /** 공사 코드 (LH/SH/GH) */
   agency?: string;
   complex?: string;
+  /** 공고 기준일(접수 마감·확인일) — 옛 입주예정일을 걸러내는 기준 연도 */
+  referenceDate?: string | null;
 }) {
   if (!guide) return null;
   const { rent, qualification, schedule } = guide;
-  const hasRent = rent && (rent.deposit || rent.monthly || rent.conversion);
-  const hasQual = qualification && (qualification.income || qualification.asset || qualification.vehicle);
-  const scheduleRows = schedule ? Object.entries(schedule).filter(([, v]) => !!v) : [];
+  const hasRent = !!(rent && (rent.deposit || rent.monthly || rent.conversion));
+  const hasQual = !!(qualification && (qualification.income || qualification.asset || qualification.vehicle));
+  // 옛 예시·사업준공일이 '입주예정'으로 들어온 값은 보여 주지 않는다 (2026-12-04 이용자 체험 보고서)
+  const scheduleRows = schedule
+    ? Object.entries(schedule).filter(([key, value]) => !!value && !(key === "입주예정" && isPastMoveIn(String(value), referenceDate)))
+    : [];
   if (!hasRent && !hasQual && scheduleRows.length === 0) return null;
+  // 금액이 비어도 자리와 안내를 남긴다 — '한눈에 보기'에서 얼마가 통째로 빠지던 문제
+  const rentRows = [
+    { label: "임대보증금", value: rent?.deposit ? tidyAmountText(rent.deposit) : "공고문 확인" },
+    { label: "월임대료", value: rent?.monthly ? tidyAmountText(rent.monthly) : "공고문 확인" },
+  ];
 
   return (
     <section aria-label="임대조건과 자격" className="space-y-4">
@@ -50,22 +62,21 @@ export default function RentalFacts({
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        {hasRent && (
+        {(hasRent || hasQual || scheduleRows.length > 0) && (
           <Card elevation="low" className="p-5">
             <Heading level={3} className="text-base">임대조건</Heading>
             <dl className="mt-3 space-y-2 text-sm">
-              {rent?.deposit && (
-                <div className="flex gap-3">
-                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">임대보증금</dt>
-                  <dd className="min-w-0 font-semibold" style={color ? { color } : undefined}>{rent.deposit}</dd>
+              {rentRows.map((row) => (
+                <div key={row.label} className="flex gap-3">
+                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">{row.label}</dt>
+                  <dd
+                    className={`min-w-0 font-semibold ${row.value === "공고문 확인" ? "text-[var(--text-subtle)]" : ""}`}
+                    style={row.value === "공고문 확인" || !color ? undefined : { color }}
+                  >
+                    {row.value}
+                  </dd>
                 </div>
-              )}
-              {rent?.monthly && (
-                <div className="flex gap-3">
-                  <dt className="w-20 shrink-0 text-[var(--text-subtle)]">월임대료</dt>
-                  <dd className="min-w-0 font-semibold" style={color ? { color } : undefined}>{rent.monthly}</dd>
-                </div>
-              )}
+              ))}
               {rent?.conversion && (
                 <div className="flex gap-3">
                   <dt className="w-20 shrink-0 text-[var(--text-subtle)]">전환</dt>
@@ -92,13 +103,13 @@ export default function RentalFacts({
               {qualification?.asset && (
                 <div className="flex gap-3">
                   <dt className="w-16 shrink-0 text-[var(--text-subtle)]">자산</dt>
-                  <dd className="min-w-0 leading-relaxed">{qualification.asset}</dd>
+                  <dd className="min-w-0 leading-relaxed">{tidyAmountText(qualification.asset)}</dd>
                 </div>
               )}
               {qualification?.vehicle && (
                 <div className="flex gap-3">
                   <dt className="w-16 shrink-0 text-[var(--text-subtle)]">자동차</dt>
-                  <dd className="min-w-0 leading-relaxed">{qualification.vehicle}</dd>
+                  <dd className="min-w-0 leading-relaxed">{tidyAmountText(qualification.vehicle)}</dd>
                 </div>
               )}
             </dl>

@@ -10,6 +10,7 @@ import { countReviewsByProgram } from "./community";
 import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
 import { normalizeSido, sidoAliases } from "./regions";
+import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
 import { daysUntil, deadlineEnd } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
 
@@ -243,7 +244,10 @@ export async function listPrograms(
     let q = publicDb().from("home_programs").select(PROGRAM_LIST_COLUMNS).in("status", VISIBLE_STATUS);
     // 이중 방어 — 마감 정리(status='expired')가 하루 늦어도 마감일이 지난 글은 목록에 내보내지 않는다
     q = q.or(`apply_end.gte.${today},apply_end.is.null`);
-    if (params.cat) q = q.eq("category", params.cat);
+    // 6종에 들어가지 않는 분류는 목록·건수 어디에도 내보내지 않는다 (탭 건수 합 = 전체 건수)
+    q = q.in("category", DB_CATEGORY_VALUES);
+    // 옛 이름(매입임대·공공임대 등)으로 저장된 글도 같은 탭에서 보이게
+    if (params.cat) q = q.in("category", categoryDbValues(params.cat));
     if (params.agency) q = q.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) {
       q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
@@ -268,7 +272,8 @@ export async function listPrograms(
     // 지역 전용 건수 — 전국 공통 쿼리의 시작 위치(offset)를 맞추는 데 쓴다 (같은 분야·검색 조건)
     let countQ = publicDb().from("home_programs").select("id", { count: "exact", head: true }).in("status", VISIBLE_STATUS);
     countQ = countQ.or(`apply_end.gte.${today},apply_end.is.null`);
-    if (params.cat) countQ = countQ.eq("category", params.cat);
+    countQ = countQ.in("category", DB_CATEGORY_VALUES);
+    if (params.cat) countQ = countQ.in("category", categoryDbValues(params.cat));
     if (params.agency) countQ = countQ.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) countQ = countQ.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
     const { count, error: countError } = await localOf(countQ);
@@ -553,7 +558,7 @@ export async function listRelatedPrograms(
   const { data, error } = await publicDb()
     .from("home_programs")
     .select(PROGRAM_LIST_COLUMNS)
-    .eq("category", category)
+    .in("category", categoryDbValues(category))
     .neq("slug", excludeSlug)
     .in("status", VISIBLE_STATUS)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
@@ -572,8 +577,9 @@ export async function listProgramsByRegion(
     .select(PROGRAM_LIST_COLUMNS)
     .in("region", sidoAliases(sido))
     .in("status", VISIBLE_STATUS)
+    .in("category", DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`);
-  if (category) query = query.eq("category", category);
+  if (category) query = query.in("category", categoryDbValues(category));
 
   const { data, error } = await query.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }).limit(limit);
   if (error) throw new Error(`지역별 home_programs 조회 실패: ${error.message}`);
@@ -585,7 +591,7 @@ export async function listProgramsByCategory(category: string, limit = 100): Pro
   const { data, error } = await publicDb()
     .from("home_programs")
     .select(PROGRAM_LIST_COLUMNS)
-    .eq("category", category)
+    .in("category", categoryDbValues(category))
     .in("status", VISIBLE_STATUS)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("apply_end", { ascending: true, nullsFirst: false })
@@ -636,7 +642,7 @@ export async function countVisibleProgramsByCategory(category: string): Promise<
   const { count, error } = await publicDb()
     .from("home_programs")
     .select("id", { count: "exact", head: true })
-    .eq("category", category)
+    .in("category", categoryDbValues(category))
     .in("status", VISIBLE_STATUS);
   if (error) throw new Error(`분야별 home_programs 건수 조회 실패: ${error.message}`);
   return count ?? 0;
@@ -723,7 +729,8 @@ export async function countProgramsByCategoryInRegion(
   if (error) return {};
   return ((data ?? []) as { category: string | null }[]).reduce<Record<string, number>>(
     (acc, r) => {
-      if (r.category) acc[r.category] = (acc[r.category] || 0) + 1;
+      const cat = canonicalCategory(r.category);
+      if (cat) acc[cat] = (acc[cat] || 0) + 1;
       return acc;
     },
     {}

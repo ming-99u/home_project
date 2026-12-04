@@ -111,6 +111,34 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
     return out
 
 
+# 금액과 단위 사이에 낀 공백 — "24,500 만원" → "24,500만원"
+_UNIT_SPACE = re.compile(r"\s+(?=[억만천원])")
+
+
+def _money_text(value: object) -> str:
+    """금액 표기를 다듬는다 — 같은 값이 띄어쓰기만 달라 두 값처럼 보이던 문제(2026-12-04)."""
+    return _UNIT_SPACE.sub("", _clean(value))
+
+
+def _amount_list(raw_values: list[str], limit: int) -> list[str]:
+    """금액 후보를 값 기준으로 합치고 작은 값부터 정렬한다.
+
+    공고문에는 같은 한도가 "24,500만원"·"24,500 만원"처럼 두 번 적히기도 한다. 글자만 보고
+    비교하면 둘을 다른 값으로 보고 "24,500만원 ~ 24,500 만원 이하"처럼 같은 값 범위를 만든다.
+    """
+    seen: dict[str, tuple[int, str]] = {}
+    for raw in raw_values:
+        text = _money_text(raw)
+        if not text:
+            continue
+        won = normalize.won(text)
+        # 같은 금액이면 표기 하나만 — 숫자를 못 읽는 값은 글자로 구분하고 정렬에서는 뒤로 보낸다
+        key = str(won) if won is not None else text
+        seen.setdefault(key, (won if won is not None else 10**18, text))
+    ordered = [text for _, text in sorted(seen.values(), key=lambda item: item[0])]
+    return ordered[:limit]
+
+
 def qualification(text: str) -> dict[str, str]:
     """소득·자산·자동차 기준 — 원문 문장. 숫자는 표에서 확인한 값만."""
     out: dict[str, str] = {}
@@ -119,18 +147,23 @@ def qualification(text: str) -> dict[str, str]:
     if income:
         out["income"] = income
 
-    # 총자산 한도는 계층마다 다르다(대학생 1억 800만 ~ 신혼부부 3억 4,500만) — 여러 개면 범위로 적는다
+    # 총자산 한도는 계층마다 다르다(대학생 1억 800만 ~ 신혼부부 3억 4,500만) — 여러 개면 범위로 적는다.
+    # 같은 값이 두 번 나오면 범위가 아니라 단일 기준으로 적는다.
     assets = re.findall(r"총\s*자산\s*(?:가액|기준)?[^\d]{0,20}" + _WON + r"\s*이하", text)
-    asset_values = list(dict.fromkeys(_clean(a) for a in assets))[:4]
+    asset_values = _amount_list(assets, 4)
     if len(asset_values) == 1:
         out["asset"] = f"총자산 {asset_values[0]} 이하"
     elif len(asset_values) > 1:
         out["asset"] = f"총자산 계층별 {asset_values[0]} ~ {asset_values[-1]} 이하"
 
     vehicles = re.findall(r"자동차\s*(?:가액)?[^\d]{0,20}" + _WON + r"\s*이하", text)
-    vehicle_values = list(dict.fromkeys(_clean(v) for v in vehicles))[:3]
+    vehicle_values = _amount_list(vehicles, 3)
     if vehicle_values:
-        out["vehicle"] = f"자동차 {vehicle_values[0]} 이하" if len(vehicle_values) == 1 else f"자동차 {vehicle_values[0]} ~ {vehicle_values[-1]} 이하"
+        out["vehicle"] = (
+            f"자동차 {vehicle_values[0]} 이하"
+            if len(vehicle_values) == 1
+            else f"자동차 {vehicle_values[0]} ~ {vehicle_values[-1]} 이하"
+        )
     note = _sentence_with(text, "무주택세대")
     if note:
         out["note"] = note[:200]
@@ -149,6 +182,37 @@ def _income_sentence(text: str) -> str:
     return ""
 
 
+_YEAR = re.compile(r"(?:19|20)\d{2}")
+
+
+def _reference_year(program: NormalizedProgram) -> int | None:
+    """공고 연도 — 접수 시작일 → 마감일 → 확인일 순으로 첫 4자리 연도."""
+    for value in (program.apply_start, program.apply_end, program.deadline, program.posted_at, program.updated_at):
+        match = _YEAR.search(str(value or ""))
+        if match:
+            return int(match.group(0))
+    return None
+
+
+def plausible_move_in(value: str, program: NormalizedProgram) -> bool:
+    """입주예정 값이 이 공고의 일정으로 볼 수 있는지 — 원문의 옛 예시·사업준공일을 걷어낸다.
+
+    2026년 모집 공고에 "입주예정 2022.02"·"2018.04"·"2011.04"가 실린 사례(2026-12-04 이용자 체험 보고서).
+    공고문 서식의 예시 문장이나 단지 사업준공일이 '입주예정월' 칸으로 들어오는 경우라, 공고 연도보다
+    과거 연도만 적힌 값은 일정으로 쓰지 않는다. 연도를 못 읽는 값("미정" 등)은 그대로 둔다.
+    """
+    text = _safe(value)
+    if not text:
+        return False
+    years = [int(year) for year in _YEAR.findall(text)]
+    if not years:
+        return True
+    reference = _reference_year(program)
+    if reference is None:
+        return True
+    return max(years) >= reference
+
+
 def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
     out: dict[str, str] = {}
     raw = {k: _clean(v) for k, v in (program.extra.get("schedule") or {}).items() if _clean(v)}
@@ -159,7 +223,7 @@ def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
         out["마감"] = program.deadline
     supply = program.extra.get("supply") or {}
     move_in = _safe(supply.get("입주예정"))
-    if move_in:
+    if move_in and plausible_move_in(move_in, program):
         out["입주예정"] = move_in
     return out
 
