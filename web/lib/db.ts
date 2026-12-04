@@ -481,6 +481,7 @@ async function relatedPool(excludeSlug: string, limit = 120): Promise<RelatedRow
     .from("home_programs")
     .select(RELATED_COLUMNS)
     .in("status", VISIBLE_STATUS)
+    .in("category", DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .neq("slug", excludeSlug)
     .order("apply_end", { ascending: true, nullsFirst: false })
@@ -616,6 +617,7 @@ export async function listOpenProgramsHub(limit = 150): Promise<OpenHubRecord[]>
     .from("home_programs")
     .select(`${PROGRAM_LIST_COLUMNS},apply_end,deadline`)
     .in("status", VISIBLE_STATUS)
+    .in("category", DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
@@ -840,6 +842,7 @@ export async function listLatestAndClosing(days = 7): Promise<{
     .from("home_programs")
     .select(HUB_COLUMNS)
     .in("status", VISIBLE_STATUS)
+    .in("category", DB_CATEGORY_VALUES)
     .order("created_at", { ascending: false })
     .limit(1000);
   if (error) throw new Error(`새 소식 home_programs 조회 실패: ${error.message}`);
