@@ -3,6 +3,7 @@
   python -m home_data sources                                    # 등록된 공사·게시판 보기
   python -m home_data collect --source all --limit 30 --out ../web/data/programs.json
   python -m home_data collect --source lh --limit 5 --no-text    # 첨부는 받지 않고 목록·상세만
+  python -m home_data collect --include-closed                  # 마감된 공고도 함께(기본은 마감일 지난 공고 제외)
   python -m home_data extract downloads/공고문.hwp               # 첨부 텍스트 확인
   python -m home_data fetch-attachment <url> --name 공고문.pdf    # 받아서 텍스트까지
 
@@ -68,6 +69,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
         limit=args.limit,
         with_text=not args.no_text,
         timeout=args.timeout,
+        skip_closed=not args.include_closed,
         log=lambda message: print(message, flush=True),
     )
     if not rows:
@@ -367,6 +369,11 @@ def build_parser() -> argparse.ArgumentParser:
     collect.add_argument("--source", default="all", help="lh,sh,gh 또는 all")
     collect.add_argument("--limit", type=int, default=None, help="소스마다 이만큼만")
     collect.add_argument("--no-text", action="store_true", help="첨부 본문 추출 생략")
+    collect.add_argument(
+        "--include-closed",
+        action="store_true",
+        help="이미 마감된 공고도 수집한다 (기본은 마감일이 지난 공고를 수집에서 뺀다)",
+    )
     collect.add_argument("--timeout", type=float, default=40)
     collect.add_argument("--out", default="../web/data/programs.json")
     collect.set_defaults(func=cmd_collect)
