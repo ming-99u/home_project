@@ -60,14 +60,14 @@ export default function AddToCalendar({
           rel="noopener noreferrer"
           className="inline-flex h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] font-semibold text-[var(--accent-dark)] hover:bg-[var(--surface-subtle)]"
         >
-          Google 캘린더에 추가
+          구글 캘린더
         </a>
         <button
           type="button"
           onClick={download}
           className="inline-flex h-9 items-center rounded-lg border border-[var(--border-strong)] bg-[var(--surface)] px-3 text-[13px] font-semibold text-[var(--accent-dark)] hover:bg-[var(--surface-subtle)]"
         >
-          {saved ? "캘린더 파일 저장됨" : "캘린더 파일(.ics)로 저장"}
+          {saved ? "애플 캘린더(.ics) 저장됨" : "애플 캘린더"}
         </button>
       </div>
     </section>
