@@ -24,6 +24,41 @@ const securityHeaders = [
 const noStore = [{ key: "Cache-Control", value: "private, no-store, max-age=0, must-revalidate" }];
 
 /**
+ * 공개 화면의 CDN 캐시 — 하루(86,400초). 공고는 하루 한 번(07:30 수집) 바뀐다.
+ * worker.ts 의 엣지 캐시와 같은 규칙이고, Cloudflare Cache Rule 을 켜 두었을 때도 같은 값이 쓰인다.
+ * 개인·운영 경로(`/mypage`·`/admin`·개인 API)는 아래 noStore 가 덮어쓴다.
+ */
+const publicCache = [{ key: "Cache-Control", value: "public, max-age=0, s-maxage=86400, stale-while-revalidate=86400" }];
+const PUBLIC_PATHS = [
+  "/",
+  "/latest",
+  "/open",
+  "/post/:slug",
+  "/post/:slug/download",
+  "/category/:slug",
+  "/region/:sido",
+  "/compare",
+  "/compare/:slug",
+  "/calculator",
+  "/calculator/deposit",
+  "/calculator/eligibility",
+  "/community",
+  "/glossary",
+  "/guide",
+  "/prepare/:year",
+  "/about",
+  "/contact",
+  "/privacy",
+  "/terms",
+];
+
+/**
+ * 배포 판 — 엣지 캐시(worker.ts)가 이 값으로 키를 나눈다.
+ * 재배포하면 값이 바뀌므로 옛 HTML 이 계속 나가지 않고, 새 배포 전까지는 캐시가 유지된다.
+ */
+const BUILD_ID = process.env.GITHUB_SHA || process.env.CF_PAGES_COMMIT_SHA || "local";
+
+/**
  * 공개 읽기 API 의 CORS — 허용 출처는 요청 Origin 을 보고 응답 코드(lib/api-guard.ts)가 정한다.
  * 여기서는 프리플라이트에 필요한 메서드·헤더만 알려 준다. `Access-Control-Allow-Origin: *` 는
  * 어느 사이트든 목록 JSON 을 읽어 갈 수 있어 2026-12-03 에 걷어냈다.
@@ -53,6 +88,7 @@ const nextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   // 서버가 Next.js 라는 사실을 헤더로 알리지 않는다 (버전별 취약점 스캔의 실마리)
   poweredByHeader: false,
+  generateBuildId: async () => BUILD_ID,
   // 외부 이미지 허용 도메인 (Next 16: images.domains 제거 → remotePatterns)
   images: {
     remotePatterns: [{ protocol: "https", hostname: "lh3.googleusercontent.com" }],
@@ -75,7 +111,8 @@ const nextConfig = {
   },
   async headers() {
     return [
-      { source: "/:path*", headers: securityHeaders },
+      { source: "/:path*", headers: [...securityHeaders, { key: "x-build-id", value: BUILD_ID }] },
+      ...PUBLIC_PATHS.map((source) => ({ source, headers: publicCache })),
       { source: "/api/:route(programs|stats|post|sitemap)/:path*", headers: publicCors },
       ...[...PERSONAL_PATHS, ...PERSONAL_APIS].map((source) => ({ source, headers: noStore })),
     ];

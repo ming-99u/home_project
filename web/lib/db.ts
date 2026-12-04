@@ -5,6 +5,8 @@
  * UI 컴포넌트는 아직 Airtable 시절의 한글 키({ id, fields: { 사업명 ... } })를 기대합니다.
  * 그 간극을 이 파일의 매퍼가 흡수합니다. UI를 영문 키로 정리하면 매퍼만 걷어내면 됩니다.
  */
+import { cardSummary } from "./card-summary";
+import { collapseAmendments } from "./amendments";
 import { db, publicDb, sanitizeSearchTerm, PUBLIC_REVALIDATE } from "./supabase";
 import { countReviewsByProgram } from "./community";
 import { countFieldTips } from "./reviews";
@@ -176,7 +178,7 @@ export function toProgramRecord(row: ProgramRow): ProgramRecord {
       카테고리: row.category ?? "",
       지원대상: row.target ?? "",
       지원금액: row.amount ?? "",
-      요약: row.summary ?? undefined,
+      요약: cardSummary(row.summary, row.target) || undefined,
       신청방법: row.apply_method ?? undefined,
       마감일: row.deadline ?? undefined,
       공식URL: row.url ?? undefined,
@@ -303,7 +305,8 @@ export async function listPrograms(
   const page = hasNext ? rows.slice(0, pageSize) : rows;
 
   return {
-    records: await withReviewCounts(page.map(toProgramRecord)),
+    // 정정공고가 같은 단지로 두 줄 뜨지 않게 한 장으로 합친다 (lib/amendments.ts)
+    records: await withReviewCounts(collapseAmendments(page.map(toProgramRecord))),
     ...(hasNext ? { offset: String(from + pageSize) } : {}),
   };
 }
@@ -819,7 +822,7 @@ export async function listRecentPrograms(limit = 30): Promise<(ProgramRecord & {
     .order("created_at", { ascending: false })
     .limit(limit);
   if (error) throw new Error(`최근 home_programs 조회 실패: ${error.message}`);
-  return ((data ?? []) as unknown as HubRow[]).map((r) => ({ ...toProgramRecord(r), createdAt: r.created_at ?? null }));
+  return collapseAmendments(((data ?? []) as unknown as HubRow[]).map((r) => ({ ...toProgramRecord(r), createdAt: r.created_at ?? null })));
 }
 
 export type FreshKind = "new" | "refreshed";
@@ -851,23 +854,25 @@ export async function listLatestAndClosing(days = 7): Promise<{
     .filter((r) => r.created_at && Date.parse(r.created_at) >= cutoff)
     .map((r) => ({ ...toProgramRecord(r), kind: (isNew(r) ? "new" : "refreshed") as FreshKind }))
     .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "new" ? -1 : 1));
-  const fresh = freshAll.slice(0, 30);
+  // 정정공고를 원 공고 자리로 합친 뒤 자른다 — 같은 단지가 두 줄로 보이지 않게.
+  // 총건수도 합친 뒤의 수로 센다 — 화면의 숫자와 카드 수가 어긋나지 않게(2026-12-04).
+  const freshMerged = collapseAmendments(freshAll);
+  const fresh = freshMerged.slice(0, 30);
   const closingAll = byDeadline(rows)
     .map((r) => {
       const end = deadlineEnd(r.apply_end, r.deadline);
       return { r, dday: end ? daysUntil(end) : null };
     })
     .filter((x): x is { r: HubRow; dday: number } => x.dday !== null && x.dday >= 0 && x.dday <= days);
-  const closing = closingAll
-    .slice(0, 30)
-    .map(({ r, dday }) => ({ ...toProgramRecord(r), dday }));
+  const closingMerged = collapseAmendments(closingAll.map(({ r, dday }) => ({ ...toProgramRecord(r), dday })));
+  const closing = closingMerged.slice(0, 30);
   // 카드의 `후기 N` 배지 — 두 목록을 한 번에 세어 나눠 담는다(마감 임박·새 소식 목록에는 겹칠 수 있어 id 로 센다)
   const counted = await withReviewCounts([...fresh, ...closing]);
   return {
     fresh: counted.slice(0, fresh.length) as (ProgramRecord & { kind: FreshKind })[],
     closing: counted.slice(fresh.length) as (ProgramRecord & { dday: number })[],
-    freshTotal: freshAll.length,
-    closingTotal: closingAll.length,
+    freshTotal: freshMerged.length,
+    closingTotal: closingMerged.length,
   };
 }
 

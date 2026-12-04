@@ -183,6 +183,9 @@ def ymd(value: object) -> str | None:
     if not match:
         return None
     year, month, day = (int(part) for part in match.groups())
+    # 9999.01.01 같은 자리표시 날짜 — 실제 접수일이 아니므로 버린다(2026-12-04 데이터 이상값)
+    if year < 2000 or year > dt.date.today().year + 3:
+        return None
     try:
         return dt.date(year, month, day).isoformat()
     except ValueError:
@@ -337,6 +340,30 @@ def money_range(values: Iterable[int]) -> tuple[int | None, int | None]:
     if not items:
         return None, None
     return items[0], items[-1]
+
+
+# 공고 첫머리에 늘 붙는 안내문 — 카드 요약으로 쓰면 모든 카드가 같은 말이 된다(2026-12-04)
+_BOILERPLATE_SUMMARY = re.compile(
+    r"(19\s*\.\s*9\s*\.\s*27|공공\s*마이데이터|청약자격\s*미숙지|고객\s*여러분께서는|"
+    r"신청과\s*관련한\s*상담은|예비입주자\s*모집공고일은|중복선정이\s*되지\s*않|"
+    r"입주자모집\s*공고\s*신청\s*시\s*동일유형)"
+)
+
+
+def is_boilerplate_summary(text: object) -> bool:
+    """카드 요약으로 쓸 수 없는 상투 안내문인가."""
+    body = clean(text)
+    if not body:
+        return False
+    return bool(_BOILERPLATE_SUMMARY.search(body[:200]))
+
+
+def first_useful_sentence(text: object, limit: int = 140) -> str:
+    """상투 안내문을 건너뛴 첫 문장 — 카드 요약용."""
+    for sentence in split_sentences(str(text or ""), 8):
+        if not is_boilerplate_summary(sentence):
+            return sentence[:limit]
+    return ""
 
 
 def split_sentences(text: str, limit: int = 3) -> list[str]:

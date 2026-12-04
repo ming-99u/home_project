@@ -23,6 +23,8 @@ import { LIST_AD_AFTER } from "@/lib/ad-policy";
 import { CATEGORY_PAGES } from "@/lib/site";
 import { homeFilterKey, HOME_PAGE_SIZE } from "@/lib/home-filter";
 import { scrollToElementTop } from "@/lib/scroll";
+import AudienceFilter from "@/components/AudienceFilter";
+import { AUDIENCES, audiencesOf } from "@/lib/audience";
 import type { ProgramStats } from "@/lib/stats";
 
 type Program = React.ComponentProps<typeof ProgramCard>["data"];
@@ -142,6 +144,12 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
   }
 
   const regionName = region ? regionLabel(region) : "전국";
+  // 대상 계층 칩의 건수 — 지금 목록 기준 (제목·지원대상 낱말)
+  const audienceOf = new Map(records.map((record) => [record.id, audiencesOf(record.fields.사업명, record.fields.지원대상)]));
+  const audienceCounts: Record<string, number> = {};
+  for (const audience of AUDIENCES) {
+    audienceCounts[audience.id] = records.filter((record) => audienceOf.get(record.id)?.includes(audience.id)).length;
+  }
   return <div className="home-shell">
     <section className="home-hero">
       <div className="hero-copy">
@@ -203,9 +211,13 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
             <Button variant={agency ? "ghost" : "secondary"} size="sm" label="전체 공사" className="shrink-0" onClick={() => update({ agency: "" })} />
             {AGENCIES.map(a => <Button key={a} variant={agency === a ? "secondary" : "ghost"} size="sm" label={a} className="shrink-0" onClick={() => update({ agency: a })} />)}
           </div>
+          {/* 대상 계층 — 청년·신혼·고령자… 로 지금 목록을 거른다 (2026-12-04) */}
+          <div className="mt-2">
+            <AudienceFilter counts={audienceCounts} />
+          </div>
           <div ref={resultsRef} className="results-toolbar" style={{ scrollMarginTop: 80 }}><div><strong>{regionName}</strong><span>{query ? `‘${query}’ 검색 결과` : `공고${!region && stats ? ` ${categoryTotal}건` : ""}`}</span>{region && !query && <small>{regionCounts ? `이 지역 공고 ${regionCounts[region] ?? 0}건 먼저, 전국 공고 ${nationwideCount}건 포함` : "이 지역 공고 먼저, 전국 공고 포함"}</small>}</div><Selector label="정렬 방식" isLabelHidden variant="ghost" size="sm" presentation="adaptive" options={[{ value: "deadline", label: "마감임박순" }, { value: "latest", label: "최신순" }, { value: "views", label: "인기순(조회순)" }]} value={sort} onChange={v => v && update({ sort: v })} /></div>
           <div aria-live="polite" aria-busy={loading}>
-            {loading ? <div className="program-grid">{/* 한 쪽과 같은 수만큼 자리만 잡아 둔다 — 페이지를 넘기거나 뒤로 올 때 화면이 위로 튄다 */}{Array.from({ length: HOME_PAGE_SIZE }, (_, i) => <div className="program-skeleton" key={i}><i/><i/><i/><i/></div>)}</div> : error ? <Banner status="error" title="잠시 연결이 어려워요" description={error} endContent={<Button label="다시 불러오기" variant="secondary" className="shrink-0" onClick={() => setRetry(v => v + 1)} />} /> : records.length ? <div className="program-grid">{records.map((r, i) => <Fragment key={r.id}><ProgramCard data={r}/>{LIST_AD_AFTER.has(i) && i + 1 < records.length && records.length > 4 && <div className="col-span-full"><AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed"/></div>}</Fragment>)}</div> : <Card padding={8}><EmptyState headingLevel={3} title="조건에 맞는 공고가 아직 없어요" description={query ? `‘${query}’ 관련 공고는 아직 없어요. 다른 낱말로 찾아보세요.` : "검색어를 바꾸거나 지역·유형을 넓혀보세요."} actions={<div className="flex flex-wrap justify-center gap-2"><Button label="전체 공고 보기" variant="secondary" onClick={() => update({ region: "", all: "1", cat: "", q: "", agency: "" })} /></div>} /></Card>}
+            {loading ? <div className="program-grid">{/* 한 쪽과 같은 수만큼 자리만 잡아 둔다 — 페이지를 넘기거나 뒤로 올 때 화면이 위로 튄다 */}{Array.from({ length: HOME_PAGE_SIZE }, (_, i) => <div className="program-skeleton" key={i}><i/><i/><i/><i/></div>)}</div> : error ? <Banner status="error" title="잠시 연결이 어려워요" description={error} endContent={<Button label="다시 불러오기" variant="secondary" className="shrink-0" onClick={() => setRetry(v => v + 1)} />} /> : records.length ? <div className="program-grid">{records.map((r, i) => <Fragment key={r.id}><div className="h-full" data-audience={(audienceOf.get(r.id) ?? []).join(",")}><ProgramCard data={r}/></div>{LIST_AD_AFTER.has(i) && i + 1 < records.length && records.length > 4 && <div className="col-span-full"><AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed"/></div>}</Fragment>)}</div> : <Card padding={8}><EmptyState headingLevel={3} title="조건에 맞는 공고가 아직 없어요" description={query ? `‘${query}’ 관련 공고는 아직 없어요. 다른 낱말로 찾아보세요.` : "검색어를 바꾸거나 지역·유형을 넓혀보세요."} actions={<div className="flex flex-wrap justify-center gap-2"><Button label="전체 공고 보기" variant="secondary" onClick={() => update({ region: "", all: "1", cat: "", q: "", agency: "" })} /></div>} /></Card>}
           </div>
           {!loading && !error && (offset !== "0" || next) && <div className="results-pagination"><Button label="← 이전" className="shrink-0" isDisabled={offset === "0"} onClick={() => update({ offset: String(Math.max(0, Number(offset) - HOME_PAGE_SIZE)) }, {scroll: true})} /><span>{Math.floor(Number(offset || 0) / HOME_PAGE_SIZE) + 1} 페이지</span><Button label="다음 →" className="shrink-0" isDisabled={!next} onClick={() => update({ offset: next || "" }, {scroll: true})} /></div>}
         </div>

@@ -4,6 +4,7 @@ import { isThinListing } from "@/lib/ad-policy";
 import { normalizeSido } from "@/lib/regions";
 import { SITE_URL, SIDO_LIST, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
 import { COMPARE_PAGES } from "@/lib/compare-content";
+import { yearHub, yearHubHref } from "@/lib/year-hub";
 
 // /sitemap.xml → 이 라우트 (next.config.js rewrites)
 // 배포 때 만든 XML 을 그대로 보낸다 — 시간 갱신(ISR) 없음. 색인 목록은 재배포(매일 수집 뒤)에서 갱신된다.
@@ -56,6 +57,10 @@ export async function GET() {
       changefreq: "monthly",
       lastmod: today,
     })),
+    // 내년 대비 허브 — 11~2월에만 (lib/year-hub.ts)
+    ...(yearHub().active
+      ? [{ url: `${SITE_URL}${yearHubHref(yearHub().year)}`, priority: "0.7", changefreq: "weekly" as const, lastmod: today }]
+      : []),
     { url: `${SITE_URL}/calculator`, priority: "0.6", changefreq: "monthly", lastmod: today },
     { url: `${SITE_URL}/calculator/deposit`, priority: "0.7", changefreq: "monthly", lastmod: today },
     { url: `${SITE_URL}/calculator/eligibility`, priority: "0.7", changefreq: "monthly", lastmod: today },

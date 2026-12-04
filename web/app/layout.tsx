@@ -11,10 +11,12 @@ import NavBar from "@/components/NavBar";
 import LeftRailAd from "@/components/LeftRailAd";
 import SiteFloatingNav from "@/components/SiteFloatingNav";
 import NotOfficialNotice from "@/components/NotOfficialNotice";
+import MoaSeries from "@/components/MoaSeries";
 import Analytics from "@/components/Analytics";
 import AdSenseScript from "@/components/AdSenseScript";
 import { SITE_DESCRIPTION, SITE_NAME, SITE_URL, CATEGORY_PAGES, TRUST_PAGES } from "@/lib/site";
 import { footerRegionLinks } from "@/lib/regions";
+import { yearHub, yearHubHref } from "@/lib/year-hub";
 import { getProgramStats } from "@/lib/stats";
 
 export const metadata: Metadata = {
@@ -158,6 +160,14 @@ export default async function RootLayout({
                     <li>
                       <AxLink href="/community" size="sm" color="secondary" weight="semibold">청약 팁·경험 &amp; 건의</AxLink>
                     </li>
+                    {/* 11~2월에만 — 내년 대비 허브 (lib/year-hub.ts) */}
+                    {yearHub().active ? (
+                      <li>
+                        <AxLink href={yearHubHref(yearHub().year)} size="sm" color="secondary" weight="semibold">
+                          {yearHub().year}년 청약 준비
+                        </AxLink>
+                      </li>
+                    ) : null}
                     {CATEGORY_PAGES.map((c) => (
                       <li key={c.slug}>
                         <AxLink href={`/category/${c.slug}`} size="sm" color="secondary">{c.label}</AxLink>
@@ -193,6 +203,11 @@ export default async function RootLayout({
                 <Text as="p" display="block" size="sm" color="secondary">
                   본 사이트는 각 공사가 공개한 공고를 정리한 곳이며 공사 공식 사이트가 아닙니다
                 </Text>
+
+                {/* 모아 시리즈 — 네 사이트를 서로 잇는다 (2026-12-04) */}
+                <div className="mx-auto max-w-[1120px] text-left">
+                  <MoaSeries current="home" />
+                </div>
               </div>
             </div>
           </footer>

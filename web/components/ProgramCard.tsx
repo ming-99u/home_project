@@ -30,6 +30,9 @@ interface ProgramCardProps {
       시군구?: string;
       /** 공사 코드 (LH/SH/GH) */
       공사?: string;
+      /** 정정·재공고를 원 공고로 합친 카드 — '정정' 배지 (lib/amendments.ts) */
+      정정?: boolean;
+      정정횟수?: number;
     };
     /** 공개된 회원 후기·꿀팁 수 — 0·없음이면 배지를 그리지 않는다 */
     reviewCount?: number;
@@ -100,6 +103,15 @@ export default function ProgramCard({ data }: ProgramCardProps) {
             aria-label={`${f.공사} 공고`}
           >
             {f.공사}
+          </span>
+        )}
+        {f.정정 && (
+          <span
+            className="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[11px] font-bold"
+            style={{ color: "var(--danger)", background: "var(--danger-soft)" }}
+            title="정정·재공고가 반영된 공고입니다"
+          >
+            정정{f.정정횟수 && f.정정횟수 > 1 ? ` ${f.정정횟수}회` : ""}
           </span>
         )}
         {region && (

@@ -4,6 +4,8 @@
 
   quick         누가 · 보증금·월세 · 언제 · 어디서 (상단 4칸)
   rent          임대보증금·월임대료 범위와 전환 조건
+  units         주택형별 표 — 전용면적·세대수·임대보증금·월임대료 (공고문 표를 글자로 풀어 읽는다)
+  location      단지 주소 (건설위치·소재지)
   qualification 소득·자산·자동차 기준 (원문 문장 그대로, 추측하지 않는다)
   schedule      접수·서류제출·당첨자발표·계약·입주
   checklist     자격 확인 질문 (원문 조건을 질문으로)
@@ -21,6 +23,7 @@ import re
 from typing import Any
 
 from . import normalize
+from . import units as unit_tables
 from .models import NormalizedProgram
 
 GUIDE_VERSION = 1
@@ -433,9 +436,26 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
     rent = rent_facts(text, program)
     qual = qualification(text)
     when = schedule_facts(program)
+    # 주택형별 표·단지 위치 — 공고문(PDF·HWP)을 열지 않아도 보증금·월세를 볼 수 있게 (2026-12-04)
+    unit_rows = unit_tables.parse_units(text)
+    location = unit_tables.parse_location(text)
+    if unit_rows and not rent.get("deposit"):
+        # 범위가 비었으면 표의 최소~최대를 범위로 쓴다 (정렬된 값만 들어 있다)
+        deposits = sorted(int(row["deposit"].replace(",", "").replace("원", "")) for row in unit_rows if row.get("deposit"))
+        monthly = sorted(int(row["monthly"].replace(",", "").replace("원", "")) for row in unit_rows if row.get("monthly"))
+        if deposits:
+            from .sources.base import krw_text
+
+            rent["deposit"] = krw_text(deposits[0]) if deposits[0] == deposits[-1] else f"{krw_text(deposits[0])} ~ {krw_text(deposits[-1])}"
+        if monthly:
+            from .sources.base import krw_text
+
+            rent["monthly"] = (krw_text(monthly[0]) if monthly[0] == monthly[-1] else f"{krw_text(monthly[0])} ~ {krw_text(monthly[-1])}") + " (월)"
     guide: dict[str, Any] = {
         "quick": quick_facts(program, rent, when),
         "rent": rent,
+        "units": unit_rows,
+        "location": location,
         "qualification": qual,
         "schedule": when,
         "checklist": checklist(program, qual, text),
@@ -463,6 +483,9 @@ def apply_refined(program: NormalizedProgram, refined: dict[str, Any]) -> Normal
     # 원문 JS 조각이 요약으로 굳어 있으면 비운다 — 화면 카드·검색 설명에 코드가 실리지 않게
     if normalize.looks_like_script(program.summary):
         program.summary = ""
+    # 카드 요약이 상투 안내문(“19.9.27일 이후 …”)이면 대상·공고문 첫 유용한 문장으로 바꾼다 (2026-12-04)
+    if normalize.is_boilerplate_summary(program.summary):
+        program.summary = (program.target or "").strip()[:140] or normalize.first_useful_sentence(program.attachment_text)
     if not program.target and guide.get("quick", {}).get("who"):
         program.target = guide["quick"]["who"]
     if not program.summary and program.attachment_text:

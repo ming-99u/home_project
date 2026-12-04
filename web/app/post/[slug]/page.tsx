@@ -22,6 +22,9 @@ import { programDescription, programTitle } from "@/lib/seo";
 import { parseGuide, type ProgramGuide } from "@/lib/program-guide";
 import ProgramGuideSections, { GuideQuick } from "@/components/ProgramGuideSections";
 import RentalFacts from "@/components/RentalFacts";
+import UnitTable from "@/components/UnitTable";
+import TrustBox from "@/components/TrustBox";
+import CrossSiteHint from "@/components/CrossSiteHint";
 import TrackedLink from "@/components/TrackedLink";
 import ProgramReviews, { ReviewTeaser } from "@/components/ProgramReviews";
 import CommunityProgramReviews from "@/components/CommunityProgramReviews";
@@ -34,6 +37,7 @@ import CompareLinks from "@/components/CompareLinks";
 import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
+import { baseName, isAmendment } from "@/lib/amendments";
 import { tidyAmountText } from "@/lib/display-format";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
@@ -109,6 +113,8 @@ interface PostData {
   마감일?: string;
   /** home_programs.apply_end — D-day 계산용 */
   신청마감일?: string;
+  /** 접수 시작일 — 캘린더에 '접수 시작' 일정도 저장할 수 있게 (2026-12-04) */
+  신청시작일?: string;
   /** 공고 원문(출처 사이트) 주소 */
   공식URL?: string;
   /** 원문에 적힌 실제 신청 페이지 주소 — 있으면 신청 버튼은 여기로, 공고 원문은 보조 버튼 */
@@ -186,6 +192,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         신청방법: program.apply_method ?? undefined,
         마감일: program.deadline ?? undefined,
         신청마감일: program.apply_end ?? undefined,
+        신청시작일: program.apply_start ?? undefined,
         공식URL: program.url ?? undefined,
         신청URL: extractApplyUrl(program.apply_method, program.url) ?? undefined,
         신청방식: applyMode(program.apply_method),
@@ -507,6 +514,28 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                 <p className="mt-3 text-base sm:text-lg leading-relaxed text-[var(--text-muted)]">{plainText(post.요약)}</p>
               )}
 
+              {/* 정정·재공고 — 원 공고가 바뀌었다는 사실을 맨 위에서 알린다 (2026-12-04) */}
+              {isAmendment(post.제목) && (
+                <div className="mt-4">
+                  <Banner
+                    status="warning"
+                    title="정정·재공고입니다"
+                    description={
+                      <>
+                        원 공고의 조건·일정이 바뀌었을 수 있어요. 바뀐 내용은 아래 공고문 원문에서 확인하시고, 같은 단지의 다른 공고는{" "}
+                        <Link
+                          href={`/?q=${encodeURIComponent(baseName(post.제목))}`}
+                          className="font-semibold text-[var(--accent-dark)] underline underline-offset-2"
+                        >
+                          목록에서 함께 보기
+                        </Link>
+                        에서 확인하세요.
+                      </>
+                    }
+                  />
+                </div>
+              )}
+
               {/* 핵심 요약 — 한눈에 보는 정보 */}
               {/* 카드 안에 카드를 또 넣지 않는다 — 이름·값을 한 줄씩, 선으로만 나눈다 */}
               <dl className="mt-5 divide-y divide-[var(--border)] border-y border-[var(--border)]">
@@ -578,6 +607,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                   <AddToCalendar
                     title={post.제목}
                     date={calendarDay}
+                    startDate={post.신청시작일}
                     deadlineText={dl.text}
                     url={`${SITE_URL}/post/${encodeURIComponent(post.슬러그)}`}
                     siteName={SITE_NAME}
@@ -590,6 +620,11 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
 
             {/* 공공임대는 보증금·자격·일정이 가장 먼저 궁금하다 — 요약 바로 아래에 둔다 */}
             <RentalFacts guide={post.해설} color={color} agency={post.공사} complex={post.단지} referenceDate={referenceDate} />
+
+            {/* 주택형별 표 — 공고문 PDF 를 열지 않아도 보증금·월세가 보이게 (2026-12-04) */}
+            {post.해설?.units?.length || post.해설?.location ? (
+              <UnitTable units={post.해설?.units ?? []} location={post.해설?.location} />
+            ) : null}
 
             {/* 보증금·자격·유형 비교로 이어지는 길 — 공급 유형에 맞는 계산기·비교 글 */}
             <CompareLinks category={post.카테고리} />
@@ -763,6 +798,23 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               programId={post.id}
               color={color}
             />
+            {/* 문맥 링크 — 주거 공고를 보는 사람에게 복지모아의 주거 지원금 (2026-12-04) */}
+            <CrossSiteHint
+              site="복지모아"
+              href="https://gov.mmiinngg.com/category/housing"
+              title="월세·보증금이 부담되면 주거 지원금도 함께 보세요"
+              desc="공공임대와 별개로, 청년·신혼부부·주거급여 대상 월세 지원은 복지모아에서 모아 봅니다."
+              cta="복지모아에서 주거 지원금 보기"
+            />
+
+            {/* 신뢰 박스 — 출처·최종 확인일·민간 서비스 고지·오류 신고 (2026-12-04) */}
+            <TrustBox
+              source={`${post.공사 ? `${post.공사} ` : ""}${post.담당 || "공사 공고 게시판"}`}
+              sourceUrl={post.공식URL}
+              checkedAt={(post.확인일 || post.발행일 || "").slice(0, 10) || referenceDate}
+              note="공고 원문·첨부 공고문이 기준입니다. 자격·일정은 해당 공사 안내를 따르세요."
+            />
+
             {/* 휴대폰 하단 고정 신청 바는 2026-11-30에 걷었다 — 화면 아래를 계속 덮고 있어
                 본문보다 외부 이동을 재촉하는 것처럼 보였다는 지적. 신청·원문 링크는 본문의
                 '신청 방법' 버튼과 아랫칸 카드에 그대로 있다. */}

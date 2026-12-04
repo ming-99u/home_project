@@ -38,6 +38,8 @@
     ".next/dev/types/**/*.ts"
   ],
   "exclude": [
+    // Cloudflare Worker 진입점 — wrangler(esbuild)가 번들한다. .open-next/worker.js 는 빌드 뒤에 생긴다.
+    "worker.ts",
     "node_modules",
     ".open-next",
     ".wrangler"

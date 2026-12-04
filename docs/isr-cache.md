@@ -117,3 +117,17 @@ OpenNext 의 R2 ISR 캐시 키에는 buildId 가 들어가지만, 복지모아�
   2. `@opennextjs/cloudflare` 가 재생성을 요청 컨텍스트 밖(`ctx.waitUntil`/DO 큐)에서 끝내도록 고쳐진 뒤
      되돌린다(2026-12-03 현재 1.20.19 에 이 수정이 없다 — opennextjs-cloudflare#1464).
 - `PUBLIC_REVALIDATE` 를 짧게 되돌릴 때는 화면 revalidate 를 먼저 숫자로 되돌린 뒤에 줄인다.
+
+## 엣지 캐시 — 2026-12-04 (홈 첫 응답 느림)
+
+`x-nextjs-cache: HIT` 는 OpenNext 의 R2 캐시이고 Cloudflare CDN 캐시가 아니다(`cf-cache-status` 없음).
+그래서 방문마다 Worker 가 R2 에서 HTML 을 읽고 라우팅을 거쳤다.
+
+1. `next.config.js` — 공개 화면에 `public, max-age=0, s-maxage=86400, stale-while-revalidate=86400`.
+   `/mypage`·`/admin`·개인 API 는 `private, no-store` 그대로.
+2. `web/worker.ts` — OpenNext Worker 앞에 Cache API(`caches.default`) 한 겹.
+   `GET` + 화이트리스트(홈·목록·상세·카테고리·지역·비교·계산기·정책 화면)만, `Set-Cookie` 응답 제외,
+   캐시 키에 배포 판(`x-build-id`)을 넣어 재배포 때 새 HTML 로 바뀐다.
+   `wrangler.jsonc` 의 `main` 이 `worker.ts` 다.
+
+되돌리기: `main` 을 `.open-next/worker.js` 로 되돌리고 `worker.ts` 삭제.

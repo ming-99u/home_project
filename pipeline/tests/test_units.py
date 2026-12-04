@@ -1,0 +1,67 @@
+"""공고문 주택형별 표·단지 위치 추출 — 실제 LH 공고문 글자로 확인한다."""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from home_data import units  # noqa: E402
+
+# 구미황상3 영구임대 예비입주자 모집공고(2026.12.03) — 실제 첨부 본문 발췌
+GUML = "\n".join(
+    [
+        "1. 건설위치 : 구미황상3 - 경상북도 구미시 검성로 115 영구임대주택 600호",
+        "2. 주택형별 공급계획 및 임대조건",
+        "■ 형별 공급계획",
+        "공급 형별 (㎡) | 건설 세대수 (호) | 세대별 계약면적(㎡) | 현재 공가 호수",
+        "26.34 | 600 | 26.34 | 13.75 | - | - | 40.09 | 224 | 300 | 301~ 310동",
+        "■ 임대조건",
+        "공급형별 (㎡) | 가군 | 나군",
+        "임대보증금(원) | 월 임대료 (원) | 임대보증금(원) | 월 임대료 (원)",
+        "계 | 계약금 (계약 시) | 잔금 (입주 시) | 계 | 계약금 (계약 시) | 잔금 (입주 시)",
+        "26.34 | 2,469,000 | 123,400 | 2,345,600 | 49,120 | 3,449,000 | 172,400 | 3,276,600 | 76,720",
+        "• 공고된 임대조건은 모집공고일 현재 기준이며",
+    ]
+)
+
+
+class UnitsTest(unittest.TestCase):
+    def test_location(self) -> None:
+        self.assertEqual(units.parse_location(GUML), "구미황상3 - 경상북도 구미시 검성로 115 영구임대주택 600호")
+
+    def test_unit_rows_with_two_groups(self) -> None:
+        rows = units.parse_units(GUML)
+        self.assertEqual(len(rows), 2)
+        first = rows[0]
+        self.assertEqual(first["area"], "26.34㎡")
+        self.assertEqual(first["group"], "가군")
+        self.assertEqual(first["deposit"], "2,469,000원")
+        self.assertEqual(first["monthly"], "49,120원")
+        self.assertEqual(first["households"], 600)
+        self.assertEqual(rows[1]["group"], "나군")
+        self.assertEqual(rows[1]["deposit"], "3,449,000원")
+
+    def test_location_noise_is_rejected(self) -> None:
+        # 표 머리글자가 섞이거나 주소가 아닌 줄은 버린다
+        self.assertEqual(units.parse_location("건설위치 : 와 동일한 주소인 경우 - 「산지관리법」 제4조"), "")
+        self.assertEqual(units.parse_location("소재지 : 경기도 연천군 연천읍 통현리 번지 행복주택 호 1. : 1073 100"), "")
+
+    def test_low_deposit_rows_are_refused(self) -> None:
+        # 임대보증금이 100만원 미만이면 다른 표(전환보증금·관리비)를 잘못 읽은 것 — 버린다
+        text = "\n".join(
+            [
+                "임대조건",
+                "72 | 269,680 | 26,968 | 288,550 | 28,855",
+            ]
+        )
+        self.assertEqual(units.parse_units(text), [])
+
+    def test_no_table_returns_empty(self) -> None:
+        self.assertEqual(units.parse_units("이 공고는 표가 없는 안내문입니다."), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
