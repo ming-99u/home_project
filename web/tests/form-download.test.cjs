@@ -61,10 +61,10 @@ assert.equal(downloadPath('하동형-육아수당-지원사업-85521f9c', 2), `/
 assert.ok(downloadPath('a/b', 1).startsWith('/post/a%2Fb/download'), '슬러그에 들어간 / 도 주소를 흔들지 않는다');
 
 // ── 광고 지면 정책 ─────────────────────────────────────────
-assert.deepEqual(allowedSurfaces('/post/abc/download'), ['in-article', 'side', 'footer'], '서식 안내는 세 지면을 모두 쓴다');
-assert.deepEqual(allowedSurfaces('/post/abc/download/'), ['in-article', 'side', 'footer']);
-assert.ok(isAllowed('/post/abc/download', 'footer'));
-assert.deepEqual(allowedSurfaces('/post/abc'), ['in-article', 'side'], '상세는 푸터 배너를 쓰지 않는다(3개 제한)');
+assert.deepEqual(allowedSurfaces('/post/abc/download'), ['in-article', 'side'], '서식 안내는 본문 위·중간과 왼쪽 레일을 쓴다');
+assert.deepEqual(allowedSurfaces('/post/abc/download/'), ['in-article', 'side']);
+assert.ok(isAllowed('/post/abc/download', 'side'));
+assert.deepEqual(allowedSurfaces('/post/abc'), ['in-article', 'side'], '상세는 본문 3개 + 레일');
 assert.deepEqual(allowedSurfaces('/post/abc/downloadx'), ['in-article', 'side'], '비슷한 이름의 다른 경로를 삼키지 않는다');
 assert.deepEqual(allowedSurfaces('/post/abc/download/extra'), ['in-article', 'side']);
 assert.equal(showsNotOfficialNotice('/post/abc/download'), true, '광고가 나오면 공식 사이트 아님 고지를 붙인다');

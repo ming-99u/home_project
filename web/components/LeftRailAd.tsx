@@ -5,66 +5,91 @@ import { usePathname } from "next/navigation";
 import AdSlot from "./AdSlot";
 import { isAllowed } from "@/lib/ad-policy";
 import { useAdsSuppressed } from "@/lib/ad-suppress";
+import {
+  MEASURE_LIMIT,
+  REVEAL_SCROLL_Y,
+  fitRail,
+  leftmostContentLeft,
+  type RailPlacement,
+} from "@/lib/rail-ad";
 
 /**
  * 왼쪽 고정 사이드바 광고 (데스크탑 전용)
  *
- * - 본문 왼쪽 여백에 붙어 스크롤을 따라온다. 본문과 겹치면 안 되므로
- *   여백 폭을 재서 160px → 120px → 숨김 순으로 맞춘다.
+ * - 자리는 경로별 표가 아니라 **실제 DOM** 에서 잰다. `main` 안에서 화면을 꽉 채운 띠를 뺀
+ *   가장 왼쪽 칸의 `getBoundingClientRect().left` 가 본문 왼쪽 끝이고, 거기서 최소 GAP(20px)
+ *   만큼 떨어진 곳에 레일을 놓는다. 300px 이 안 들어가면 160px, 그것도 안 들어가면 그리지 않는다
+ *   (lib/rail-ad.ts). 창 크기·본문 폭(ResizeObserver)·경로가 바뀔 때마다 다시 잰다.
+ * - 모든 페이지에서 화면을 조금(240px) 내린 뒤에만 그린다. 첫 화면은 콘텐츠로 시작한다.
  * - 숨길 때는 아예 렌더링하지 않는다 (display:none 광고는 정책 위반 + 폭 0 오류).
- * - 홈에서는 첫 화면에 광고를 두지 않는다. 접속하자마자 히어로("몰라서 놓치는 혜택")와
- *   검색창보다 광고가 먼저 보이던 문제 — 화면 아래로 한 번 내려간 뒤에만 레일을 그린다.
- *   (대부분 폭에서는 여백이 모자라 레일이 아예 안 그려지고, 1800px 이상에서만 보인다)
  */
-const CONTENT_WIDTH: { test: (p: string) => boolean; width: number }[] = [
-  { test: (p) => p === "/", width: 1120 },
-  { test: (p) => p.startsWith("/calculator/"), width: 672 }, // max-w-2xl
-  { test: (p) => p === "/guide" || p.startsWith("/guide/") || p === "/compare" || p.startsWith("/compare/"), width: 768 }, // max-w-3xl (허브는 5xl)
-  { test: (p) => p === "/glossary" || p === "/latest", width: 768 }, // max-w-3xl (latest 는 5xl 이지만 레일 공간 넉넉)
-  { test: () => true, width: 1024 }, // max-w-5xl 페이지들
-];
-const GAP = 20;
-/** 홈 첫 화면(히어로·검색·상황 카드)이 끝나는 지점 — 이 아래로 내려가야 레일 광고를 그린다 */
-const HOME_FIRST_SCREEN_PX = 640;
-/** 거터 폭에 따라 고를 레일 폭 — 넓은 순. 160 은 반응형이 채울 규격이 거의 없어 300 만 쓴다
- *  (300×600 고정 요청은 2026-11 한 주 66회 중 0회 채워졌다 → 크기를 애드센스에 맡기는 반응형으로) */
-const RAIL_WIDTHS = [300];
-
 export default function LeftRailAd() {
   const pathname = usePathname() || "/";
-  const [rail, setRail] = useState<{ width: number; left: number } | null>(null);
-  /** 홈에서 첫 화면을 지났는지 — 다른 화면은 늘 그린다 */
-  const [pastFirstScreen, setPastFirstScreen] = useState(false);
   const suppressed = useAdsSuppressed();
   const allowed = isAllowed(pathname, "side") && !suppressed;
-  const contentWidth = CONTENT_WIDTH.find((c) => c.test(pathname))!.width;
+  const [rail, setRail] = useState<RailPlacement | null>(null);
+  /** 화면을 조금 내렸는지 — 모든 페이지 공통 */
+  const [revealed, setRevealed] = useState(false);
 
+  // 1) 자리 — 본문 왼쪽 끝을 실제로 잰다
   useEffect(() => {
-    if (!allowed) { setPastFirstScreen(false); return; }
-    if (pathname !== "/") { setPastFirstScreen(true); return; }
-    const measure = () => setPastFirstScreen(window.scrollY > HOME_FIRST_SCREEN_PX);
+    setRail(null); // 경로가 바뀌면 이전 화면 좌표를 그대로 쓰지 않는다
+    if (!allowed) return;
+    let frame = 0;
+    let timer = 0;
+    const measure = () => {
+      frame = 0;
+      const main = document.querySelector("main");
+      if (!main) {
+        setRail(null);
+        return;
+      }
+      const nodes = main.querySelectorAll("*");
+      const rects: { left: number; width: number }[] = [];
+      for (let i = 0; i < nodes.length && i < MEASURE_LIMIT; i += 1) {
+        const r = nodes[i].getBoundingClientRect();
+        rects.push({ left: r.left, width: r.width });
+      }
+      // clientWidth 는 스크롤바 폭을 뺀 값 — 전체 폭 띠를 판별하는 기준으로 window.innerWidth 를 쓰면
+      // 스크롤바가 있는 화면에서 띠가 "본문 칸"으로 잘못 잡힌다(왼쪽 끝 0 → 레일이 늘 사라짐)
+      const viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+      const actualLeft = leftmostContentLeft(rects, viewportWidth);
+      setRail(actualLeft === null ? null : fitRail(actualLeft));
+    };
+    const schedule = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(measure);
+    };
+    schedule();
+    window.addEventListener("resize", schedule);
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(schedule);
+    const mainEl = document.querySelector("main");
+    if (observer && mainEl) observer.observe(mainEl);
+    // 글꼴·이미지·후기 수 갱신으로 폭이 늦게 바뀌는 경우 — 한 번 더 잰다
+    timer = window.setTimeout(schedule, 600);
+    return () => {
+      window.removeEventListener("resize", schedule);
+      if (observer) observer.disconnect();
+      window.clearTimeout(timer);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [allowed, pathname]);
+
+  // 2) 노출 — 모든 페이지에서 조금 내린 뒤에만
+  useEffect(() => {
+    setRevealed(false);
+    if (!allowed) return;
+    const measure = () => setRevealed(window.scrollY > REVEAL_SCROLL_Y);
     measure();
     window.addEventListener("scroll", measure, { passive: true });
     return () => window.removeEventListener("scroll", measure);
   }, [allowed, pathname]);
 
-  useEffect(() => {
-    if (!allowed) { setRail(null); return; }
-    const measure = () => {
-      const gutter = (window.innerWidth - contentWidth) / 2;
-      const width = RAIL_WIDTHS.find((w) => gutter >= w + GAP * 2) ?? 0;
-      setRail(width ? { width, left: Math.max(GAP, gutter - width - GAP) } : null);
-    };
-    measure();
-    window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
-  }, [allowed, contentWidth]);
-
-  if (!rail || !pastFirstScreen) return null;
+  if (!allowed || !rail || !revealed) return null;
   return (
     <div className="left-rail-ad" style={{ left: rail.left, width: rail.width }} aria-label="광고">
       <span className="left-rail-label">광고</span>
-      {/* 경로가 바뀌면 새로 요청. 반응형 — 300px 폭 안에서 애드센스가 300×250·300×600 등 채울 수 있는 크기를 고른다 */}
+      {/* 경로가 바뀌면 새로 요청. 반응형 — 레일 폭 안에서 애드센스가 채울 수 있는 크기를 고른다 */}
       <AdSlot key={pathname} slot="sidebar-sticky" />
     </div>
   );

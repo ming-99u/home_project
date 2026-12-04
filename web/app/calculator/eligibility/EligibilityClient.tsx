@@ -13,6 +13,7 @@ import { checkEligibility, formatKrw, incomeLimit, type EligibilityCheck } from 
 import type { EligibilityRules } from "@/lib/calc-rules";
 import type { EligibilityInitial } from "@/lib/calc-params";
 import type { ProgramRecord } from "@/lib/db";
+import AdGate from "@/components/AdGate";
 import CalcRelatedPrograms from "@/components/CalcRelatedPrograms";
 
 const comma = (raw: string) => {
@@ -125,6 +126,9 @@ export default function EligibilityClient({
           </Card>
         ))}
       </div>
+
+      {/* 판정 결과 바로 아래 — 유형별 결과를 다 읽은 자리 (2026-12-04) */}
+      <AdGate surface="in-article" slot="calc-mid" className="ad-banner-wrap mt-6" />
 
       <CalcRelatedPrograms groups={related} categories={relatedCategories} limit={3} />
 

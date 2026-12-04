@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import AdSlot from "./AdSlot";
-import { footerSlotFor, isAllowed, type AdSurface } from "@/lib/ad-policy";
+import { isAllowed, type AdSurface } from "@/lib/ad-policy";
 import { useAdsSuppressed } from "@/lib/ad-suppress";
 
 type SlotName = React.ComponentProps<typeof AdSlot>["slot"];
@@ -21,20 +21,16 @@ export default function AdGate({
   surface,
   slot,
   className,
-  byPath,
 }: {
   surface: AdSurface;
   slot: SlotName;
   className?: string;
-  /** "footer": 경로에 따라 단위를 고른다 (계산기 푸터 분리) */
-  byPath?: "footer";
 }) {
   const pathname = usePathname() || "/";
   const suppressed = useAdsSuppressed();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
   if (suppressed || !isAllowed(pathname, surface)) return null;
-  const chosen: SlotName = byPath === "footer" ? footerSlotFor(pathname) : slot;
   if (!mounted) return <div className={`ad-slot ${className || ""}`} aria-hidden="true" />;
-  return <AdSlot slot={chosen} className={className} />;
+  return <AdSlot slot={slot} className={className} />;
 }

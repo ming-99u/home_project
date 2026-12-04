@@ -8,7 +8,6 @@ import { SessionProvider } from "next-auth/react";
 import BookmarkProvider from "@/components/BookmarkProvider";
 import RouteTracker from "@/components/RouteTracker";
 import NavBar from "@/components/NavBar";
-import AdGate from "@/components/AdGate";
 import LeftRailAd from "@/components/LeftRailAd";
 import SiteFloatingNav from "@/components/SiteFloatingNav";
 import NotOfficialNotice from "@/components/NotOfficialNotice";
@@ -123,13 +122,9 @@ export default async function RootLayout({
           <main id="main-content">{children}</main>
 
           {/* 푸터 */}
+          {/* 푸터 배너 광고는 2026-12-04 에 걷었다 — 스크롤을 다 내려야 보이는 자리라 채움률이 낮았다.
+              광고 자리는 왼쪽 레일·본문 중간·목록 인피드가 맡는다(lib/ad-policy.ts) */}
           <footer className="site-footer border-t border-[var(--border)] bg-[var(--bg)] mt-16">
-            {/* 푸터 배너 광고 */}
-            {/* 광고가 허용되지 않는 페이지에서는 감싸는 칸도 남기지 않는다 */}
-            <div className="max-w-[1120px] mx-auto px-4">
-              <AdGate surface="footer" slot="footer-banner" byPath="footer" className="ad-banner-wrap mt-8" />
-            </div>
-
             {/* 푸터 링크 그리드 */}
             <div className="max-w-[1120px] mx-auto px-4 py-10">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 mb-10">
