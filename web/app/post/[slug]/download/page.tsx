@@ -30,6 +30,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import AdGate from "@/components/AdGate";
+import TrustBox from "@/components/TrustBox";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { findProgramForDetail, isExpired, listSitemapPrograms, listOpenProgramsByCategory } from "@/lib/db";
 import { resolveDetailBlocks } from "@/lib/detail-blocks";
@@ -321,6 +322,13 @@ export default async function FormDownloadPage({ params }: { params: Promise<{ s
                 <Button label="← 자료 상세로 돌아가기" variant="secondary" size="lg" href={detailHref} />
               </div>
             </Card>
+
+            {/* 신뢰 박스 — 출처·최종 확인일·민간 서비스 고지·오류 신고 (2026-12-04) */}
+            <TrustBox
+              source={`${agency ?? source ?? "공사"} 공고 게시판`}
+              checkedAt={checkedAt}
+              note="서식은 공고 원문 첨부 파일이 기준입니다. 개정된 서식이 있을 수 있어 신청 직전에 다시 확인하세요."
+            />
           </article>
         </div>
       </div>

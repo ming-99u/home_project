@@ -120,7 +120,20 @@ def paragraphs_html(text: str) -> str:
     return "\n".join(f"<p>{html_lib.escape(p)}</p>" for p in parts[:80])
 
 
+def fix_money_order(program: NormalizedProgram) -> None:
+    """보증금·월세 범위의 앞뒤가 뒤집혔으면 바로잡는다 — 화면에 '5,500만원 ~ 3,500만원'처럼 보이던 문제.
+
+    공고 원문·API 마다 최소/최대를 넣는 칸이 달라 생긴다. 값 자체는 그대로 두고 자리만 바꾼다.
+    """
+    for low_name, high_name in (("deposit_min", "deposit_max"), ("rent_min", "rent_max")):
+        low, high = getattr(program, low_name, None), getattr(program, high_name, None)
+        if low and high and low > high:
+            setattr(program, low_name, high)
+            setattr(program, high_name, low)
+
+
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
+    fix_money_order(program)
     row = program.to_dict()
     row["status"] = "expired" if is_closed_notice(program.apply_end) else "published"
     row["slug"] = slug_for(program.source, program.source_id)

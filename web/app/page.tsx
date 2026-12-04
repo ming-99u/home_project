@@ -3,7 +3,9 @@
  * 검색엔진·AI 크롤러가 자바스크립트 없이도 공공임대 공고 목록을 읽을 수 있게 하기 위함.
  * 필터·검색·페이지 이동은 HomeClient 가 브라우저에서 처리한다(?cat=·?q= 는 클라이언트가 읽는다).
  */
+import type { Metadata } from "next";
 import HomeClient, { type HomeInitial } from "./HomeClient";
+import { SITE_NAME, SITE_URL } from "@/lib/site";
 import { listPrograms, listLatestAndClosing } from "@/lib/db";
 import { getProgramStats } from "@/lib/stats";
 import { homeFilterKey, HOME_PAGE_SIZE } from "@/lib/home-filter";
@@ -18,6 +20,12 @@ import { homeFilterKey, HOME_PAGE_SIZE } from "@/lib/home-filter";
  * 조건별 목록은 HomeClient 가 /api/programs 로 받아 덮는다.
  */
 export const revalidate = false;
+
+export const metadata: Metadata = {
+  // 홈은 레이아웃 기본 제목·설명을 그대로 쓴다 — canonical·공유 미리보기 주소만 이 화면 것으로 못박는다
+  alternates: { canonical: "/" },
+  openGraph: { url: SITE_URL, siteName: SITE_NAME, locale: "ko_KR" },
+};
 
 /** 조건 없는 첫 목록 — 주소 조건은 브라우저가 붙은 뒤 HomeClient 가 읽어 다시 불러온다 */
 async function loadInitial(): Promise<HomeInitial | undefined> {

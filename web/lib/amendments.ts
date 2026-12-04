@@ -1,0 +1,92 @@
+/**
+ * 정정공고 합치기 — 같은 단지가 목록에 두 번 뜨지 않게.
+ *
+ * 왜 (2026-12-04 이용자 체험 보고서)
+ *  LH·SH 는 같은 단지 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다. 원 공고는 그대로 남아
+ *  목록에 같은 단지가 두 줄로 보이고, 사장님은 어느 쪽이 최신인지 알 수 없다.
+ *  (예: 수원 호매실21·고등2, 대전 유성타워 국민임대)
+ *
+ * 하는 일
+ *  · 이름에서 `[정정공고]`·`정정공고`·`재공고`·`변경공고` 표시를 떼고 같은 단지·지역의 글을 한 묶음으로 본다.
+ *  · 목록은 정렬 순서를 지키며 **묶음마다 한 장만** 남긴다(먼저 나온 것 = 마감이 가까운 것).
+ *  · 남긴 카드에 `정정` 표시와 함께 정정 횟수를 단다. 상세에서는 변경 요약을 보여 준다.
+ *
+ * 원문 링크는 지우지 않는다 — 정정된 글도 주소로는 열리고, 검색 결과에서 사라지지 않는다.
+ */
+
+export interface AmendableProgram {
+  id: string;
+  fields: {
+    사업명: string;
+    시도?: string;
+    시군구?: string;
+    단지?: string;
+    정정?: boolean;
+    정정횟수?: number;
+  };
+}
+
+const AMEND_MARK = /\[\s*(?:정정|재공고|변경)\s*(?:공고)?\s*\]|\(\s*(?:정정|재공고|변경)\s*\)|(?:정정|변경)\s*공고|재공고/g;
+/** test 용 — `g` 플래그가 있으면 lastIndex 가 남아 같은 문자열도 번갈아 false 가 된다 */
+const AMEND_TEST = /\[\s*(?:정정|재공고|변경)\s*(?:공고)?\s*\]|\(\s*(?:정정|재공고|변경)\s*\)|(?:정정|변경)\s*공고|재공고/;
+
+/** 이름에서 정정·재공고 표시를 뗀 기본 이름 */
+export function baseName(name: string): string {
+  return (name || "").replace(AMEND_MARK, " ").replace(/\s{2,}/g, " ").trim();
+}
+
+export function isAmendment(name: string): boolean {
+  return AMEND_TEST.test(name || "");
+}
+
+/** 묶음 키 — 같은 공사·지역·단지(있으면)의 같은 이름 */
+function groupKey(program: AmendableProgram): string {
+  const f = program.fields;
+  const site = (f.단지 || "").trim();
+  return [f.시도 ?? "", f.시군구 ?? "", site, baseName(f.사업명)].join("|");
+}
+
+/**
+ * 정정공고를 원 공고 자리로 합친다 — 먼저 나온 글을 남기고, 뒤에 나온 정정 글 수를 센다.
+ * 정정 글만 있고 원 공고가 없으면 정정 글을 남긴다(그 글이 지금 유효한 공고다).
+ */
+export function collapseAmendments<T extends AmendableProgram>(records: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const record of records) {
+    const key = groupKey(record);
+    const list = groups.get(key);
+    if (list) list.push(record);
+    else groups.set(key, [record]);
+  }
+  const firstOf = new Map<string, T>();
+  for (const [key, list] of groups) {
+    // 원 공고(정정 아님)를 먼저, 없으면 첫 글
+    const primary = list.find((item) => !isAmendment(item.fields.사업명)) ?? list[0];
+    const amendments = list.filter((item) => item !== primary && isAmendment(item.fields.사업명));
+    const hasAmend = isAmendment(primary.fields.사업명) || amendments.length > 0;
+    firstOf.set(
+      key,
+      hasAmend
+        ? {
+            ...primary,
+            fields: {
+              ...primary.fields,
+              정정: true,
+              정정횟수: Math.max(1, amendments.length + (isAmendment(primary.fields.사업명) ? 1 : 0)),
+            },
+          }
+        : primary,
+    );
+  }
+  // 원래 순서 유지 — 묶음마다 처음 나온 자리에 대표 카드를 둔다
+  const emitted = new Set<string>();
+  const out: T[] = [];
+  for (const record of records) {
+    const key = groupKey(record);
+    if (emitted.has(key)) continue;
+    emitted.add(key);
+    const primary = firstOf.get(key);
+    if (primary) out.push(primary);
+  }
+  return out;
+}

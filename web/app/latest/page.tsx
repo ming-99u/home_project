@@ -60,9 +60,18 @@ export default async function LatestPage() {
       </header>
 
       <section className="mb-10" aria-labelledby="closing">
-        <Heading level={2} id="closing" className="mb-3">
+        <Heading level={2} id="closing" className="mb-1">
           마감 임박 <span className="text-[var(--danger)]">{closingTotal}</span>
         </Heading>
+        <Text as="p" display="block" color="secondary" className="mb-3">
+          7일 안에 접수가 끝나는 공고 {closingTotal}건 중 {closing.length}건을 보여 드려요.
+          {closingTotal > closing.length && (
+            <>
+              {" "}
+              <Link href="/open" className="text-[var(--accent-dark)] underline underline-offset-2">신청 가능한 공고 전체 보기</Link>
+            </>
+          )}
+        </Text>
         {closing.length ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {closing.map((p) => (
@@ -81,7 +90,12 @@ export default async function LatestPage() {
       <section className="mb-10" aria-labelledby="fresh">
         <Heading level={2} id="fresh" className="mb-1">
           이번 주 새 소식 <span className="text-[var(--accent)]">{freshTotal}</span>
-          {freshTotal > fresh.length && <Text color="secondary" weight="normal" className="ml-2">최근 {fresh.length}건을 보여 드려요</Text>}
+          {freshTotal > fresh.length && (
+            <Text color="secondary" weight="normal" className="ml-2">
+              {freshTotal}건 중 {fresh.length}건 표시 ·{" "}
+              <Link href="/?sort=latest" className="text-[var(--accent-dark)] underline underline-offset-2">최신순 전체 보기</Link>
+            </Text>
+          )}
         </Heading>
         <Text as="p" display="block" color="secondary" className="mb-3">
           <strong className="text-[var(--accent)]">새 자료</strong>는 최근 7일 안에 게시된 글,{" "}

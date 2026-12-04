@@ -8,6 +8,8 @@ import ProgramCard from "@/components/ProgramCard";
 import AdGate from "@/components/AdGate";
 import NoAds from "@/components/NoAds";
 import { listOpenProgramsHub } from "@/lib/db";
+import AudienceFilter from "@/components/AudienceFilter";
+import { AUDIENCES, audiencesOf } from "@/lib/audience";
 import { isThinListing } from "@/lib/ad-policy";
 import { CATEGORY_PAGES, SITE_NAME, SITE_URL } from "@/lib/site";
 
@@ -42,6 +44,12 @@ export default async function OpenProgramsPage() {
   const total = records.length;
   // 얇은 목록이면 광고·색인을 거둔다 (다른 목록 화면과 같은 규칙)
   const thin = isThinListing(total);
+  // 대상 계층 칩 — 제목·지원대상 낱말로 센다 (lib/audience.ts)
+  const audienceOf = new Map(records.map((record) => [record.id, audiencesOf(record.fields.사업명, record.fields.지원대상)]));
+  const audienceCounts: Record<string, number> = {};
+  for (const audience of AUDIENCES) {
+    audienceCounts[audience.id] = records.filter((record) => audienceOf.get(record.id)?.includes(audience.id)).length;
+  }
 
   const jsonLd = {
     "@context": "https://schema.org",
@@ -82,7 +90,10 @@ export default async function OpenProgramsPage() {
         <Text as="p" display="block" color="secondary" className="mt-2">
           지금 신청할 수 있는 공고 <strong>{total}</strong>건 · 마감임박 <strong className="text-[var(--danger)]">{soon.length}</strong>건
         </Text>
-        <div className="mt-4 flex flex-wrap gap-2">
+        <div className="mt-4">
+          <AudienceFilter counts={audienceCounts} />
+        </div>
+        <div className="mt-3 flex flex-wrap gap-2">
           {CATEGORY_PAGES.map((c) => (
             <Link key={c.slug} href={`/category/${c.slug}`} className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[13px] text-[var(--text-muted)] hover:border-[var(--accent-border)] hover:text-[var(--accent-dark)]">
               {c.label}
@@ -101,7 +112,9 @@ export default async function OpenProgramsPage() {
         {soon.length ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {soon.map((record) => (
-              <ProgramCard key={record.id} data={record} /* D-day 는 카드가 보여 준다 */ />
+              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
+                <ProgramCard data={record} /* D-day 는 카드가 보여 준다 */ />
+              </div>
             ))}
           </div>
         ) : (
@@ -125,7 +138,9 @@ export default async function OpenProgramsPage() {
         {open.length ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {open.map((record) => (
-              <ProgramCard key={record.id} data={record} />
+              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
+                <ProgramCard data={record} />
+              </div>
             ))}
           </div>
         ) : (
@@ -147,7 +162,9 @@ export default async function OpenProgramsPage() {
         {always.length ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {always.map((record) => (
-              <ProgramCard key={record.id} data={record} />
+              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
+                <ProgramCard data={record} />
+              </div>
             ))}
           </div>
         ) : (

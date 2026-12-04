@@ -11,6 +11,13 @@ export interface ProgramGuide {
   quick?: { who?: string; amount?: string; when?: string; where?: string };
   /** 공공임대 임대조건 — 보증금·월세·전환 조건 */
   rent?: { deposit?: string; monthly?: string; conversion?: string; note?: string };
+  /**
+   * 주택형별 표 — 공고문(PDF·HWP)의 임대조건 표를 글자로 풀어 읽은 값 (파이프라인 units.py).
+   * 전용면적·세대수·임대보증금·월임대료. 같은 면적이 가군/나군으로 나뉘면 group 으로 구분한다.
+   */
+  units?: UnitRow[];
+  /** 단지 위치 — "1. 건설위치 : 경상북도 구미시 검성로 115" 의 주소 */
+  location?: string;
   /** 공공임대 자격 — 소득·자산·자동차 기준 (원문 문장) */
   qualification?: { income?: string; asset?: string; vehicle?: string; note?: string };
   /** 모집 일정 — 접수·서류제출·당첨자발표·계약·입주 */
@@ -56,6 +63,19 @@ export interface ProgramGuide {
    * (파이프라인 guide.forms, 최대 8개 — docs/refine-rules.md 6항-2)
    */
   forms?: ProgramForm[];
+}
+
+export interface UnitRow {
+  /** 전용면적 (예: "26.34㎡") */
+  area: string;
+  /** 가군/나군 같은 임대조건 묶음 — 없으면 빈 문자열 */
+  group?: string;
+  /** 세대수 — 공급계획 표에 있을 때만 */
+  households?: number;
+  /** 임대보증금 (예: "2,469,000원") */
+  deposit?: string;
+  /** 월임대료 */
+  monthly?: string;
 }
 
 export interface ProgramForm {
@@ -208,6 +228,23 @@ export function parseGuide(raw: unknown): ProgramGuide | null {
     return Object.keys(out).length ? out : undefined;
   };
   const rent = obj(g.rent, ["deposit", "monthly", "conversion", "note"]);
+  // 주택형별 표 — 모양이 맞는 행만 (면적이 있고, 보증금·월세 중 하나 이상)
+  const units: UnitRow[] = Array.isArray(g.units)
+    ? g.units
+        .map((row) => {
+          const o = (row ?? {}) as Record<string, unknown>;
+          const area = typeof o.area === "string" ? o.area.trim().slice(0, 12) : "";
+          const deposit = typeof o.deposit === "string" ? o.deposit.trim().slice(0, 20) : undefined;
+          const monthly = typeof o.monthly === "string" ? o.monthly.trim().slice(0, 20) : undefined;
+          if (!area || (!deposit && !monthly)) return null;
+          const households = typeof o.households === "number" && o.households > 0 && o.households <= 5000 ? o.households : undefined;
+          const group = typeof o.group === "string" ? o.group.trim().slice(0, 4) : undefined;
+          return { area, ...(group ? { group } : {}), ...(households ? { households } : {}), ...(deposit ? { deposit } : {}), ...(monthly ? { monthly } : {}) };
+        })
+        .filter((row): row is UnitRow => !!row)
+        .slice(0, 12)
+    : [];
+  const location = str(g.location, 90);
   const qualification = obj(g.qualification, ["income", "asset", "vehicle", "note"]);
   const schedule = obj(g.schedule, ["접수", "방문접수", "현장접수", "서류심사발표", "서류제출대상자발표", "서류제출", "당첨자발표", "계약", "입주예정", "마감"]);
 
@@ -324,6 +361,8 @@ export function parseGuide(raw: unknown): ProgramGuide | null {
   const guide: ProgramGuide = {
     ...(hasQuick ? { quick } : {}),
     ...(rent ? { rent } : {}),
+    ...(units.length ? { units } : {}),
+    ...(location ? { location } : {}),
     ...(qualification ? { qualification } : {}),
     ...(schedule ? { schedule } : {}),
     checklist,

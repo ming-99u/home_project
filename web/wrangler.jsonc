@@ -2,7 +2,8 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   // 운영 Worker — home.mmooaa.com, 운영 DB. main 에 push 하면 배포 (.github/workflows/cloudflare-deploy.yml)
   "name": "home-project",
-  "main": ".open-next/worker.js",
+  // 엣지 캐시를 한 겹 둔 우리 진입점 — 안에서 .open-next/worker.js 를 그대로 부른다(worker.ts)
+  "main": "worker.ts",
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
