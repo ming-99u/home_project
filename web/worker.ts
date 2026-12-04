@@ -16,10 +16,10 @@
  *    "재배포까지 캐시"가 되고, 옛 화면이 계속 나가지 않는다.
  *  · 쿼리스트링은 키에서 뺀다 — 목록 화면은 조건을 브라우저가 읽으므로 같은 HTML 이다.
  */
-import openNextWorker from "../.open-next/worker.js";
+import openNextWorker from "./.open-next/worker.js";
 
 // OpenNext 가 내보내는 Durable Object·큐 클래스도 그대로 넘긴다 (wrangler 가 찾는다)
-export * from "../.open-next/worker.js";
+export * from "./.open-next/worker.js";
 
 /** 캐시해도 되는 공개 경로 — 세션과 무관한 정적 화면만 */
 const CACHEABLE: RegExp[] = [
