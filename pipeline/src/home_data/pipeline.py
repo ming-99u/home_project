@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import normalize, quality, refine
+from . import collect_guard, normalize, quality, refine
 from .models import NormalizedProgram
 from .sources import SOURCES, adapter
 from .supabase import Supabase
@@ -171,6 +171,9 @@ def collect(
     skip_closed: bool = True,
     today: dt.date | None = None,
     log: Any = None,
+    force: bool = False,
+    state: dict[str, Any] | None = None,
+    report: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """등록된 공사 소스를 차례로 수집한다. 한 소스가 실패해도 나머지는 계속 간다.
 
@@ -179,10 +182,23 @@ def collect(
                  (2026-12-04 GH 마감 공고 8건이 그래서 하루 자리를 먹었다).
                  대신 이미 DB에 있는 공고의 마감 처리는 apply-refined 의 `close_expired` 가 한다.
     today      : 마감일 판단 기준일(기본 KST 오늘). 테스트에서 날짜를 고정하려고 받는다.
+    force      : True 면 오늘 이미 수집한 소스도 다시 받는다(기본은 하루 한 번만).
+    state      : collect_guard.load() 로 읽은 수집 이력 — 오늘(KST) 이미 정상 수집한 소스는 건너뛴다.
+                 None 이면 가드 없이 전부 수집한다(기존 호출·테스트 그대로).
+    report     : 넘기면 소스별 결과를 채운다 — `{"sources": {code: {ok, count, error}}, "skipped": [code]}`.
     """
     codes = list(sources or SOURCES.keys())
+    effective_today = today or today_kst()
     rows: list[dict[str, Any]] = []
+    source_reports: dict[str, dict[str, Any]] = {}
+    skipped: list[str] = []
     for code in codes:
+        # 하루 한 번만 수집한다 — 오늘(KST) 이미 정상 수집한 소스는 사이트를 다시 두드리지 않는다(2026-12-06)
+        if state is not None and not force and collect_guard.already_collected_today(state, code, effective_today):
+            if log:
+                log(f"[{code}] 오늘({effective_today}) 이미 수집을 마쳤습니다 — 건너뜁니다")
+            skipped.append(code)
+            continue
         try:
             source = adapter(code, timeout=timeout)
         except KeyError:
@@ -194,9 +210,11 @@ def collect(
         try:
             entries = source.list()
         except Exception as error:  # noqa: BLE001 — 소스 하나가 죽어도 전체는 계속
+            source_reports[code] = {"ok": False, "error": f"{type(error).__name__}: {error}"}
             if log:
                 log(f"[{code}] 목록 실패: {error}")
             continue
+        before = len(rows)
         if skip_closed:
             # 목록에 마감일이 있으면 상세·첨부를 받기 전에 거른다 — 자리(limit)도 쓰지 않게 먼저 뺀다
             alive = [entry for entry in entries if not is_closed_notice(entry.deadline, today=today)]
@@ -237,6 +255,10 @@ def collect(
             if log:
                 log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(program.attachment_text):,}자")
             rows.append(program_to_row(program, refined=refine.refine_program(program)))
+        source_reports[code] = {"ok": True, "count": len(rows) - before}
+    if report is not None:
+        report["sources"] = source_reports
+        report["skipped"] = skipped
     rows.sort(key=lambda row: (str(row.get("posted_at") or ""), str(row.get("name") or "")), reverse=True)
     return rows
 

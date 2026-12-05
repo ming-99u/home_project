@@ -11,6 +11,26 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 | `apply-refined.yml` | 손으로 | `refined.json` artifact → Supabase 반영 |
 | `cloudflare-deploy.yml` | main push(web 변경) | Cloudflare Workers 배포 |
 
+## 하루 한 번만 수집한다 (2026-12-06)
+
+수집 명령(`collect`)은 **오늘(KST) 이미 정상 수집한 공사 소스를 건너뜁니다.** 수동 실행 뒤 예약 크론이 또 돌아
+LH·SH·GH 를 두 번 두드리던 일을 막습니다. 수집 이력은 `pipeline/data/collect-state.json` 에 남고,
+날짜는 UTC 로 적힌 값을 KST 로 바꿔 비교합니다. 실패만 한 소스는 막지 않고 다시 받습니다.
+정말 한 번 더 받으려면 `collect --force`. 가드는 코드(`pipeline/src/home_data/collect_guard.py`) 안에 있습니다.
+
+이 워크플로에는 아직 `actions/cache` 가 없어서, **GitHub Actions 실행 사이에도 이어지게 하려면** 아래 스텝을
+`daily-collect.yml`(과 이 폴더 사본)에 넣습니다 — `checkout` 다음, 수집 앞입니다. 넣지 않으면 같은 작업 폴더에서
+다시 도는 실행(데스크톱·로컬)에서만 이어집니다 — 상태가 없으면 그냥 수집합니다(막지 않음).
+
+```yaml
+      - uses: actions/cache@v4
+        with:
+          path: pipeline/data/collect-state.json
+          key: home-collect-state-${{ github.run_id }}
+          restore-keys: |
+            home-collect-state-
+```
+
 ## 옮기는 순서 (GitHub 웹)
 
 1. 저장소 → **Add file → Create new file**
