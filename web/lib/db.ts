@@ -15,6 +15,7 @@ import { normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
 import { daysUntil, deadlineEnd } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
+import { rentalLine } from "./rental-terms";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
 // VISIBLE_STATUS 에 없으므로 목록·검색·추천·비교·사이트맵에서 자동으로 빠진다.
@@ -179,7 +180,16 @@ export function toProgramRecord(row: ProgramRow): ProgramRecord {
       사업명: row.name ?? "",
       카테고리: row.category ?? "",
       지원대상: row.target ?? "",
-      지원금액: row.amount ?? "",
+      // 금액 칸이 비어도 숫자(보증금·월세)가 있으면 카드에 그 값을 적는다 — 2026-12-06 라이브
+      // (`lh:2015122300021166` 은 amount 가 빈칸인데 보증금·월세 숫자가 있어 카드가 금액을 못 보여 줬다)
+      지원금액:
+        (row.amount ?? "") ||
+        rentalLine({
+          depositMin: row.deposit_min,
+          depositMax: row.deposit_max,
+          rentMin: row.rent_min,
+          rentMax: row.rent_max,
+        }),
       요약: cardSummary(row.summary, row.target) || undefined,
       신청방법: row.apply_method ?? undefined,
       마감일: row.deadline ?? undefined,
@@ -768,7 +778,7 @@ export async function findPostBySlug(slug: string): Promise<BlogPostRow | null> 
   return (data as BlogPostRow | null) ?? null;
 }
 
-/** llms.txt 한 줄에 필요한 칸 — 유형·보증금·월세·접수기간 (2026-12-05) */
+/** llms.txt 한 줄에 필요한 칸 — 단지·유형·보증금·월세·마감일 (2026-12-06) */
 export interface LlmsProgramRow {
   name: string;
   slug: string;
@@ -784,13 +794,14 @@ export interface LlmsProgramRow {
   rent_max: number | null;
   apply_start: string | null;
   apply_end: string | null;
+  deadline: string | null;
 }
 
 /** llms.txt 용 — 공개 지원사업 요약 목록 (최근 수집 순) */
 export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]> {
   // AI 에이전트가 인용할 숫자(임대조건·접수기간)를 그대로 준다 — 요약문 대신 유형·보증금·월세·기간으로 줄을 만든다
   const columns =
-    "name,slug,category,region,district,summary,complex_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end";
+    "name,slug,category,region,district,summary,complex_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end,deadline";
   const { data, error } = await publicDb()
     .from("home_programs")
     .select(columns)
@@ -801,6 +812,26 @@ export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]
     .limit(limit);
   if (error) throw new Error(`llms home_programs 조회 실패: ${error.message}`);
   return (data ?? []) as unknown as LlmsProgramRow[];
+}
+
+/**
+ * 공고를 마지막으로 다시 확인한 때 (collected_at 최댓값) — 계산기 안내문의 '최근 공고 확인일'.
+ *
+ * 2026-12-06: 보증금 계산기가 늘 `2026-11-13 공고 기준`만 보여 줘서, 매일 돌고 있는 수집을
+ * 화면에서는 알 수 없었다. 기준값(이율)의 출처 날짜는 그대로 두고, 공고를 언제까지 다시 봤는지를 함께 적는다.
+ */
+export async function latestProgramCheckedAt(): Promise<string | null> {
+  const { data, error } = await publicDb()
+    .from("home_programs")
+    .select("collected_at")
+    .in("status", VISIBLE_STATUS)
+    .not("collected_at", "is", null)
+    .order("collected_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) return null;
+  const value = (data as { collected_at: string | null } | null)?.collected_at ?? null;
+  return value ? value.slice(0, 10) : null;
 }
 
 /** 사이트맵용 — 공개 중인 지원사업 slug·갱신일 */

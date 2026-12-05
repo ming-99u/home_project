@@ -186,6 +186,12 @@ class RecruitNoticeFilterTest(unittest.TestCase):
         ):
             self.assertTrue(is_recruit_notice(title), title)
 
+    def test_complex_name_ignores_amendment_mark(self):
+        """정정공고 표시가 붙은 제목에서도 단지 이름을 뽑는다 — 표시 걸에 묶음 키가 갈렸다 (2026-12-06)."""
+        title = "[정정공고]대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대(매입형)주택 입주자격완화 예비입주자모집"
+        self.assertEqual(lh._complex_name(title), "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대")
+        self.assertEqual(lh._complex_name("안양냉천 경기행복주택 입주자 모집 공고"), "안양냉천 경기행복주택")
+
 
 if __name__ == "__main__":
     unittest.main()

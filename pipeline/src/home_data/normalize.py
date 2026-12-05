@@ -590,6 +590,42 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     return money_range(deposits), money_range(rents)
 
 
+_TYPE_CELL = re.compile(r"^\d{1,3}\s*형$")
+
+
+def deposit_only_table(text: str) -> tuple[int | None, int | None]:
+    """월임대료 칸이 **없는** 임대조건 표의 보증금 범위.
+
+    GH 장기전세 공고의 표는 `단지명 | 주택형 | 임대보증금(계) | 계약금 | 잔금 | 비고` 로 월임대료 칸이 아예 없다
+    ("본 단지의 임대조건은 임대보증금으로만 구성되며, 임대보증금의 임대료 전환은 불가합니다").
+    `money_table` 은 월임대료까지 네 칸이 맞아야 한 줄로 인정해, 이런 공고의 보증금을 통째로 놓쳤다
+    (2026-12-06 `gh:864` — 화면・llms・JSON-LD 어디에도 금액이 없었다).
+
+    계약금+잔금=계 가 맞는 줄만 쓴다 — 다른 표(분양가・부채 등)의 숫자를 보증금으로 삼지 않는다.
+    """
+    lines = (text or "").splitlines()
+    deposits: list[int] = []
+    for index, line in enumerate(lines):
+        if "임대보증금" not in line:
+            continue
+        for row in lines[index : index + 12]:
+            if "|" not in row:
+                continue
+            cells = [cell.strip() for cell in row.split("|")]
+            if not any(_TYPE_CELL.match(cell) for cell in cells):
+                continue
+            amounts = [value for value in (won(cell) for cell in cells) if value]
+            if len(amounts) < 3:
+                continue
+            total, contract, balance = amounts[0], amounts[1], amounts[2]
+            if abs((contract + balance) - total) > max(3, total * 0.02):
+                continue
+            if not (100_000 <= total <= 900_000_000):
+                continue
+            deposits.append(total)
+    return money_range(deposits)
+
+
 def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
     """보증금·월세 범위 — 표를 먼저 읽고, 표가 없으면 '임대보증금 …' 문장에서 읽는다."""
     deposit, rent = money_table(text)
@@ -613,6 +649,10 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         for value in [won(match.group(1))]
         if value is not None and 10_000 <= value <= 3_000_000
     ]
-    return (deposit[0] or money_range(deposit_values)[0], deposit[1] or money_range(deposit_values)[1]), (
+    fallback_deposit = money_range(deposit_values)
+    if not (deposit[0] or fallback_deposit[0]):
+        # 월임대료 칸이 없는 표(임대보증금만 있는 장기전세) — 보증금만이라도 읽는다
+        fallback_deposit = deposit_only_table(text)
+    return (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]), (
         rent[0] or money_range(rent_values)[0], rent[1] or money_range(rent_values)[1]
     )

@@ -292,5 +292,29 @@ class AmendmentTests(unittest.TestCase):
         self.assertFalse(normalize.is_amendment("안양냉천 경기행복주택 입주자 모집 공고"))
 
 
+class DepositOnlyTableTest(unittest.TestCase):
+    """월임대료 칸이 없는 임대조건 표 — GH 장기전세 `gh:864` 모양 (2026-12-06)."""
+
+    TEXT = "\n".join(
+        [
+            "3. 임대조건",
+            "단지명 | 주택형 | 임대보증금( 원) |  |  | 비고",
+            " |  | 계 | 계약금 | 잔금",
+            "남광신우부영7 | 59형 | 187,611,000 | 18,761,000 | 168,850,000 | -",
+            "• 본 단지의 임대조건은 임대보증금으로만 구성되며, 임대보증금의 임대료 전환은 불가합니다.",
+        ]
+    )
+
+    def test_reads_deposit_without_monthly(self):
+        deposit, rent = normalize.rent_money(self.TEXT)
+        self.assertEqual(deposit, (187_611_000, 187_611_000))
+        self.assertEqual(rent, (None, None), "공고문에 월임대료가 없으면 만들지 않는다")
+
+    def test_rejects_when_contract_plus_balance_mismatch(self):
+        broken = self.TEXT.replace("168,850,000", "100,000,000")
+        deposit, _ = normalize.rent_money(broken)
+        self.assertEqual(deposit, (None, None), "계약금+잔금=계 가 안 맞는 줄은 다른 표다")
+
+
 if __name__ == "__main__":
     unittest.main()

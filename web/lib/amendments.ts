@@ -71,11 +71,43 @@ function groupKey(program: AmendableProgram): string {
   return [f.공사 ?? "", f.시도 ?? "", f.시군구 ?? "", site, baseName(f.사업명)].join("|");
 }
 
+/** 단지 칸을 뺀 키 — 단지가 빈 글에 같은 공고의 단지를 빌려 줄 때 쓴다 */
+function nameKey(fields: AmendableProgram["fields"]): string {
+  return [fields.공사 ?? "", fields.시도 ?? "", fields.시군구 ?? "", baseName(fields.사업명)].join("|");
+}
+
+/**
+ * 단지 칸이 빈 글의 단지를 같은 이름의 다른 글에서 채운다.
+ *
+ * 2026-12-06 라이브: `lh-2015122300021075`(원 공고, 단지 있음)와 `lh-2015122300021111`(정정공고, 단지 빈칸)이
+ * 목록·llms.txt에 두 장으로 남았다. 파이프라임도 같은 규칙으로 채우므로 양쪽 키가 같아진다
+ * (pipeline.amendment_groups). 같은 이름의 단지가 둘 이상이면 고르지 않는다.
+ */
+function withSiteFallback<T extends AmendableProgram>(records: T[]): T[] {
+  const sites = new Map<string, Set<string>>();
+  for (const record of records) {
+    const site = baseName((record.fields.단지 || "").trim());
+    if (!site) continue;
+    const key = nameKey(record.fields);
+    const set = sites.get(key) ?? new Set<string>();
+    set.add(site);
+    sites.set(key, set);
+  }
+  return records.map((record) => {
+    if (baseName((record.fields.단지 || "").trim())) return record;
+    const candidates = sites.get(nameKey(record.fields));
+    if (!candidates || candidates.size !== 1) return record;
+    const site = [...candidates][0];
+    return { ...record, fields: { ...record.fields, 단지: site } };
+  });
+}
+
 /**
  * 정정공고를 원 공고 자리로 합친다 — 먼저 나온 글을 남기고, 뒤에 나온 정정 글 수를 센다.
  * 정정 글만 있고 원 공고가 없으면 정정 글을 남긴다(그 글이 지금 유효한 공고다).
  */
-export function collapseAmendments<T extends AmendableProgram>(records: T[]): T[] {
+export function collapseAmendments<T extends AmendableProgram>(input: T[]): T[] {
+  const records = withSiteFallback(input);
   const groups = new Map<string, T[]>();
   for (const record of records) {
     const key = groupKey(record);

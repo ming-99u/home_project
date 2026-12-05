@@ -43,4 +43,24 @@ assert.equal(
 assert.equal(R.calculatorHref({ depositMin: 50_000_000 }), "", "월세가 없으면 계산기로 보내지 않는다");
 assert.equal(R.calculatorHref(null), "");
 
+// ── 글자 금액 → 원 · 공고문 해설(guide.rent) 폴백 ───────────
+assert.equal(R.wonValue("1,944만원"), 19_440_000);
+assert.equal(R.wonValue("1억 3,000만원"), 130_000_000);
+assert.equal(R.wonValue("2,469,000원"), 2_469_000);
+assert.equal(R.wonValue("15만원"), 150_000);
+assert.equal(R.wonValue("공고문 확인"), null);
+
+// 2026-12-06: `lh:2015122300021166` — DB 금액 칸은 비었는데 guide.rent 에만 값이 있었다
+const guide = R.termsFromGuideRent({ deposit: "238만원 ~ 1,700만원", monthly: "20만원 ~ 22만원 (월)" });
+assert.deepEqual(guide, { depositMin: 2_380_000, depositMax: 17_000_000, rentMin: 200_000, rentMax: 220_000 });
+assert.equal(R.rentalLine(guide), "보증금 238만원~1,700만원 · 월 20만원~22만원");
+assert.deepEqual(R.termsFromGuideRent({ deposit: "공고문 확인" }), {}, "금액이 아니면 버린다");
+assert.deepEqual(R.termsFromGuideRent(null), {});
+
+// DB 숫자가 있으면 그 값을 우선한다
+assert.deepEqual(
+  R.mergeTerms({ depositMin: 5_000_000, rentMin: 100_000 }, guide),
+  { depositMin: 5_000_000, depositMax: 17_000_000, rentMin: 100_000, rentMax: 220_000 },
+);
+
 console.log("rental-terms tests passed");

@@ -342,7 +342,14 @@ def _target_text(text: str) -> str:
 
 
 def _complex_name(title: str) -> str:
-    match = re.match(r"^(.{2,30}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", title)
+    """제목 앞머리의 단지·사업 이름 — 상세 공급정보에 단지 칸이 없을 때 쓴다.
+
+    정정공고 표시(`[정정공고]`)를 떼고 본다. 표시가 붙은 제목은 앞 30자 안에 유형 낱말이
+    들어오지 않아 단지가 빈 채로 남았고, 그 탓에 정정판이 원 공고와 다른 묶음으로 갈렸다
+    (2026-12-06: `lh:2015122300021075` 원 공고 + `lh:2015122300021111` 정정공고가 두 장).
+    """
+    base = normalize.amendment_base_name(title)
+    match = re.match(r"^(.{2,40}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", base)
     return normalize.clean(match.group(1)) if match else ""
 
 
