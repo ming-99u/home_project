@@ -239,5 +239,23 @@ class QualificationTableJunkTests(unittest.TestCase):
         self.assertIn("4,542만원", qual.get("vehicle", ""))
 
 
+class DocumentNameTests(unittest.TestCase):
+    """서류 이름을 괄호 안에서 자르지 않는다 (2026-12-06 라이브 16건)."""
+
+    def test_parenthesis_kept(self) -> None:
+        items = refine._doc_items("금융정보 등 (금융·신용·보험정보) 제공 동의서")
+        self.assertEqual(items, ["금융정보 등 (금융·신용·보험정보) 제공 동의서"])
+
+    def test_documents_has_no_truncated_name(self) -> None:
+        text = "제출서류\n금융정보 등 (금융·신용·보험정보) 제공 동의서\n주민등록표등본(전부표기, 상세)\n"
+        docs = refine.documents(text)
+        self.assertIn("금융정보 등 (금융·신용·보험정보) 제공 동의서", docs)
+        self.assertNotIn("보험정보) 제공 동의서", docs)
+
+    def test_table_cells_still_split(self) -> None:
+        items = refine._doc_items("제출서류 | 주민등록등본, 가족관계증명서")
+        self.assertEqual(items, ["주민등록등본", "가족관계증명서"])
+
+
 if __name__ == "__main__":
     unittest.main()
