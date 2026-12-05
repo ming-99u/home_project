@@ -12,7 +12,8 @@
 --   4) 모든 후기 끝에 같은 안내문("금액·기한은 공고문 재확인 권장.")이 붙어 AI 티가 났다.
 --
 -- 하는 일
---   A. home_upsert_program — 'unchanged' 일 때도 분류·지역을 갱신(다음 수집부터 재발 방지)
+--   A0. home_programs.extra 컬럼(001 스키마에는 없다) — 정정판 정보를 남기는 칸
+--   A. home_upsert_program — 'unchanged' 일 때도 분류·지역·첨부 본문·보증금/월세를 갱신(다음 수집부터 재발 방지)
 --   B. 옛 유형 이름 1회 정리
 --   C. 두 번 붙은 정정 표시 1회 정리
 --   D. home_supersede_program RPC — 정정공고로 대체된 원 공고를 내리고 정정판을 가리킨다
@@ -20,6 +21,14 @@
 --
 -- 실행 뒤에는 웹을 다시 배포해야 화면·사이트맵에 반영된다(배포 때 HTML 을 만든다).
 -- 이 파일을 실행하지 않아도 사이트는 그대로 돈다 — B·C·E 는 1회 정리, D 는 파이프라인이 없으면 건너뛴다.
+
+-- ── A0. extra 컬럼 — 001 에는 없어서 006 이 처음 만든다 ─────────────
+-- home_supersede_program 이 '내린 글'에 정정판 slug·이름을 남기는 칸이고,
+-- 상세 페이지(web/app/post/[slug]/page.tsx)가 이 값으로 "정정공고로 대체되었습니다" 를 띄운다.
+-- 이 컬럼이 없으면 함수는 만들 때는 통과하고 실행할 때 'column "extra" does not exist'(42703) 로 실패한다
+-- — 2026-12-05 라이브 수집 로그에서 확인.
+alter table public.home_programs
+  add column if not exists extra jsonb not null default '{}'::jsonb;
 
 -- ── A. upsert — 'unchanged' 에서도 분류·지역 갱신 ─────────────────
 drop function if exists public.home_upsert_program(jsonb);
@@ -50,7 +59,17 @@ begin
              updated_at = coalesce(nullif(payload->>'updated_at', ''), updated_at),
              category   = coalesce(nullif(payload->>'category', ''), category),
              region     = coalesce(nullif(payload->>'region', ''), region),
-             district   = coalesce(nullif(payload->>'district', ''), district)
+             district   = coalesce(nullif(payload->>'district', ''), district),
+             -- 첨부 본문·임대조건도 다시 쓴다. content_hash 는 제목·기간·요약·주소만 보므로
+             -- 저장 상한을 12,000→40,000자로 늘려도(2026-12-05) 이 경로로 빠져 보증금이 계속 비어 있었다.
+             attachments     = case when jsonb_typeof(payload->'attachments') = 'array' then payload->'attachments' else attachments end,
+             attachment_text = coalesce(nullif(payload->>'attachment_text', ''), attachment_text),
+             attachment_meta = case when jsonb_typeof(payload->'attachment_meta') = 'array' then payload->'attachment_meta' else attachment_meta end,
+             attachment_hash = coalesce(nullif(payload->>'attachment_hash', ''), attachment_hash),
+             deposit_min     = coalesce((payload->>'deposit_min')::bigint, deposit_min),
+             deposit_max     = coalesce((payload->>'deposit_max')::bigint, deposit_max),
+             rent_min        = coalesce((payload->>'rent_min')::bigint, rent_min),
+             rent_max        = coalesce((payload->>'rent_max')::bigint, rent_max)
        where id = v_id;
       return 'unchanged';
     end if;
