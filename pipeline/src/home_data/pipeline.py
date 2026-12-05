@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import normalize, refine
+from . import normalize, quality, refine
 from .models import NormalizedProgram
 from .sources import SOURCES, adapter
 from .supabase import Supabase
@@ -140,6 +140,12 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
     row["status"] = "expired" if is_closed_notice(program.apply_end) else "published"
     row["slug"] = slug_for(program.source, program.source_id)
     row["content_html"] = paragraphs_html(program.extra.get("body_text") or program.summary or "")
+    # 첨부 원문 덤프(한 문단 800자↑·목차 점선·쪽 번호·파일명 머리)는 본문으로 올리지 않는다 — 요약으로 되돌린다
+    if quality.body_problems(row["content_html"]):
+        row["content_html"] = paragraphs_html(program.summary or "")
+    # 해설·요약·대상에도 표 행 조각(`|`)이 남지 않게 (표시 가드, 2026-12-05)
+    row["summary"] = quality.clean_text(row.get("summary") or "")
+    row["target"] = quality.clean_text(row.get("target") or "")
     row["provider_name"] = program.provider
     row["managing_agency"] = program.agency
     row["collected_at"] = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")

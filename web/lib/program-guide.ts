@@ -185,7 +185,11 @@ export function recentReviews(reviews: ProgramReview[], now: Date = new Date()):
 
 const str = (v: unknown, max: number): string | undefined => {
   if (typeof v !== "string") return undefined;
-  const t = plainText(v);
+  // 공고문 표 한 행이 글자로 붙어 온 경우(`… 이하이고 | 북한이탈주민등록확인서 | X | 시·군·구청`)는
+  // 첫 칸(문장)만 쓴다 — 옛 해설이 DB에 남아 있어도 화면에 표 조각이 보이지 않게(2026-12-05).
+  const first = v.includes("|") ? v.split("|")[0].trim() : v;
+  if (v.includes("|") && first.length < 8) return undefined; // 표 머리만 남은 조각
+  const t = plainText(first);
   return t ? t.slice(0, max) : undefined;
 };
 

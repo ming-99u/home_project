@@ -22,7 +22,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from . import normalize
+from . import normalize, quality
 from . import units as unit_tables
 from .models import NormalizedProgram
 
@@ -501,12 +501,15 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
         "forms": forms(program),
         "checklist_mode": "all",
     }
+    # 표 행 조각(`… 이하이고 | 북한이탈주민등록확인서 | X | 시·군·구청`)이 해설 값에 섞이지 않게
+    # 모든 문자열을 표 칸 경계에서 자른다 — 2026-12-05 37건 점검(12건 혼입)
+    guide = quality.clean_guide(guide)
     guide = {k: v for k, v in guide.items() if v not in ({}, [], None, "")}
     if isinstance(guide.get("quick"), dict) and len(guide["quick"]) < 3:
         guide.pop("quick", None)
     return {
         "guide": guide,
-        "pitfalls": pitfalls(text),
+        "pitfalls": quality.clean_guide(pitfalls(text)),
         "checklist_docs": guide.get("documents", []),
     }
 
