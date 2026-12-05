@@ -107,6 +107,34 @@ export function convertRent(input: ConversionInput): ConversionResult {
  * maxMonthlyCut(월세 인하액)을 넣어 "약 15만원"처럼 월세가 보증금으로 나왔다(2026-12-02 수정).
  * 이율이 0이거나 월세가 0이면 계산할 수 없으므로 null.
  */
+/** 전환 방향별 기준 이율 — 공고(GH 2026)는 보증금 → 월세 3.5%, 월세 → 보증금 7% 로 다르다. */
+export interface ConversionRateRules {
+  defaultRateToMonthly: number;
+  defaultRateToDeposit: number;
+}
+
+/**
+ * 그 방향의 기준 이율 — 방향을 바꾸면 이 값으로 이율 칸을 맞춘다.
+ * 한 칸(3.5%)을 두 방향에 같이 쓰면 "월 15만원 없애려면 5,143만원"(3.5%)과
+ * 안내문 "2,571만원"(7%)이 같은 화면에서 두 배 차이로 보인다(2026-12-05).
+ */
+export function defaultRateFor(mode: ConversionMode, rules: ConversionRateRules): number {
+  return mode === "toMonthly" ? rules.defaultRateToMonthly : rules.defaultRateToDeposit;
+}
+
+/**
+ * "월세를 0으로" 계산에 쓸 이율 — 이 계산은 월세 → 보증금 방향이다.
+ * 보증금 → 월세 모드에서는 입력 칸이 그 방향 이율이라, 월세 → 보증금 기준값(7%)을 쓴다.
+ */
+export function depositRateFor(
+  mode: ConversionMode,
+  inputRate: number,
+  rules: ConversionRateRules,
+): number {
+  if (mode === "toDeposit") return inputRate > 0 ? inputRate : rules.defaultRateToDeposit;
+  return rules.defaultRateToDeposit;
+}
+
 export function depositToRemoveRent(monthly: number, rate: number): number | null {
   const m = Math.max(0, Math.round(monthly || 0));
   const r = Math.max(0, Number(rate) || 0);

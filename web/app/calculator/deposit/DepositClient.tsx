@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { Card } from "@astryxdesign/core/Card";
@@ -9,7 +9,7 @@ import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Badge } from "@astryxdesign/core/Badge";
 import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
-import { convertRent, formatKrw, depositToRemoveRent, type ConversionMode } from "@/lib/rental-calc";
+import { convertRent, defaultRateFor, depositRateFor, depositToRemoveRent, formatKrw, type ConversionMode } from "@/lib/rental-calc";
 import type { DepositRules } from "@/lib/calc-rules";
 import type { DepositInitial } from "@/lib/calc-params";
 import type { ProgramRecord } from "@/lib/db";
@@ -36,9 +36,15 @@ export default function DepositClient({
   const [deposit, setDeposit] = useState(initial.deposit ?? "190,000,000");
   const [monthly, setMonthly] = useState(initial.monthly ?? "150,000");
   const [move, setMove] = useState(initial.move ?? "10,000,000");
-  const [rate, setRate] = useState(initial.rate ?? String(rules.defaultRateToMonthly));
-  const [limit, setLimit] = useState(initial.limit ?? "");
+  // 전환 방향마다 기준 이율이 다르다 — 보증금 → 월세 3.5%, 월세 → 보증금 7%(GH 2026 공고).
+  // 예전에는 한 칸(기본 3.5%)을 두 방향에 같이 써서 "월 15만원을 없애려면 5,143만원"(3.5%)과
+  // 아래 안내의 "2,571만원"(7%)이 같은 화면에서 두 배 차이로 보였다(2026-12-05).
+
   const [mode, setMode] = useState<ConversionMode>(initial.mode ?? "toMonthly");
+  const [rate, setRate] = useState(initial.rate ?? String(defaultRateFor(initial.mode ?? "toMonthly", rules)));
+  // 사용자가 이율을 직접 넣었으면 방향을 바꿔도 그 값을 지킨다. 아니면 그 방향의 기준 이율로 바꾼다.
+  const rateEdited = useRef(Boolean(initial.rate));
+  const [limit, setLimit] = useState(initial.limit ?? "");
   // 결과 아래에 보여 줄 공고의 유형 — 주소의 cat 으로도 고를 수 있다
   const [category, setCategory] = useState(initial.category ?? "");
 
@@ -57,8 +63,10 @@ export default function DepositClient({
 
   const depositNum = toNum(deposit);
   const monthlyNum = toNum(monthly);
-  // 월세를 0으로 만드는 데 필요한 보증금 — 월세 인하액(maxMonthlyCut)이 아니다
-  const zeroRentDeposit = depositToRemoveRent(monthlyNum, parseFloat(rate.replace(",", ".")) || 0);
+  // 월세를 0으로 만드는 데 필요한 보증금 — 월세 인하액(maxMonthlyCut)이 아니다.
+  // 이 계산은 **월세 → 보증금** 방향이라 그 방향의 이율을 쓴다(입력 칸이 보증금 → 월세일 때는 7%).
+  const depositRate = depositRateFor(mode, parseFloat(rate.replace(",", ".")) || 0, rules);
+  const zeroRentDeposit = depositToRemoveRent(monthlyNum, depositRate);
   const valid = depositNum > 0 && monthlyNum >= 0 && toNum(move) > 0 && (parseFloat(rate.replace(",", ".")) || 0) > 0;
 
   const savingNow = result.yearlySaving > 0;
@@ -77,7 +85,11 @@ export default function DepositClient({
           layout="fill"
           size="lg"
           value={mode}
-          onChange={(key) => setMode(key as ConversionMode)}
+          onChange={(key) => {
+            const next = key as ConversionMode;
+            setMode(next);
+            if (!rateEdited.current) setRate(String(defaultRateFor(next, rules)));
+          }}
         >
           <SegmentedControlItem value="toMonthly" label="보증금 올리고 월세 낮추기" />
           <SegmentedControlItem value="toDeposit" label="월세 낮추고 보증금 올리기" />
@@ -107,7 +119,10 @@ export default function DepositClient({
           <TextInput
             label="전환이율 (연 %)"
             value={rate}
-            onChange={setRate}
+            onChange={(value: string) => {
+              rateEdited.current = true;
+              setRate(value);
+            }}
             inputMode="decimal"
             description={rules.note}
           />
@@ -121,7 +136,10 @@ export default function DepositClient({
                     variant="ghost"
                     size="sm"
                     label={`${preset.label} ${value}%`}
-                    onClick={() => setRate(String(value))}
+                    onClick={() => {
+                      rateEdited.current = true;
+                      setRate(String(value));
+                    }}
                   />
                 );
               })}
@@ -175,8 +193,9 @@ export default function DepositClient({
           {result.invalid && <Banner status="warning" title="참고" description={result.invalid} className="mt-3" />}
           {zeroRentDeposit !== null && (
             <Text as="p" size="sm" color="secondary" className="mt-3">
-              지금 월세 {formatKrw(monthlyNum)}을 없애려면 보증금을 약 {formatKrw(zeroRentDeposit)}까지 올려야 해요(같은 이율 기준).
-              실제 전환 가능 금액은 공고문의 한도와 공사 기준을 따릅니다.
+              지금 월세 {formatKrw(monthlyNum)}을 없애려면 보증금을 약 {formatKrw(zeroRentDeposit)}까지
+              올려야 해요(월세 → 보증금 전환 이율 {depositRate}% 기준). 실제 전환 가능 금액은 공고문의
+              한도와 공사 기준을 따릅니다.
             </Text>
           )}
         </Card>

@@ -84,3 +84,21 @@ const full = parseGuide({
 });
 assert.equal(full.quick.amount, '월 20만 원');
 assert.equal(full.forms.length, 1);
+
+// ── 공고문 표 행 조각(`|`) — 옛 해설이 남아 있어도 첫 칸(문장)만 보여 준다 (2026-12-05)
+const tabled = parseGuide({
+  quick: {
+    who: '무주택세대주이며 소득이 기준 이하인 분 | 북한이탈주민등록확인서 | X | 시·군·구청',
+    amount: '보증금 1,944만원~3,194만원',
+    when: '상시',
+  },
+  qualification: {
+    income: '전년도 도시근로자 월평균소득의 70% 이하인 자 | 북한이탈주민등록확인서 | X',
+    asset: '총자산 2억 5,100만원 이하',
+  },
+  checklist: ['소득 70% 이하인가요?', '확인서 | X | 시·군·구청'],
+});
+assert.equal(tabled.quick.who, '무주택세대주이며 소득이 기준 이하인 분');
+assert.equal(tabled.qualification.income, '전년도 도시근로자 월평균소득의 70% 이하인 자');
+assert.deepEqual(tabled.checklist, ['소득 70% 이하인가요?']);
+console.log('guide table-row checks passed');

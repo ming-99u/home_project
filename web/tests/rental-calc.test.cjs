@@ -90,5 +90,18 @@ assert.equal(calc.depositToRemoveRent(150_000, 0), null);
 // 예전 버그: 월세 인하액(15만원)이 보증금처럼 나오지 않는지
 assert.notEqual(calc.depositToRemoveRent(150_000, 3.5), 150_000);
 
+// ── 방향별 기준 이율 (2026-12-05 이율 모순 수정) ──
+// 한 화면에 "5,143만원"(입력 3.5%)과 "2,571만원"(안내 7%)이 같이 보이던 문제.
+const rules = { defaultRateToMonthly: 3.5, defaultRateToDeposit: 7 };
+assert.equal(calc.defaultRateFor('toMonthly', rules), 3.5);
+assert.equal(calc.defaultRateFor('toDeposit', rules), 7);
+// 보증금 → 월세 화면(input 3.5%)에서 "월세를 없애려면"은 월세 → 보증금 이율(7%)로 계산한다
+assert.equal(calc.depositRateFor('toMonthly', 3.5, rules), 7);
+assert.equal(calc.depositToRemoveRent(150_000, calc.depositRateFor('toMonthly', 3.5, rules)), 25_710_000);
+// 월세 → 보증금 화면에서는 입력한 이율을 그대로 쓴다
+assert.equal(calc.depositRateFor('toDeposit', 7, rules), 7);
+assert.equal(calc.depositRateFor('toDeposit', 5.5, rules), 5.5);
+assert.equal(calc.depositRateFor('toDeposit', 0, rules), 7, '빈 이율은 기준값');
+
 console.log('rental-calc checks passed');
 
