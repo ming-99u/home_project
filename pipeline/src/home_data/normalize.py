@@ -53,6 +53,65 @@ CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
 # 같은 점수일 때 더 구체적인 유형을 먼저 (예: "행복주택 매입임대" → 행복주택)
 PRIORITY = ("신혼희망타운", "행복주택", "국민임대", "영구임대", "장기전세·안심주택", "매입·전세임대")
 
+# ── 정정·재공고 표시 ──────────────────────────────────────────
+# LH·SH 는 같은 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다(원 공고는 그대로 남는다).
+# 제목 표시를 떼고 같은 공고인지 비교하고(amendment_key), 표시가 두 번 붙은 제목은 한 번으로 줄인다
+# (2026-12-05: `(정정공고)(정정공고)대전광역시 유성구…` — 같은 표시가 두 번 붙어 화면·llms.txt에 나왔다).
+AMENDMENT_MARK = re.compile(r"[\[\(]\s*(?:정정|재공고|변경)\s*(?:공고)?\s*[\]\)]|(?:정정|변경)\s*공고|재공고")
+
+
+def is_amendment(name: object) -> bool:
+    """제목이 정정·재공고·변경공고인지."""
+    return bool(AMENDMENT_MARK.search(clean(name)))
+
+
+def amendment_base_name(name: object) -> str:
+    """제목에서 정정·재공고 표시를 뗀 기본 이름 — 같은 공고를 묶는 기준."""
+    return clean(AMENDMENT_MARK.sub(" ", clean(name)))
+
+
+def normalized_title(name: object) -> str:
+    """정정 표시가 두 번 이상 붙은 제목을 한 번으로 줄인다.
+
+    `(정정공고)(정정공고)대전광역시 유성구 국민임대…` → `(정정공고)대전광역시 유성구 국민임대…`
+    첫 표시는 그대로 두고 뒤에 이어진 표시만 지운다(공고 이름 자체는 건드리지 않는다).
+    """
+    text = clean(name)
+    marks = list(AMENDMENT_MARK.finditer(text))
+    if len(marks) < 2 or marks[0].start() != 0:
+        return text
+    first = marks[0]
+    # 첫 표시 뒤에 다른 글자가 나오기 전까지 이어진 표시는 모두 지운다
+    end = first.end()
+    while end < len(text):
+        nxt = AMENDMENT_MARK.match(text, end)
+        if not nxt:
+            break
+        end = nxt.end()
+    rest = AMENDMENT_MARK.sub("", text[end:]).lstrip()
+    return clean(first.group(0) + rest)
+
+
+def amendment_key(
+    name: object,
+    region: object = "",
+    district: object = "",
+    complex_name: object = "",
+    source: object = "",
+) -> tuple[str, str, str, str, str]:
+    """같은 공고 묶음 키 — 공사·시도·시군구·단지(표시 제거)·기본 이름이 모두 같으면 같은 공고의 정정판이다.
+
+    공사(source)를 꼭 넣는다: LH·SH·GH 는 서로 다른 접수처·공고 번호를 쓰므로, 제목이 같아도
+    한 공사의 정정공고가 다른 공사의 공고를 내리면 안 된다.
+    """
+    return (
+        clean(source),
+        clean(region),
+        clean(district),
+        amendment_base_name(complex_name),
+        amendment_base_name(name),
+    )
+
 _WS = re.compile(r"[\s\u00a0]+")
 _TAGS = re.compile(r"<[^>]+>")
 # 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은
@@ -457,15 +516,50 @@ def unique(items: Iterable[str]) -> list[str]:
 # 표를 그대로 읽지 않으면 "100만원 단위" 같은 문장의 숫자를 보증금으로 잘못 집는다.
 _NUM = re.compile(r"\d[\d,]{2,}")
 
+# 표 머리글의 단위 표기 — 영구임대는 보증금이 몇백만원이라 크기만으로는 원/천원을 가릴 수 없다.
+#   속초청초1(2026-12-05): "임대보증금(원)" 아래 `2,520,000 | 126,000 | 2,394,000 | 50,160` 인데,
+#   크기 규칙(5백만원 이상 = 원)이 이 값을 천원으로 오해해 표를 통째로 버려 보증금 칸이 비었다.
+_UNIT_WON = re.compile(r"임대\s*보증금[^\n]{0,12}?[\(\[]\s*원\s*[\)\]]")
+_UNIT_CHEON = re.compile(r"임대\s*보증금[^\n]{0,12}?[\(\[]\s*천\s*원\s*[\)\]]")
 
-def _numbers(text: str) -> list[int]:
-    out: list[int] = []
+
+def deposit_unit(text: str, pos: int, *, window: int = 3000) -> int | None:
+    """pos 앞쪽에서 가장 가까운 '임대보증금(원)'·'임대보증금(천원)' 머리글의 단위 — 없으면 None."""
+    head = text[max(0, pos - window): pos]
+    won = [match.start() for match in _UNIT_WON.finditer(head)]
+    cheon = [match.start() for match in _UNIT_CHEON.finditer(head)]
+    last_won = won[-1] if won else -1
+    last_cheon = cheon[-1] if cheon else -1
+    if last_won < 0 and last_cheon < 0:
+        return None
+    return 1 if last_won > last_cheon else 1000
+
+
+def _deposit_value(value: int, unit: int | None) -> int | None:
+    """보증금 칸 숫자 → 원. 머리글 단위를 먼저 따르고, 맞지 않으면 크기로 판단한다(예전 규칙 그대로)."""
+    if unit == 1 and 100_000 <= value <= 900_000_000:
+        return value
+    if unit == 1000 and 5_000 <= value <= 400_000:
+        return value * 1_000
+    if 5_000 <= value <= 400_000:
+        return value * 1_000
+    if 5_000_000 <= value <= 900_000_000:
+        return value
+    return None
+
+
+def _number_spans(text: str) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
     for match in _NUM.finditer(text):
         try:
-            out.append(int(match.group(0).replace(",", "")))
+            out.append((match.start(), int(match.group(0).replace(",", ""))))
         except ValueError:
             continue
     return out
+
+
+def _numbers(text: str) -> list[int]:
+    return [value for _, value in _number_spans(text)]
 
 
 def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
@@ -474,20 +568,17 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     네 칸이 산술적으로 맞는 줄만 쓴다(계약금+잔금≈보증금, 월임대료는 원 단위 범위) —
     표가 두 칸씩 겹쳐 인쇄된 공고에서도 엉뚱한 숫자를 집지 않게.
     """
-    values = _numbers(text)
+    values = _number_spans(text)
     deposits: list[int] = []
     rents: list[int] = []
     for i in range(len(values) - 3):
-        n1, n2, n3, n4 = values[i : i + 4]
+        pos, n1 = values[i]
+        n2, n3, n4 = values[i + 1][1], values[i + 2][1], values[i + 3][1]
         # 공고마다 단위가 다르다 — 어떤 곳은 천원(85,680), 어떤 곳은 원(15,762,000)
-        if 5_000 <= n1 <= 400_000:
-            deposit = n1 * 1_000
-            tolerance = max(3, n1 * 0.02)
-        elif 5_000_000 <= n1 <= 900_000_000:
-            deposit = n1
-            tolerance = max(1_000, n1 * 0.02)
-        else:
+        deposit = _deposit_value(n1, deposit_unit(text, pos))
+        if deposit is None:
             continue
+        tolerance = max(3, n1 * 0.02)
         if not (0 < n2 < n1 and 0 < n3 < n1):
             continue
         if abs((n2 + n3) - n1) > tolerance:   # 계약금+잔금 = 보증금

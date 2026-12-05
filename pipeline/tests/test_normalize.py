@@ -219,5 +219,78 @@ class NonResidentialTest(unittest.TestCase):
         self.assertFalse(normalize.is_non_residential("2026년 하반기 공고", "입주자 모집 일정을 안내합니다"))
 
 
+class MoneyTableUnitTests(unittest.TestCase):
+    """임대조건 표의 단위 — 영구임대처럼 보증금이 몇백만원인 표도 읽는다 (2026-12-05)."""
+
+    # 속초청초1 영구임대 공고문(2026-12-05 확인)의 표 모양 그대로
+    WON_TABLE = (
+        "■ 임대조건\n"
+        "공급형별(㎡) | 가군 (생계·의료급여수급자 등) |  |  |  | 나군 (일반 등)\n"
+        " | 임대보증금(원) |  |  | 월 임대료(원) | 임대보증금(원) |  |  | 월 임대료(원)\n"
+        " | 계 | 계약금(계약 시) | 잔금(입주 시) |  | 계 | 계약금(계약 시) | 잔금(입주 시)\n"
+        "39.16 | 2,520,000 | 126,000 | 2,394,000 | 50,160 | 3,522,000 | 176,100 | 3,345,900 | 78,340\n"
+        "44.49 | 2,993,000 | 149,650 | 2,843,350 | 59,860 | 4,183,000 | 209,150 | 3,973,850 | 93,050\n"
+    )
+
+    # 매입임대 공고문은 보증금을 천원 단위로 적는다: 85,680천원 = 85,680,000원
+    CHEON_TABLE = (
+        "임대보증금(천원) | 계 | 계약금 | 잔금 | 월임대료(원)\n"
+        "85,680 | 8,568 | 77,112 | 246,000\n"
+    )
+
+    def test_won_header_reads_small_deposit(self):
+        deposit, rent = normalize.money_table(self.WON_TABLE)
+        self.assertEqual(deposit, (2_520_000, 4_183_000))
+        self.assertEqual(rent, (50_160, 93_050))
+
+    def test_cheon_header_unchanged(self):
+        deposit, rent = normalize.money_table(self.CHEON_TABLE)
+        self.assertEqual(deposit, (85_680_000, 85_680_000))
+        self.assertEqual(rent, (246_000, 246_000))
+
+    def test_won_marker_does_not_break_thousand_table(self):
+        """머리글이 (원)인데 표는 천원으로 적힌 공고 — 예전 크기 규칙으로 되돌아가 읽는다."""
+        text = "임대보증금(원)\n85,680 | 8,568 | 77,112 | 246,000\n"
+        deposit, rent = normalize.money_table(text)
+        self.assertEqual(deposit, (85_680_000, 85_680_000))
+
+    def test_no_marker_uses_magnitude(self):
+        text = "39.16 | 2,520,000 | 126,000 | 2,394,000 | 50,160\n"
+        # 단위 표기가 없으면 크기 규칙(5백만원 이상 = 원)을 따른다 — 작은 값은 천원으로 읽히지 않는다
+        self.assertEqual(normalize.money_table(text), ((None, None), (None, None)))
+
+
+class AmendmentTests(unittest.TestCase):
+    """정정·재공고 표시 — 제목 정리와 같은 공고 묶기 (2026-12-05)."""
+
+    def test_double_mark_collapses_to_one(self):
+        # 라이브에 실제로 나간 제목: (정정공고)(정정공고)대전광역시 유성구 국민임대 …
+        self.assertEqual(
+            normalize.normalized_title("(정정공고)(정정공고)대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)"),
+            "(정정공고)대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)",
+        )
+        self.assertEqual(
+            normalize.normalized_title("[정정공고][정정공고] 수원시지역 호매실21단지"),
+            "[정정공고]수원시지역 호매실21단지",
+        )
+
+    def test_single_mark_and_plain_title_unchanged(self):
+        self.assertEqual(normalize.normalized_title("[정정공고]대전 유성타워"), "[정정공고]대전 유성타워")
+        self.assertEqual(normalize.normalized_title("안양냉천 경기행복주택 입주자 모집 공고"), "안양냉천 경기행복주택 입주자 모집 공고")
+
+    def test_group_key_ignores_mark_in_name_and_complex(self):
+        base = normalize.amendment_key("대전 유성타워 국민임대", "대전", "", "대전 유성타워 국민임대")
+        amend = normalize.amendment_key("[정정공고]대전 유성타워 국민임대", "대전", "", "[정정공고]대전 유성타워 국민임대")
+        self.assertEqual(base, amend)
+        other = normalize.amendment_key("대전 유성구 국민임대", "대전", "", "대전 유성구 국민임대")
+        self.assertNotEqual(base, other, "이름이 다른 공고는 다른 묶음이어야 한다")
+
+    def test_is_amendment(self):
+        self.assertTrue(normalize.is_amendment("[정정공고]수원 호매실21"))
+        self.assertTrue(normalize.is_amendment("(정정공고)대전 유성구"))
+        self.assertTrue(normalize.is_amendment("2026년 3차 매입임대 재공고"))
+        self.assertFalse(normalize.is_amendment("안양냉천 경기행복주택 입주자 모집 공고"))
+
+
 if __name__ == "__main__":
     unittest.main()

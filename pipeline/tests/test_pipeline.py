@@ -323,5 +323,93 @@ class RetiredListTest(unittest.TestCase):
 
 
 
+class AmendmentSupersedeTests(unittest.TestCase):
+    """정정공고가 공개 중이면 원 공고를 내린다 (2026-12-05)."""
+
+    ROWS = [
+        {
+            "id": "lh:2015122300021075",
+            "slug": "lh-2015122300021075",
+            "name": "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대 입주자격완화",
+            "source": "lh",
+            "region": "대전",
+            "district": "",
+            "complex_name": "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대",
+            "posted_at": "2026-11-16",
+        },
+        {
+            "id": "lh:2015122300021111",
+            "slug": "lh-2015122300021111",
+            "name": "[정정공고]대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대 입주자격완화",
+            "source": "lh",
+            "region": "대전",
+            "district": "",
+            "complex_name": "[정정공고]대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대",
+            "posted_at": "2026-11-20",
+        },
+        {
+            "id": "gh:844",
+            "slug": "gh-844",
+            "name": "안양냉천 경기행복주택 입주자 모집 공고",
+            "source": "gh",
+            "region": "경기",
+            "district": "안양시",
+            "complex_name": "안양냉천 행복주택",
+            "posted_at": "2026-12-01",
+        },
+    ]
+
+    def test_original_retired_with_pointer(self):
+        from home_data import pipeline
+
+        calls: list[tuple[list[str], str, str]] = []
+
+        class FakeDb:
+            def supersede_program(self, ids, by_slug, by_name):
+                calls.append((ids, by_slug, by_name))
+                return len(ids)
+
+        retired = pipeline.supersede_amendments(self.ROWS, FakeDb())
+        self.assertEqual(retired, ["lh:2015122300021075"])
+        self.assertEqual(calls[0][0], ["lh:2015122300021075"])
+        self.assertEqual(calls[0][1], "lh-2015122300021111")
+
+    def test_other_agency_not_grouped(self):
+        """다른 공사의 같은 제목 정정공고가 원 공고를 내리면 안 된다."""
+        from home_data import pipeline
+
+        class FakeDb:
+            def supersede_program(self, ids, by_slug, by_name):  # pragma: no cover - 불리면 안 된다
+                raise AssertionError("공사가 다르면 같은 공고가 아니다")
+
+        rows = [
+            {**self.ROWS[0], "id": "lh:1", "source": "lh"},
+            {**self.ROWS[1], "id": "sh:1", "source": "sh", "region": "대전"},
+        ]
+        self.assertEqual(pipeline.supersede_amendments(rows, FakeDb()), [])
+
+    def test_no_amendment_nothing_retired(self):
+        from home_data import pipeline
+
+        class FakeDb:
+            def supersede_program(self, ids, by_slug, by_name):  # pragma: no cover - 불리면 안 된다
+                raise AssertionError("정정공고가 없으면 부르지 않는다")
+
+        self.assertEqual(pipeline.supersede_amendments([self.ROWS[2]], FakeDb()), [])
+
+    def test_upsert_payload_normalizes_category_and_name(self):
+        from home_data import pipeline
+
+        payload = pipeline.upsert_payload(
+            {
+                "id": "lh:1",
+                "name": "(정정공고)(정정공고)대전광역시 유성구 국민임대",
+                "category": "통합공공임대",
+            }
+        )
+        self.assertEqual(payload["category"], "국민임대")
+        self.assertEqual(payload["name"], "(정정공고)대전광역시 유성구 국민임대")
+
+
 if __name__ == "__main__":
     unittest.main()

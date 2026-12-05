@@ -2,6 +2,7 @@ import { fetchProgramStats, listProgramsForLlms } from "@/lib/db";
 import { CATEGORY_PAGES, SITE_DESCRIPTION, SITE_NAME, SITE_URL, SIDO_LIST, plainText } from "@/lib/site";
 import { isThinListing } from "@/lib/ad-policy";
 import { normalizeSido } from "@/lib/regions";
+import { applyWindow, rentalLine } from "@/lib/rental-terms";
 
 // AI 검색(ChatGPT·Claude·Perplexity 등)이 사이트 구조를 빠르게 파악하도록 하는 안내문 (llmstxt.org 형식)
 export const revalidate = false; // 배포 때 만든 안내문을 그대로 (시간 갱신 없음 — docs/isr-cache.md)
@@ -82,9 +83,20 @@ export async function GET() {
     "",
     ...programs.map((p) => {
       const where = p.region && p.region !== "전국" ? p.region : "전국";
-      const desc = plainText(p.summary) || `${p.category ?? ""} 공고`;
+      // 2026-12-05: 각 줄을 "유형 · 보증금 · 월세 · 접수기간" 으로 — 예전엔 공고문 첫 문장(상투 안내문)이 붙어
+      //   에이전트가 인용할 숫자가 없었다(`‘19.9.27일 이후 중복선정이 되지 않으며 …`).
+      const terms = rentalLine({
+        depositMin: p.deposit_min,
+        depositMax: p.deposit_max,
+        rentMin: p.rent_min,
+        rentMax: p.rent_max,
+      });
+      const window = applyWindow(p.apply_start, p.apply_end);
+      const kind = p.category ?? "";
+      const facts = [where, kind, terms || p.amount || "", window ? `접수 ${window}` : ""].filter(Boolean);
       const name = p.name.replace(/\[/g, "(").replace(/\]/g, ")");
-      return `- [${name}](${SITE_URL}/post/${encodeURIComponent(p.slug)}): ${where} · ${desc}`;
+      const desc = facts.length ? facts.join(" · ") : plainText(p.summary) || "공공임대 공고";
+      return `- [${name}](${SITE_URL}/post/${encodeURIComponent(p.slug)}): ${desc}`;
     }),
     "",
     `사이트맵: ${SITE_URL}/sitemap.xml`,

@@ -168,6 +168,15 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
                 print(f"  내림 {gone}건 — {retire_path.name} 목록")
             except SupabaseError as error:
                 print(f"  내림 목록 반영 건너뜀 — {error}", file=sys.stderr)
+    if not args.dry_run and db is not None and not args.no_supersede:
+        # 정정공고가 공개 중이면 같은 공고의 옛 글을 내린다 — 두 페이지로 남지 않게(2026-12-05)
+        try:
+            candidates = db.amendment_candidates()
+            retired_by_amendment = set(pipeline.supersede_amendments(candidates, db, log=print))
+            if retired_by_amendment:
+                applied[:] = [row for row in applied if str(row.get("id")) not in retired_by_amendment]
+        except SupabaseError as error:
+            print(f"  정정공고 승계 건너뜀 — {error}", file=sys.stderr)
     if not args.dry_run and not args.no_rules:
         # 계산기 기준값도 함께 맞춘다 — 웹은 이 표를 읽으므로, 파일(web/data/calc-rules.json)만 고쳐도
         # 다음 수집에서 DB 에 들어가 배포 없이 화면에 반영된다. 표가 없으면(004 전) 그 줄만 건너뛴다.
@@ -264,6 +273,9 @@ def cmd_reviews(args: argparse.Namespace) -> int:
             made += 1
         print(f"  → 후보 {found['searched']}건 중 {made}건 각색", flush=True)
 
+    items, duplicates = reviews.dedupe_tips(items)
+    for dropped in duplicates:
+        skipped.append({"url": "", "reason": f"중복 제외({dropped['reason']}) — {dropped['headline']}"})
     _write(
         Path(args.out),
         {
@@ -318,8 +330,9 @@ def cmd_reviews_rewrite(args: argparse.Namespace) -> int:
         }
         items.append(payload)
 
+    items, duplicates = reviews.dedupe_tips(items)
     _write(Path(args.out), {"version": 1, "count": len(items), "rejected": rejected, "items": items})
-    print(f"{len(items)}건 → {args.out} (검증 제외 {rejected}건)")
+    print(f"{len(items)}건 → {args.out} (검증 제외 {rejected}건 · 중복 제외 {len(duplicates)}건)")
     return 0
 
 
@@ -328,6 +341,9 @@ def cmd_reviews_apply(args: argparse.Namespace) -> int:
     data = json.loads(Path(args.input).read_text(encoding="utf-8"))
     rows = data.get("items") if isinstance(data, dict) else data
     rows = [row for row in (rows or []) if isinstance(row, dict)]
+    rows, duplicates = reviews.dedupe_tips(rows)
+    if duplicates:
+        print(f"  중복 제외 {len(duplicates)}건 — {' · '.join(d['headline'] for d in duplicates[:3])}")
     counts = {"inserted": 0, "updated": 0, "unchanged": 0, "rejected": 0, "errors": 0}
     db = None if args.dry_run else Supabase.from_env()
     if db is None and not args.dry_run:
@@ -404,6 +420,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="오늘(KST) 새로 공개할 최대 건수 — 0 이면 제한 없음 (기본 30). 기존 글 갱신은 제한 없음",
     )
     apply.add_argument("--no-close", action="store_true", help="마감일 지난 글 내리기를 건너뛴다")
+    apply.add_argument("--no-supersede", action="store_true", help="정정공고로 대체된 원 공고 내리기를 건너뛴다")
     apply.add_argument("--no-rules", action="store_true", help="계산기 기준값(home_calc_rules) 반영을 건너뛴다")
     apply.add_argument("--no-indexnow", action="store_true", help="검색엔진(IndexNow) 알림을 건너뛴다")
     apply.add_argument(

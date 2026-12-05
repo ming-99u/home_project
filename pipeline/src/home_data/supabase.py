@@ -3,6 +3,7 @@
   * POST /rest/v1/rpc/home_upsert_program   — 수집 결과 멱등 적재(하루 신규 상한 포함)
   * POST /rest/v1/rpc/home_apply_refined    — 2차 가공 결과 반영(refined_at 갱신)
   * POST /rest/v1/rpc/home_close_expired    — 마감일 지난 글 내리기
+  * POST /rest/v1/rpc/home_supersede_program — 정정공고가 있으면 원 공고 내리기(006)
   * GET  /rest/v1/home_refine_queue         — 가공 대기열
 
 키는 환경변수(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)로만 받고, 오류 메시지에도 넣지 않는다.
@@ -131,6 +132,24 @@ class Supabase:
         result = self._request("POST", "rpc/home_upsert_review", {"payload": payload})
         return result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)
 
+    def supersede_program(self, ids: list[str], by_slug: str, by_name: str) -> int:
+        """정정공고로 대체된 글을 내린다 — status='expired' + extra.superseded_by(006).
+
+        상세 페이지가 '정정공고로 대체되었습니다'와 함께 정정판으로 보내도록 slug·이름을 남긴다.
+        내려간 건수를 돌려준다. 006 SQL 을 실행하지 않은 DB 라면 SupabaseError 가 난다.
+        """
+        if not ids:
+            return 0
+        result = self._request(
+            "POST",
+            "rpc/home_supersede_program",
+            {"p_ids": [str(i) for i in ids], "p_by_slug": by_slug or "", "p_by_name": by_name or ""},
+        )
+        try:
+            return int(result) if result is not None else 0
+        except (TypeError, ValueError):
+            return 0
+
     def log_run(self, row: dict[str, Any]) -> None:
         try:
             self._request("POST", "home_collect_runs", row, prefer="return=minimal")
@@ -172,6 +191,19 @@ class Supabase:
         )
 
     # ── 읽기 ──────────────────────────────────────────────
+    def amendment_candidates(self, limit: int = 400) -> list[dict[str, Any]]:
+        """정정공고 승계 판단에 필요한 칸만 — 공개 중(published·draft)인 글."""
+        query = urllib.parse.urlencode(
+            {
+                "select": "id,slug,name,source,region,district,complex_name,status,posted_at,collected_at,source_id",
+                "status": "in.(published,draft)",
+                "order": "posted_at.desc.nullslast",
+                "limit": str(max(1, limit)),
+            }
+        )
+        rows = self._request("GET", f"home_programs?{query}")
+        return rows if isinstance(rows, list) else []
+
     def pending(self, limit: int = 50) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode({"select": "*", "limit": str(max(1, limit))})
         rows = self._request("GET", f"home_refine_queue?{query}")

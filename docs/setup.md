@@ -24,6 +24,9 @@ Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여
 2. `pipeline/sql/002_community.sql`
 3. `pipeline/sql/004_calc_rules.sql` — 계산기 기준값 표(없어도 사이트는 기본값으로 뜬다). 넣은 뒤 `python -m home_data rules` 로 값을 채웁니다 → `docs/calc-rules.md`
 4. `pipeline/sql/005_program_reviews.sql` — 청약·입주 현장 후기 표(없어도 사이트는 빈 칸으로 뜬다). 넣은 뒤 파이프라인의 `reviews-apply` 가 채웁니다
+5. `pipeline/sql/006_home_amendments.sql` — 정정공고가 오면 원 공고를 목록에서 내리는 함수(`home_supersede_program`)와,
+   옛 유형 이름·두 번 붙은 정정 표시·후기 고정 문구의 1회 정리. 넣은 뒤 다음 수집·배포부터 반영됩니다
+   (없어도 사이트는 그대로 돌고, 파이프라인의 정정공고 승계만 건너뜁니다)
 
 만든 뒤 **Project Settings → API** 에서 세 값을 확인합니다.
 

@@ -23,6 +23,13 @@ class FakeDb:
     def calc_rule(self, slug: str):
         return self.existing.get(slug)
 
+    # 정정공고 승계(2026-12-05) — 이 테스트는 기준값만 본다: 승계할 후보가 없다
+    def amendment_candidates(self):
+        return []
+
+    def supersede_program(self, ids, by_slug, by_name):
+        return 0
+
     def upsert_calc_rule(self, slug, payload, *, effective_from=None, verified_at=None, note=None):
         self.written.append(
             {
