@@ -278,6 +278,41 @@ DOCUMENT_KEYWORDS = (
 
 _DOC_HEADING = re.compile(r"^(?:제출서류|구비서류|첨부서류|준비서류)\s*[:：|]?\s*")
 _DOC_SPLIT = re.compile(r"[,、·/|]|\s{2,}")
+_DOC_DELIMS = ",、·/|"
+
+
+def _split_docs(plain: str) -> list[str]:
+    """서류 한 줄을 칸·쉼표로 나눈다 — 괄호 안의 구분자는 나누지 않는다.
+
+    `금융정보 등 (금융·신용·보험정보) 제공 동의서`를 그냥 나누면 `보험정보) 제공 동의서`라는
+    잘린 이름이 16건에 올라갔다(2026-12-06 라이브). 괄호 깊이가 0일 때만 자른다.
+    """
+    parts: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    spaced = False
+    for ch in plain:
+        if ch in "([":
+            depth += 1
+        elif ch in ")]" and depth:
+            depth -= 1
+        if depth == 0 and ch in _DOC_DELIMS:
+            parts.append("".join(buf))
+            buf = []
+            spaced = False
+            continue
+        if depth == 0 and ch.isspace():
+            if spaced:  # 두 칸 이상 띄어 쓴 곳도 칸 경계
+                parts.append("".join(buf))
+                buf = []
+                spaced = False
+                continue
+            spaced = True
+        else:
+            spaced = False
+        buf.append(ch)
+    parts.append("".join(buf))
+    return parts
 
 # 서류 이름으로 끝나는 말 — 표·문장에서 서류 항목만 골라내는 기준
 _DOC_SUFFIX = (
@@ -308,7 +343,7 @@ def _doc_items(line: str) -> list[str]:
     plain = _strip_bullet(line)
     plain = _DOC_HEADING.sub("", plain)
     items: list[str] = []
-    for part in _DOC_SPLIT.split(plain):
+    for part in _split_docs(plain):
         candidate = part.strip().strip(" .·-")
         if looks_like_doc(candidate):
             items.append(candidate[:60])

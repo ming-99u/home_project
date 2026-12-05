@@ -30,8 +30,14 @@ _LOCATION = re.compile(
 )
 # 주소가 아닌 안내 문구·조각 — 위치 칸에 이런 말만 있으면 버린다
 _LOCATION_NOISE = re.compile(
-    r"(축산업|허가증|주택군|모집단위|확인하시|참조|붙임|별첨|동일한\s*주소|산지관리법|농업인|공부상|건설호수|총건설)"
+    r"(축산업|허가증|주택군|모집단위|확인하시|참조|붙임|별첨|동일한\s*주소|산지관리법|농업인|공부상|건설호수|총건설"
+    # 2026-12-06 라이브: '단지 위치' 칸에 서류 표 조각이 올라갔다
+    #   "2. 업태 3. 종목 4. 개업일자-발급 … 7. 공동사업자-발급 8. 사업자상태"
+    #   '폐업구분'(구) + '공동사업자'(동) 로 주소 조건을 통과했다 — 서류·표 말이면 버린다
+    r"|업태|종목|사업자상태|발급|동의서|증명서|신청서|제출서류|합니다|입니다|경우에는)"
 )
+# 목록 번호가 두 번 이상 붙은 줄은 주소가 아니다 ("2. 업태 3. 종목 …")
+_LOCATION_LIST_NO = re.compile(r"(?:^|\s)\d{1,2}\.\s")
 # 주소 뒤에 붙는 표 머리·안내 조각 — 주소만 남긴다
 _LOCATION_TAIL = re.compile(r"\s*(?:■|◽|□|•|※|\||건설호수|총건설|공급대상|입주자모집|모집공고)\s*.*$")
 
@@ -76,6 +82,8 @@ def parse_location(text: str) -> str:
         value = _LOCATION_TAIL.sub("", value).strip()
         value = re.sub(r"\s{2,}", " ", value)
         if len(value) < 6 or _LOCATION_NOISE.search(value):
+            continue
+        if len(_LOCATION_LIST_NO.findall(value)) >= 2:
             continue
         if not re.search(r"[가-힣]", value):
             continue

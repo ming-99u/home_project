@@ -49,6 +49,19 @@ class UnitsTest(unittest.TestCase):
         self.assertEqual(units.parse_location("건설위치 : 와 동일한 주소인 경우 - 「산지관리법」 제4조"), "")
         self.assertEqual(units.parse_location("소재지 : 경기도 연천군 연천읍 통현리 번지 행복주택 호 1. : 1073 100"), "")
 
+    def test_location_refuses_document_table(self) -> None:
+        # 2026-12-06 라이브: '단지 위치'에 사업자등록 서류 표 조각이 올라갔다
+        text = (
+            "단지 위치 : 2. 업태 3. 종목 4. 개업일자-발급 5. 폐업일자-발급 "
+            "6. 폐업구분 7. 공동사업자-발급 - 성명, 주민등록번호-발급 8. 사업자상태"
+        )
+        self.assertEqual(units.parse_location(text), "")
+        # 주소 뒤에 붙은 설명문도 위치로 쓰지 않는다
+        self.assertEqual(
+            units.parse_location("소재지 : 퇴거 후 재계약을 하는 경우에는 재계약 횟수를 차감하지 않습니다."),
+            "",
+        )
+
     def test_low_deposit_rows_are_refused(self) -> None:
         # 임대보증금이 100만원 미만이면 다른 표(전환보증금·관리비)를 잘못 읽은 것 — 버린다
         text = "\n".join(
