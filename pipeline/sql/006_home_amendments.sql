@@ -12,6 +12,7 @@
 --   4) 모든 후기 끝에 같은 안내문("금액·기한은 공고문 재확인 권장.")이 붙어 AI 티가 났다.
 --
 -- 하는 일
+--   A0. home_programs.extra 컬럼(001 스키마에는 없다) — 정정판 정보를 남기는 칸
 --   A. home_upsert_program — 'unchanged' 일 때도 분류·지역을 갱신(다음 수집부터 재발 방지)
 --   B. 옛 유형 이름 1회 정리
 --   C. 두 번 붙은 정정 표시 1회 정리
@@ -20,6 +21,14 @@
 --
 -- 실행 뒤에는 웹을 다시 배포해야 화면·사이트맵에 반영된다(배포 때 HTML 을 만든다).
 -- 이 파일을 실행하지 않아도 사이트는 그대로 돈다 — B·C·E 는 1회 정리, D 는 파이프라인이 없으면 건너뛴다.
+
+-- ── A0. extra 컬럼 — 001 에는 없어서 006 이 처음 만든다 ─────────────
+-- home_supersede_program 이 '내린 글'에 정정판 slug·이름을 남기는 칸이고,
+-- 상세 페이지(web/app/post/[slug]/page.tsx)가 이 값으로 "정정공고로 대체되었습니다" 를 띄운다.
+-- 이 컬럼이 없으면 함수는 만들 때는 통과하고 실행할 때 'column "extra" does not exist'(42703) 로 실패한다
+-- — 2026-12-05 라이브 수집 로그에서 확인.
+alter table public.home_programs
+  add column if not exists extra jsonb not null default '{}'::jsonb;
 
 -- ── A. upsert — 'unchanged' 에서도 분류·지역 갱신 ─────────────────
 drop function if exists public.home_upsert_program(jsonb);
