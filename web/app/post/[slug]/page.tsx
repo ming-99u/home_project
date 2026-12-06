@@ -38,7 +38,7 @@ import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
 import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
-import { calculatorHref, rentalLine, type RentalTerms } from "@/lib/rental-terms";
+import { calculatorHref, mergeTerms, rentalLine, termsFromGuideRent, type RentalTerms } from "@/lib/rental-terms";
 import { tidyAmountText } from "@/lib/display-format";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
@@ -185,6 +185,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     const program = await findProgramForDetail(slug);
     if (!program) return null;
     const refined = !!program.summary || /program-summary/.test(program.content_html ?? "");
+    const guide = parseGuide(program.guide);
     return {
       data: {
         id: program.id,
@@ -214,19 +215,25 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         // "주택토지과" 처럼 부서만 보이지 않게 상위 기관을 앞에 붙인다 (구조화 데이터 provider 에도 그대로 쓴다)
         담당: agencyLabel(program.provider_name, program.managing_agency),
         문의: program.contact ?? undefined,
-        해설: parseGuide(program.guide),
+        해설: guide,
         지원유형: program.benefit_type ?? undefined,
         공사: program.provider_name ?? undefined,
         단지: program.complex_name ?? undefined,
         // migration 022 컬럼 + elig_* — 상세 페이지 위젯의 1순위 재료 (없으면 guide·target 으로 대체)
         상세: program,
         마감: isExpired(program.status),
-        임대조건: {
-          depositMin: program.deposit_min,
-          depositMax: program.deposit_max,
-          rentMin: program.rent_min,
-          rentMax: program.rent_max,
-        },
+        임대조건: mergeTerms(
+          {
+            depositMin: program.deposit_min,
+            depositMax: program.deposit_max,
+            rentMin: program.rent_min,
+            rentMax: program.rent_max,
+          },
+          // 2026-12-06: DB 금액 칸이 비어도 해설의 guide.rent 에 공고문표 값을 옮겨 적어 둔 공고가 있다
+          // (`lh:2015122300021166` — 보증금 238만원~1,700만원 · 월 20만원~22만원). 카드·JSON-LD·계산기
+          // 프리필이 그 값을 빈칸 대신 쓴다. 공고문에 없는 값은 만들지 않는다.
+          termsFromGuideRent(guide?.rent),
+        ),
         정정대체: supersededBy(program.extra),
       },
       source: "program",
@@ -332,6 +339,20 @@ function rentalLd(post: PostData): Record<string, unknown> {
   };
 }
 
+/** 시각 글자 둘 중 늦은 쪽 — 읽지 못한 값은 건너뛴다 */
+function laterIso(...values: (string | null | undefined)[]): string | undefined {
+  let best: string | undefined;
+  let bestTime = -Infinity;
+  for (const value of values) {
+    if (!value) continue;
+    const time = Date.parse(value);
+    if (Number.isNaN(time) || time <= bestTime) continue;
+    best = value;
+    bestTime = time;
+  }
+  return best;
+}
+
 /** 검색·AI 검색용 구조화 데이터 */
 function jsonLd(post: PostData, source: string) {
   const pageUrl = `${SITE_URL}/post/${encodeURIComponent(post.슬러그)}`;
@@ -351,8 +372,12 @@ function jsonLd(post: PostData, source: string) {
       ...((post.신청URL || post.공식URL) && {
         availableChannel: { "@type": "ServiceChannel", serviceUrl: post.신청URL || post.공식URL, name: post.신청URL ? "신청 페이지" : "공식 안내 페이지" },
       }),
+      // 발행·확인 시각 — `dateModified` 가 `datePublished` 보다 앞서는 역전을 막는다
+      // (2026-12-06: 새로 들어온 글은 created_at 이 수집 스냅샷의 collected_at 보다 늦어
+      //  `dateModified 10:45 < datePublished 10:52` 로 나갔다). 확인일이 없으면 발행일을 쓰고,
+      // 둘 다 있으면 늦은 쪽을 dateModified 로 둔다 — "최근에 다시 확인했다"는 말이 항상 참이게.
       ...(post.발행일 && { datePublished: post.발행일 }),
-      ...(post.확인일 && { dateModified: post.확인일 }),
+      ...(laterIso(post.확인일, post.발행일) && { dateModified: laterIso(post.확인일, post.발행일) }),
       // 임대조건·접수기간·계산기 동선 — AI 검색이 "보증금 얼마·월세 얼마·언제까지"를 그대로 인용하게 (2026-12-05)
       ...rentalLd(post),
     },

@@ -19,9 +19,12 @@ import DepositClient from "./DepositClient";
 export default function DepositWithParams({
   rules,
   related,
+  checkedAt,
 }: {
   rules: DepositRules;
   related: Record<string, ProgramRecord[]>;
+  /** 마지막으로 공고를 다시 확인한 날 (YYYY-MM-DD) — 안내문에 기준값 출처와 함께 적는다 */
+  checkedAt?: string | null;
 }) {
   const [params] = useUrlParams();
   const qs = params.toString();
@@ -29,5 +32,5 @@ export default function DepositWithParams({
   const initial = useMemo(() => parseDepositParams(queryRecord(params)), [qs]);
   // 주소는 마운트 뒤에 읽히므로 첫 렌더의 initial 은 늘 비어 있다. 화면 상태는 처음 값으로 한 번 정해지니
   // 주소 조건이 바뀌면 key 로 다시 마운트해 입력칸을 채운다(비즈모아 QueryPrefill 과 같은 방식).
-  return <DepositClient key={qs} rules={rules} initial={initial} related={related} />;
+  return <DepositClient key={qs} rules={rules} initial={initial} related={related} checkedAt={checkedAt} />;
 }

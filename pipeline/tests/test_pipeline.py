@@ -397,6 +397,48 @@ class AmendmentSupersedeTests(unittest.TestCase):
 
         self.assertEqual(pipeline.supersede_amendments([self.ROWS[2]], FakeDb()), [])
 
+    def test_empty_complex_borrows_sibling(self):
+        """정정 글의 단지 칸이 비어도 원 공고의 단지로 한 묶음이 된다 (2026-12-06 유성타워)."""
+        from home_data import pipeline
+
+        rows = [self.ROWS[0], {**self.ROWS[1], "complex_name": ""}]
+        groups = pipeline.amendment_groups(rows)
+        self.assertEqual(len(groups), 1, "단지 빈칸이 키를 가르면 목록에 두 장이 남는다")
+
+    def test_empty_complex_not_guessed_when_two_sites(self):
+        """같은 이름의 단지가 둘이면 어느 쪽인지 모르므로 비워 둔다 — 추측해서 합치지 않는다."""
+        from home_data import pipeline
+
+        rows = [
+            {**self.ROWS[0], "id": "lh:a", "complex_name": "가 단지 국민임대"},
+            {**self.ROWS[0], "id": "lh:b", "complex_name": "나 단지 국민임대"},
+            {**self.ROWS[1], "id": "lh:c", "complex_name": ""},
+        ]
+        groups = pipeline.amendment_groups(rows)
+        self.assertEqual(len(groups), 3)
+
+    def test_rent_numbers_fill_empty_money(self):
+        """DB 금액 칸이 비어도 해설의 guide.rent 값으로 채운다 (2026-12-06 `lh:…1166`)."""
+        from home_data import pipeline
+        from home_data.models import NormalizedProgram
+
+        program = NormalizedProgram(source="lh", source_id="1166", name="[경기남부] 집주인 임대주택", url="https://example.com")
+        refined = {"guide": {"rent": {"deposit": "238만원 ~ 1,700만원", "monthly": "20만원 ~ 22만원 (월)"}}}
+        pipeline._fill_numbers_from_guide(program, refined)
+        self.assertEqual((program.deposit_min, program.deposit_max), (2_380_000, 17_000_000))
+        self.assertEqual((program.rent_min, program.rent_max), (200_000, 220_000))
+        self.assertEqual(program.amount, "보증금 238만원~1,700만원 · 월 20만원~22만원")
+
+    def test_rent_numbers_do_not_overwrite(self):
+        from home_data import pipeline
+        from home_data.models import NormalizedProgram
+
+        program = NormalizedProgram(
+            source="lh", source_id="1", name="공고", url="https://example.com", deposit_min=5_000_000, deposit_max=9_000_000
+        )
+        pipeline._fill_numbers_from_guide(program, {"guide": {"rent": {"deposit": "238만원 ~ 1,700만원"}}})
+        self.assertEqual((program.deposit_min, program.deposit_max), (5_000_000, 9_000_000))
+
     def test_upsert_payload_normalizes_category_and_name(self):
         from home_data import pipeline
 

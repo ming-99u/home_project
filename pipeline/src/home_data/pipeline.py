@@ -132,6 +132,42 @@ def fix_money_order(program: NormalizedProgram) -> None:
             setattr(program, high_name, low)
 
 
+def _rent_numbers(rent: dict[str, Any] | None) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """해설의 `guide.rent` 글자("238만원 ~ 1,700만원") → 원 단위 범위.
+
+    공고문 표를 직전 파서가 못 읽어 DB 금액 칸(deposit_min… )이 빈 공고도, 2차 가공은 주택형 표에서
+    값을 옮겨 적어 두는 경우가 있다(2026-12-06 `lh:2015122300021166`: 카드·JSON-LD·계산기 프리필이 빈칸).
+    그 글자를 같은 숫자로 되돌려 빈 칸만 채운다 — 공고문에 없는 값은 집어넣지 않는다.
+    """
+
+    def parse(text: object, lo: int, hi: int) -> tuple[int | None, int | None]:
+        values = [
+            value
+            for value in (normalize.won(part) for part in re.split(r"[~∼\-–]", str(text or "")) if part.strip())
+            if value is not None and lo <= value <= hi
+        ]
+        return (min(values), max(values)) if values else (None, None)
+
+    rent = rent or {}
+    return parse(rent.get("deposit"), 100_000, 2_000_000_000), parse(rent.get("monthly"), 1_000, 5_000_000)
+
+
+def _fill_numbers_from_guide(program: NormalizedProgram, refined: dict[str, Any]) -> None:
+    """guide.rent 의 금액으로 비어 있는 보증금·월세 칸을 채운다."""
+    from .sources.base import fill_amount
+
+    (d_lo, d_hi), (r_lo, r_hi) = _rent_numbers((refined.get("guide") or {}).get("rent"))
+    changed = False
+    if not program.deposit_min and d_lo:
+        program.deposit_min, program.deposit_max = d_lo, d_hi or d_lo
+        changed = True
+    if not program.rent_min and r_lo:
+        program.rent_min, program.rent_max = r_lo, r_hi or r_lo
+        changed = True
+    if changed and not program.amount:
+        program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
+
+
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
     fix_money_order(program)
     # 정정 표시가 두 번 붙은 제목은 하나로 — 화면·llms.txt·검색 결과에 `(정정공고)(정정공고)…` 가 나가지 않게
@@ -236,7 +272,10 @@ def collect(
                     _refresh_money(program)
             if log:
                 log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(program.attachment_text):,}자")
-            rows.append(program_to_row(program, refined=refine.refine_program(program)))
+            refined = refine.refine_program(program)
+            # 해설에 옮겨 적힌 임대조건이 있는데 DB 금액 칸이 비었으면 그 값으로 채운다 (2026-12-06)
+            _fill_numbers_from_guide(program, refined)
+            rows.append(program_to_row(program, refined=refined))
     rows.sort(key=lambda row: (str(row.get("posted_at") or ""), str(row.get("name") or "")), reverse=True)
     return rows
 
@@ -296,6 +335,14 @@ def refine_rows(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], i
         new_row["guide"] = refined["guide"]
         new_row["pitfalls"] = refined["pitfalls"]
         new_row["checklist_docs"] = refined["checklist_docs"]
+        # 금액 칸이 빈 글은 해설의 guide.rent 값으로 채운다 (2026-12-06)
+        _fill_numbers_from_guide(program, refined)
+        if not new_row.get("deposit_min") and program.deposit_min:
+            new_row["deposit_min"], new_row["deposit_max"] = program.deposit_min, program.deposit_max
+        if not new_row.get("rent_min") and program.rent_min:
+            new_row["rent_min"], new_row["rent_max"] = program.rent_min, program.rent_max
+        if not new_row.get("amount") and program.amount:
+            new_row["amount"] = program.amount
         new_row["guide"]["attachment_hash"] = row.get("attachment_hash") or ""
         if new_row.get("guide") != row.get("guide") or new_row.get("pitfalls") != row.get("pitfalls"):
             changed += 1
@@ -433,20 +480,44 @@ def amendment_groups(rows: Iterable[dict[str, Any]]) -> dict[tuple[str, ...], li
     LH·SH 는 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다. 원 공고도 그대로 남아
     같은 단지·같은 공고가 두 페이지로 공개되고, 사이트맵·검색 결과에 중복이 쌓인다
     (2026-12-05: 대전 유성타워 원본 `…1075` + 정정 `…1111`, 유성구 원본 `…1036` + 정정 `…1135`).
+
+    · 단지 칸이 빈 글은 같은 (공사·시도·시군구·기본 이름)의 다른 글에서 단지를 빌려 온다.
+      정정 글은 상세의 공급정보 표가 비어 단지가 들어오지 않는 경우가 있다(2026-12-06 유성타워).
+      같은 이름의 단지가 둘 이상이면 어느 쪽인지 알 수 없으므로 비워 둔다(추측해서 합치지 않는다).
     """
+    items = [row for row in rows if row.get("id")]
+    sites: dict[tuple[str, str, str, str], set[str]] = {}
+    for row in items:
+        site = normalize.amendment_base_name(row.get("complex_name"))
+        if site:
+            sites.setdefault(_amendment_name_key(row), set()).add(site)
+
     groups: dict[tuple[str, str, str, str], list[dict[str, Any]]] = {}
-    for row in rows:
-        if not row.get("id"):
-            continue
+    for row in items:
+        site = row.get("complex_name")
+        if not normalize.amendment_base_name(site):
+            siblings = sites.get(_amendment_name_key(row)) or set()
+            if len(siblings) == 1:
+                site = next(iter(siblings))
         key = normalize.amendment_key(
             row.get("name"),
             row.get("region"),
             row.get("district"),
-            row.get("complex_name"),
+            site,
             row.get("source"),
         )
         groups.setdefault(key, []).append(row)
     return groups
+
+
+def _amendment_name_key(row: dict[str, Any]) -> tuple[str, str, str, str]:
+    """단지를 빼고 본 묶음 키 — 빈 단지 칸을 같은 공고의 다른 글에서 채울 때 쓴다."""
+    return (
+        normalize.clean(row.get("source")),
+        normalize.clean(row.get("region")),
+        normalize.clean(row.get("district")),
+        normalize.amendment_base_name(row.get("name")),
+    )
 
 
 def _amendment_order(row: dict[str, Any]) -> tuple[str, str, str]:

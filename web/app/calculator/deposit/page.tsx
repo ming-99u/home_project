@@ -5,7 +5,7 @@ import Link from "next/link";
 import { SITE_URL } from "@/lib/site";
 import { loadCalcRule } from "@/lib/calc-config";
 import { DEPOSIT_FAQ, calculatorJsonLd, depositReferenceTable } from "@/lib/calc-content";
-import { listOpenProgramsByCategory } from "@/lib/db";
+import { latestProgramCheckedAt, listOpenProgramsByCategory } from "@/lib/db";
 import { CATEGORIES } from "@/lib/constants";
 import DepositWithParams from "./DepositWithParams";
 
@@ -25,6 +25,8 @@ export default async function Page() {
   const rules = await loadCalcRule("deposit");
   // 결과 아래 공고 — 유형은 브라우저가 `?cat=` 으로 고르므로 전체 유형을 미리 받아 두고 화면이 걸러 낸다
   const related = await listOpenProgramsByCategory([...CATEGORIES], 3).catch(() => ({}));
+  // 공고를 마지막으로 다시 확인한 날 — 기준값(이율)의 출처 날짜와 함께 적는다 (2026-12-06)
+  const checkedAt = await latestProgramCheckedAt().catch(() => null);
   const table = depositReferenceTable(rules);
   const jsonLd = calculatorJsonLd("deposit", {
     name: "보증금 ↔ 월세 전환 계산기",
@@ -37,14 +39,15 @@ export default async function Page() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
-      <DepositWithParams rules={rules} related={related} />
+      <DepositWithParams rules={rules} related={related} checkedAt={checkedAt} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">
         {/* 정적 기준표 — 계산기를 쓰지 않고 들어와도 바로 읽고 인용할 수 있게 서버 HTML 에 그린다 */}
         <Card elevation="low" className="p-5">
           <Heading level={2} className="text-base">보증금을 월세로 옮길 때 (환산표)</Heading>
           <p className="mt-1 text-[13px] leading-relaxed text-[var(--text-subtle)]">
-            {rules.asOf} 기준 전환이율 {table.rate}%로 계산한 참고값이에요. 1만원 단위로 반올림했고, 실제 임대조건은
+            전환이율 {table.rate}% ({rules.asOf})로 계산한 참고값이에요.
+            {checkedAt && ` 공고는 ${checkedAt}까지 다시 확인했어요.`} 1만원 단위로 반올림했고, 실제 임대조건은
             공고문의 이율·한도에 따라 달라집니다.
           </p>
           <div className="mt-3 overflow-x-auto">
