@@ -18,6 +18,19 @@ export function deadlineEnd(applicationEnd?: string | null, deadlineText?: strin
   return `${last[1]}-${last[2].padStart(2, "0")}-${last[3].padStart(2, "0")}`;
 }
 
+/**
+ * UTC 시각(ISO 8601) → 한국 날짜(YYYY-MM-DD).
+ *
+ * 2026-12-06: DB의 collected_at 은 UTC 로 쌓이는데 화면에서 앞 10자만 잘라 쓰면, 매일 06:30 KST(21:30 UTC 전날)
+ * 수집분이 전날 날짜로 보인다(계산기 '최근 공고 확인일'). 한국 날짜로 바꿔 적는다. 값이 없거나 못 읽으면 null.
+ */
+export function kstDate(iso?: string | null): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return /^\d{4}-\d{2}-\d{2}/.test(iso) ? iso.slice(0, 10) : null;
+  return new Date(ms + 9 * 3600e3).toISOString().slice(0, 10);
+}
+
 /** 오늘(한국 시간) 기준 남은 날짜. 오늘 마감이면 0, 지났으면 음수 */
 export function daysUntil(end: string, now: Date = new Date()): number {
   const kstToday = new Date(now.getTime() + 9 * 3600e3).toISOString().slice(0, 10);

@@ -13,7 +13,7 @@ import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
 import { normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
-import { daysUntil, deadlineEnd } from "./deadline";
+import { daysUntil, deadlineEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
 import { rentalLine } from "./rental-terms";
 
@@ -831,7 +831,8 @@ export async function latestProgramCheckedAt(): Promise<string | null> {
     .maybeSingle();
   if (error) return null;
   const value = (data as { collected_at: string | null } | null)?.collected_at ?? null;
-  return value ? value.slice(0, 10) : null;
+  // collected_at 은 UTC — 앞 10자만 자르면 06:30 KST 수집분이 전날로 보인다. 한국 날짜로 바꿔 적는다.
+  return kstDate(value);
 }
 
 /** 사이트맵용 — 공개 중인 지원사업 slug·갱신일 */
