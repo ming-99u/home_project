@@ -4,6 +4,10 @@
   python -m home_data collect --source all --limit 30 --out ../web/data/programs.json
   python -m home_data collect --source lh --limit 5 --no-text    # 첨부는 받지 않고 목록·상세만
   python -m home_data collect --include-closed                  # 마감된 공고도 함께(기본은 마감일 지난 공고 제외)
+
+**같은 날 두 번 수집하지 않는다** — 오늘(KST) 이미 정상 수집한 소스는 건너뛴다. 수집 이력은
+`data/collect-state.json` 에 남기고 날짜는 KST 로 비교한다. 정말 한 번 더 받으려면 `--force`.
+워크플로 파일은 고칠 필요가 없다 — 가드는 코드(collect) 안에 있다.
   python -m home_data extract downloads/공고문.hwp               # 첨부 텍스트 확인
   python -m home_data fetch-attachment <url> --name 공고문.pdf    # 받아서 텍스트까지
 
@@ -43,7 +47,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import attachments, calc_rules, indexnow, pipeline, reviews
+from . import attachments, calc_rules, collect_guard, indexnow, pipeline, reviews
 from .sources import SOURCES, list_sources
 from .supabase import Supabase, SupabaseError
 
@@ -64,6 +68,11 @@ def cmd_sources(_args: argparse.Namespace) -> int:
 # ── 수집 ────────────────────────────────────────────────────
 def cmd_collect(args: argparse.Namespace) -> int:
     codes = list(SOURCES) if args.source in ("all", "전체") else [c.strip() for c in args.source.split(",") if c.strip()]
+    # 하루 한 번만 수집한다 — 오늘(KST) 이미 정상 수집한 소스는 사이트를 다시 두드리지 않는다.
+    # (수동 실행 뒤 예약 크론이 또 돌던 일, 2026-12-06)
+    state_file = collect_guard.state_path(args.state_dir, args.state)
+    state = collect_guard.load(state_file)
+    report: dict[str, Any] = {}
     rows = pipeline.collect(
         sources=codes,
         limit=args.limit,
@@ -71,8 +80,25 @@ def cmd_collect(args: argparse.Namespace) -> int:
         timeout=args.timeout,
         skip_closed=not args.include_closed,
         log=lambda message: print(message, flush=True),
+        force=args.force,
+        state=state,
+        report=report,
     )
+    for code, result in (report.get("sources") or {}).items():
+        collect_guard.mark(
+            state,
+            code,
+            ok=bool(result.get("ok")),
+            error=result.get("error"),
+            count=result.get("count"),
+        )
+    if not collect_guard.save(state_file, state):
+        print(f"  ! 수집 이력을 남기지 못했습니다({state_file}) — 다음 실행이 다시 받습니다", file=sys.stderr, flush=True)
     if not rows:
+        if report.get("skipped"):  # 오늘 이미 수집해 건너뛴 것뿐 — 실패가 아니다
+            print("오늘은 이미 수집을 마쳤습니다 — 건너뜁니다 (--force 로 다시 받기)")
+            _write(Path(args.out), [])
+            return 0
         print("수집된 공고가 없습니다 — 네트워크·사이트 구조를 확인하세요", file=sys.stderr)
         return 1
     _write(Path(args.out), rows)
@@ -391,6 +417,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="이미 마감된 공고도 수집한다 (기본은 마감일이 지난 공고를 수집에서 뺀다)",
     )
     collect.add_argument("--timeout", type=float, default=40)
+    collect.add_argument(
+        "--force",
+        action="store_true",
+        help="오늘(KST) 이미 수집했어도 한 번 더 받는다 (기본은 하루 한 번만)",
+    )
+    collect.add_argument("--state", default="", help="수집 이력 파일 (기본: data/collect-state.json)")
+    collect.add_argument("--state-dir", default="data", help="수집 이력 파일을 둘 폴더 (기본: data)")
     collect.add_argument("--out", default="../web/data/programs.json")
     collect.set_defaults(func=cmd_collect)
 
