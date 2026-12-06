@@ -79,3 +79,81 @@ export function calculatorHref(terms: RentalTerms | null | undefined, category?:
   if (category) params.set("cat", category);
   return `/calculator/deposit?${params.toString()}`;
 }
+
+// ── 글자로 적힌 금액 → 원 ─────────────────────────────────
+/** "1억 3,000만원" · "238만원" · "2,469,000원" → 원 (읽지 못하면 null) */
+export function wonValue(raw?: string | null): number | null {
+  const text = String(raw ?? "");
+  if (!text) return null;
+  const num = (value: string) => Number(value.replace(/,/g, "")) || 0;
+  let total = 0;
+  let found = false;
+  const eok = text.match(/([\d,]+)\s*억/);
+  if (eok) {
+    total += num(eok[1]) * 100_000_000;
+    found = true;
+  }
+  const man = text.match(/([\d,]+)\s*만/);
+  if (man) {
+    total += num(man[1]) * 10_000;
+    found = true;
+  }
+  if (!found) {
+    const won = text.match(/([\d,]+)\s*원/);
+    if (won) {
+      total = num(won[1]);
+      found = true;
+    }
+  }
+  return found && total > 0 ? total : null;
+}
+
+/** "238만원 ~ 1,700만원" → [23800000, 17000000] — 한쪽만 있으면 둘레 같은 값 */
+function wonRange(raw?: string | null): [number | null, number | null] {
+  const text = String(raw ?? "").trim();
+  if (!text) return [null, null];
+  const parts = text.split(/[~∼\-–]/).map((part) => part.trim()).filter(Boolean);
+  const values = parts.map(wonValue).filter((v): v is number => v !== null);
+  if (values.length === 0) return [null, null];
+  if (values.length === 1) return [values[0], values[0]];
+  return [Math.min(values[0], values[1]), Math.max(values[0], values[1])];
+}
+
+/**
+ * 공고문에서 뽑은 `guide.rent` 글자 → 같은 모양의 숫자.
+ *
+ * 파이프라인이 표를 못 읽어 DB 금액 칸(`deposit_min`…)이 빈 공고가 있다. 그래도 해설의
+ * `guide.rent`에는 공고문 표에서 옮겨 적은 값이 있어서(2026-12-06 `lh:2015122300021166`),
+ * 카드·JSON-LD·계산기 프리필은 그 값을 쓴다. 금액다운 크기가 아니면 버린다(추측 금지).
+ */
+export function termsFromGuideRent(
+  rent?: { deposit?: string; monthly?: string } | null,
+): RentalTerms {
+  if (!rent) return {};
+  const [depositMin, depositMax] = wonRange(rent.deposit);
+  const [rentMin, rentMax] = wonRange(rent.monthly);
+  const depositOk = (v: number | null) => (v !== null && v >= 100_000 && v <= 2_000_000_000 ? v : null);
+  const rentOk = (v: number | null) => (v !== null && v >= 1_000 && v <= 5_000_000 ? v : null);
+  const terms: RentalTerms = {
+    depositMin: depositOk(depositMin),
+    depositMax: depositOk(depositMax),
+    rentMin: rentOk(rentMin),
+    rentMax: rentOk(rentMax),
+  };
+  return Object.fromEntries(Object.entries(terms).filter(([, v]) => v !== null)) as RentalTerms;
+}
+
+/** 여러 출처를 칸별로 합친다 — 앞의 값이 있으면 그 값을, 없으면 뒤의 값을 쓴다 */
+export function mergeTerms(...sources: (RentalTerms | null | undefined)[]): RentalTerms {
+  const out: RentalTerms = {};
+  for (const key of ["depositMin", "depositMax", "rentMin", "rentMax"] as const) {
+    for (const source of sources) {
+      const value = source?.[key];
+      if (value !== null && value !== undefined) {
+        out[key] = value;
+        break;
+      }
+    }
+  }
+  return out;
+}

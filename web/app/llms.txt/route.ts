@@ -85,6 +85,8 @@ export async function GET() {
       const where = p.region && p.region !== "전국" ? p.region : "전국";
       // 2026-12-05: 각 줄을 "유형 · 보증금 · 월세 · 접수기간" 으로 — 예전엔 공고문 첫 문장(상투 안내문)이 붙어
       //   에이전트가 인용할 숫자가 없었다(`‘19.9.27일 이후 중복선정이 되지 않으며 …`).
+      // 2026-12-06: 단지와 마감일을 더해 "단지/공고명 · 보증금/월세 · 마감일 · 주소" 한 줄이 되게 한다.
+      //   마감일이 있는데 접수기간이 비는 공고(`sh-314244`)도 줄에서 기한을 알 수 있게 된 것이 목적.
       const terms = rentalLine({
         depositMin: p.deposit_min,
         depositMax: p.deposit_max,
@@ -92,8 +94,17 @@ export async function GET() {
         rentMax: p.rent_max,
       });
       const window = applyWindow(p.apply_start, p.apply_end);
+      const deadline = (p.apply_end || p.deadline || "").slice(0, 10);
       const kind = p.category ?? "";
-      const facts = [where, kind, terms || p.amount || "", window ? `접수 ${window}` : ""].filter(Boolean);
+      const complex = (p.complex_name ?? "").trim();
+      const facts = [
+        where,
+        kind,
+        // 단지 이름이 공고명에 이미 들어 있으면 두 번 적지 않는다
+        complex && !p.name.includes(complex) ? complex : "",
+        terms || p.amount || "",
+        window ? `접수 ${window}` : deadline ? `마감 ${deadline}` : "",
+      ].filter(Boolean);
       const name = p.name.replace(/\[/g, "(").replace(/\]/g, ")");
       const desc = facts.length ? facts.join(" · ") : plainText(p.summary) || "공공임대 공고";
       return `- [${name}](${SITE_URL}/post/${encodeURIComponent(p.slug)}): ${desc}`;

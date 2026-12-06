@@ -95,4 +95,27 @@ assert.equal(amendments.supersededBy({}), null);
 assert.equal(amendments.supersededBy(null), null);
 assert.equal(amendments.supersededBy("문자열"), null);
 
+// ── 단지 빈칸 정정공고 (2026-12-06 유성타워 lh:…1075 + …1111) ──
+// 정정 글은 상세 공급정보가 비어 단지 칸이 빈 채로 들어온다 — 같은 이름의 원 공고 단지를 쓴다.
+const emptySite = amendments.collapseAmendments([
+  {
+    id: "lh-2015122300021075",
+    fields: { 사업명: "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대 입주자격완화", 시도: "대전", 단지: "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대", 공사: "LH" },
+  },
+  {
+    id: "lh-2015122300021111",
+    fields: { 사업명: "[정정공고]대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대 입주자격완화", 시도: "대전", 단지: null, 공사: "LH" },
+  },
+]);
+assert.equal(emptySite.length, 1, "단지가 비어도 같은 공고의 정정판은 한 장으로 합친다");
+assert.equal(emptySite[0].fields.정정, true);
+
+// 같은 이름의 단지가 둘이면 어느 쪽인지 모른다 — 합치지 않는다
+const ambiguous = amendments.collapseAmendments([
+  { id: "a", fields: { 사업명: "같은 이름 공고", 시도: "대전", 단지: "가 단지 국민임대", 공사: "LH" } },
+  { id: "b", fields: { 사업명: "같은 이름 공고", 시도: "대전", 단지: "나 단지 국민임대", 공사: "LH" } },
+  { id: "c", fields: { 사업명: "[정정공고]같은 이름 공고", 시도: "대전", 공사: "LH" } },
+]);
+assert.equal(ambiguous.length, 3);
+
 console.log("amendments·card-summary: OK");

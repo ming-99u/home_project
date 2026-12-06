@@ -27,10 +27,12 @@ export default function DepositClient({
   rules,
   initial,
   related,
+  checkedAt,
 }: {
   rules: DepositRules;
   initial: DepositInitial;
   related: Record<string, ProgramRecord[]>;
+  checkedAt?: string | null;
 }) {
   // 주소에 값이 실려 오면 그 값으로 시작한다 (lib/calc-params.ts 가 모양을 검사한다)
   const [deposit, setDeposit] = useState(initial.deposit ?? "190,000,000");
@@ -76,7 +78,8 @@ export default function DepositClient({
       <Heading level={1}>보증금 ↔ 월세 전환 계산기</Heading>
       <Text as="p" color="secondary" className="mt-2">
         공고문의 전환 이율을 넣으면, 보증금을 올렸을 때 월세가 얼마나 줄어드는지 바로 나옵니다.
-        ({rules.asOf} — 보증금 → 월세 {rules.defaultRateToMonthly}%, 월세 → 보증금 {rules.defaultRateToDeposit}%)
+        (보증금 → 월세 {rules.defaultRateToMonthly}%, 월세 → 보증금 {rules.defaultRateToDeposit}% · {rules.asOf}
+        {checkedAt ? ` · 최근 공고 확인일 ${checkedAt}` : ""})
       </Text>
 
       <Card elevation="low" className="mt-6 p-5">
