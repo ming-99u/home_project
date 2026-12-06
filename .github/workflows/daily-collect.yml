@@ -39,6 +39,13 @@ jobs:
       - name: 의존성
         run: pip install pypdf olefile
 
+      - uses: actions/cache@v4
+        with:
+          path: pipeline/data/collect-state.json
+          key: home-collect-state-${{ github.run_id }}
+          restore-keys: |
+            home-collect-state-
+
       - name: 수집 + 첨부 추출 + 2차 가공
         env:
           PYTHONPATH: src
