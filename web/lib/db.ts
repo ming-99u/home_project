@@ -815,12 +815,33 @@ export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]
 }
 
 /**
- * 공고를 마지막으로 다시 확인한 때 (collected_at 최댓값) — 계산기 안내문의 '최근 공고 확인일'.
+ * 공고를 마지막으로 다시 확인한 때 — 계산기 안내문의 '최근 공고 확인일'.
  *
  * 2026-12-06: 보증금 계산기가 늘 `2026-11-13 공고 기준`만 보여 줘서, 매일 돌고 있는 수집을
  * 화면에서는 알 수 없었다. 기준값(이율)의 출처 날짜는 그대로 두고, 공고를 언제까지 다시 봤는지를 함께 적는다.
+ *
+ * 2026-12-06(2): collected_at 이 아니라 **refined_at** 을 쓴다.
+ *   collected_at 은 글이 실제로 바뀔 때만(새 글 삽입 · content_hash 변화) 갱신된다. 제목·기간·요약·주소가
+ *   그대로인 글은 upsert 의 'unchanged' 경로로 빠져 collected_at 이 멈춰 있고, 금액·첨부만 갱신된 날도
+ *   그대로다(pipeline/sql/006_home_amendments.sql). 그래서 2026-12-06 수집이 32건을 다시 훑고도
+ *   최댓값이 2026-12-05 로 남아 화면이 12-05 를 적었다 — 시각(KST) 보정만으로는 오늘 날짜가 될 수 없었다.
+ *   refined_at 은 2차 가공(home_apply_refined)이 수집마다 now() 로 찍으므로 "오늘 다시 봤다"가 그대로 남는다.
+ *   refined_at 이 비어 있는 옛 행만 있으면 collected_at 으로 되돌아간다.
  */
 export async function latestProgramCheckedAt(): Promise<string | null> {
+  const refined = await publicDb()
+    .from("home_programs")
+    .select("refined_at")
+    .in("status", VISIBLE_STATUS)
+    .not("refined_at", "is", null)
+    .order("refined_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  const refinedAt = !refined.error
+    ? (refined.data as { refined_at: string | null } | null)?.refined_at ?? null
+    : null;
+  if (refinedAt) return kstDate(refinedAt);
+
   const { data, error } = await publicDb()
     .from("home_programs")
     .select("collected_at")
@@ -830,9 +851,8 @@ export async function latestProgramCheckedAt(): Promise<string | null> {
     .limit(1)
     .maybeSingle();
   if (error) return null;
-  const value = (data as { collected_at: string | null } | null)?.collected_at ?? null;
-  // collected_at 은 UTC — 앞 10자만 자르면 06:30 KST 수집분이 전날로 보인다. 한국 날짜로 바꿔 적는다.
-  return kstDate(value);
+  // collected_at 은 UTC — 앞 10자만 자르면 06:30 KST 수집분이 전날로 보인다. kstDate 가 한국 날짜로 바꾼다.
+  return kstDate((data as { collected_at: string | null } | null)?.collected_at ?? null);
 }
 
 /** 사이트맵용 — 공개 중인 지원사업 slug·갱신일 */
