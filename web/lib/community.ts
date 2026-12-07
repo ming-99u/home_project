@@ -13,6 +13,7 @@
  *     후기·게시판 공개 읽기만 REVIEW_REVALIDATE(5분) 캐시를 쓴다 — 공고(30분)와 주기를 나눈다.
  */
 import { db, publicDb, REVIEW_REVALIDATE } from "./supabase";
+import { DETAIL_STATUS } from "./program-status";
 import {
   canReadPost,
   excerpt,
@@ -341,9 +342,12 @@ export interface ProgramRef {
   slug: string | null;
 }
 
-/** 사업명·슬러그 스냅샷 — 프로그램이 실제로 있는지 서버에서 확인한다(클라이언트가 보낸 이름을 믿지 않는다) */
+/**
+ * 사업명·슬러그 스냅샷 — 프로그램이 실제로 있는지 서버에서 확인한다(클라이언트가 보낸 이름을 믿지 않는다).
+ * 상세 페이지가 열리는 글만 받는다 — AI 가공 대기(pending)·건너뜀(skipped) 글의 이름이 게시글에 실리지 않게.
+ */
 export async function findProgramRef(programId: string): Promise<ProgramRef | null> {
-  const { data, error } = await db().from("home_programs").select("id,name,slug").eq("id", programId).limit(1).maybeSingle();
+  const { data, error } = await db().from("home_programs").select("id,name,slug").eq("id", programId).in("status", DETAIL_STATUS).limit(1).maybeSingle();
   if (error) throw new Error(`자료 조회 실패: ${error.message}`);
   return (data as ProgramRef | null) ?? null;
 }

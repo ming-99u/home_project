@@ -143,7 +143,10 @@ class CollectOnceTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             state = pathlib.Path(tmp) / "state.json"
             collect_guard.save(state, {"version": 1, "sources": {CODE: {"last_success": TODAY_UTC}}})
-            with mock.patch("home_data.pipeline.adapter", return_value=fake):
+            # CLI 는 실제 오늘(KST)을 본다 — 날짜를 고정하지 않으면 2026-12-06 이 지난 뒤로는 이 테스트가 깨진다
+            with mock.patch("home_data.pipeline.adapter", return_value=fake), mock.patch(
+                "home_data.pipeline.today_kst", return_value=TODAY
+            ):
                 code = self._run(self._args(tmp, state))
             self.assertEqual(code, 0, "건너뛴 실행은 실패가 아니다")
             self.assertEqual(fake.calls, 0)

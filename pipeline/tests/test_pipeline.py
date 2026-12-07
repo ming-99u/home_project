@@ -221,6 +221,9 @@ class ApplyRowsTest(unittest.TestCase):
             self.refined = 0
             self.close_calls = 0
 
+        def program_states(self, ids=None):
+            return []  # 전부 새 글
+
         def upsert_program(self, payload, max_new=30):
             self.upserts.append((payload["id"], max_new))
             return self.results.pop(0) if self.results else "updated"

@@ -38,6 +38,7 @@ npm run dev        # http://localhost:3003
 - [설계](docs/architecture.md) — 무엇을 어떻게 모으고 어떤 칸으로 정리하는지
 - [처음 설정](docs/setup.md) — Supabase → 첫 수집 → 환경변수 → 배포 → 예약
 - [수집 소스](docs/collection-sources.md) — 사이트별 주소·응답·주의점, 검증 결과(2026-11-30)
+- [AI 2차 가공](docs/ai-refine.md) — 새 글은 비공개(`pending`)로 들어가고, 피클·Claude(MCP)가 같은 함수(`ai_refine.py`)로 쓴 해설이 검사를 통과해야 공개
 - [워크플로](docs/workflows/README.md) — GitHub Actions 파일 옮기는 방법
 
 ## 검사

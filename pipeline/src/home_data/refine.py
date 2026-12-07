@@ -549,6 +549,20 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
     }
 
 
+def columns_from_guide(guide: dict[str, Any]) -> dict[str, Any]:
+    """AI 가 쓴 해설 → home_programs 의 개별 컬럼(ai_refine.apply 가 home_apply_refined 에 싣는다).
+
+    함정 TOP3 는 guide 가 아니라 pitfalls 컬럼, 준비서류는 checklist_docs 컬럼에도 들어간다 — refine_program 과 같은 모양.
+    """
+    out: dict[str, Any] = {
+        "guide": {key: value for key, value in guide.items() if key != "pitfalls"},
+        "checklist_docs": list(guide.get("documents") or []),
+    }
+    if "pitfalls" in guide:
+        out["pitfalls"] = list(guide["pitfalls"])
+    return out
+
+
 def apply_refined(program: NormalizedProgram, refined: dict[str, Any]) -> NormalizedProgram:
     """가공 결과를 프로그램에 다시 채운다 — 요약·대상·금액이 비었을 때만 원문에서 보강."""
     guide = refined.get("guide") or {}

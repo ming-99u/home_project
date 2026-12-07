@@ -22,6 +22,12 @@
   python -m home_data apply-refined --in ../web/data/programs.json            # SUPABASE 키 필요
   python -m home_data apply-refined --in ../web/data/programs.json --dry-run  # 키 없이 확인
   python -m home_data apply-refined --in ../web/data/programs.json --max-new 30  # 하루 신규 상한(기본 30)
+  ※ apply-refined 는 글을 공개로 올리지 못한다 — 새 글은 비공개(pending)로 들어가고 규칙 해설은 AI 가 읽는 초안이다.
+
+  AI 2차 가공(통과한 글만 공개 — docs/ai-refine.md). 피클과 Claude(MCP)가 같은 함수(ai_refine.py)를 탄다:
+  python -m home_data ai-export --limit 20 --out pending_refine.json     # 가공할 글·규칙·초안 (= MCP refine_next)
+  python -m home_data ai-apply --in refined_ready.json [--dry-run]       # 검사·반영·공개       (= MCP refine_save)
+  python -m home_data mcp                                               # MCP 서버(stdio) — pip install "mcp>=2.3,<3"
   python -m home_data apply-refined --in ../web/data/programs.json --no-indexnow  # 검색엔진 알림 생략
 
   내림 목록(규칙 변경 전에 들어간 글 정리 — 입력 파일 옆 retired.json 을 자동으로 읽는다):
@@ -47,7 +53,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from . import attachments, calc_rules, collect_guard, indexnow, pipeline, reviews
+from . import ai_refine, attachments, calc_rules, collect_guard, indexnow, pipeline, reviews
 from .sources import SOURCES, list_sources
 from .supabase import Supabase, SupabaseError
 
@@ -212,8 +218,14 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
         except (calc_rules.CalcRulesError, SupabaseError) as error:
             print(f"  계산기 기준값은 건너뜀 — {error}", file=sys.stderr)
     if not args.dry_run and not args.no_indexnow:
-        # 새 글·갱신 글의 주소를 검색엔진에 알린다 — 실패해도 반영 결과는 그대로 둔다
-        result = indexnow.submit(indexnow.program_urls(applied))
+        # 새 글·갱신 글의 주소를 검색엔진에 알린다 — 실패해도 반영 결과는 그대로 둔다.
+        # 아직 공개 전(pending)인 새 글 주소는 알리지 않는다 — AI 가 쓴 뒤 ai_refine.apply 가 알린다
+        try:
+            states = db.program_states([str(row.get("id")) for row in applied if row.get("id")])
+            visible = {state.get("id") for state in states if state.get("status") in ai_refine.VISIBLE}
+            result = indexnow.submit(indexnow.program_urls([row for row in applied if row.get("id") in visible]))
+        except SupabaseError as error:
+            result = {"error": str(error)}
         if result.get("error"):
             print(f"  IndexNow 알림 건너뜀 — {result['error']}", file=sys.stderr)
         else:
@@ -221,6 +233,42 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
     if counts.get("skipped"):
         print(f"  상한(--max-new {args.max_new})을 넘어 오늘 넣지 않은 새 글 {counts['skipped']}건 — 내일 수집에서 다시 시도된다")
     return 0
+
+
+def cmd_ai_export(args: argparse.Namespace) -> int:
+    """피클 쪽 AI 2차 가공 대기열 — MCP refine_next 와 같은 함수(ai_refine.queue)."""
+    payload = ai_refine.queue(_require_db(), limit=args.limit)
+    _write(Path(args.out), payload)
+    print(f"AI 가공 대기 {payload['counts']} → {args.out}")
+    return 0
+
+
+def cmd_ai_apply(args: argparse.Namespace) -> int:
+    """피클이 쓴 결과 반영 — MCP refine_save 와 같은 함수(ai_refine.apply)."""
+    payload = json.loads(Path(args.input).read_text(encoding="utf-8"))
+    report = ai_refine.apply(_require_db(), payload if isinstance(payload, dict) else {}, dry_run=args.dry_run)
+    if args.report:
+        _write(Path(args.report), report)
+    print(" ".join(f"{key}={value}" for key, value in report["counts"].items()))
+    for item in report["rejected"]:
+        print(f"  · 반려 {item['id']} — {' · '.join(item['problems'][:3])}")
+    for item in report["errors"]:
+        print(f"  ! 실패 {item['id']} — {item['error']}", file=sys.stderr)
+    return 0 if not report["errors"] else 1
+
+
+def cmd_mcp(args: argparse.Namespace) -> int:
+    from . import mcp_server  # mcp 패키지는 이 명령에서만 필요하다
+
+    mcp_server.main()
+    return 0
+
+
+def _require_db() -> Supabase:
+    db = Supabase.from_env()
+    if db is None:
+        raise SupabaseError("SUPABASE_URL·SUPABASE_SERVICE_ROLE_KEY 가 없습니다.")
+    return db
 
 
 def cmd_rules(args: argparse.Namespace) -> int:
@@ -376,6 +424,14 @@ def cmd_reviews_apply(args: argparse.Namespace) -> int:
         raise SupabaseError(
             "SUPABASE_URL·SUPABASE_SERVICE_ROLE_KEY 가 없습니다. --dry-run 으로 모양만 확인할 수 있습니다."
         )
+    if db is not None:
+        # 아직 공개 전(pending)인 공고에는 후기를 붙이지 않는다 — 게시판 카드가 공고 이름을 내보이고 안 열리는 주소로 잇는다.
+        # 공고가 공개된 뒤 같은 글이 다시 수집되면 그때 붙는다(home_upsert_review 는 빈 값으로 덮어쓰지 않는다).
+        states = db.program_states(sorted({str(row["program_id"]) for row in rows if row.get("program_id")}))
+        visible = {state.get("id") for state in states if state.get("status") in ai_refine.VISIBLE}
+        for row in rows:
+            if row.get("program_id") and row["program_id"] not in visible:
+                row.update(program_id=None, program_name=None, program_slug=None)
     for row in rows:
         problems = reviews.validate_tip(row)
         if problems:
@@ -450,7 +506,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-new",
         type=int,
         default=30,
-        help="오늘(KST) 새로 공개할 최대 건수 — 0 이면 제한 없음 (기본 30). 기존 글 갱신은 제한 없음",
+        help="오늘(KST) 만든 글 중 공개된 글이 이만큼이면 새 글을 더 넣지 않는다 — 0 이면 제한 없음 (기본 30). "
+        "새 글은 비공개(pending)로 들어가므로 AI 가 그날 공개한 수가 닿았을 때만 걸린다. 기존 글 갱신은 제한 없음",
     )
     apply.add_argument("--no-close", action="store_true", help="마감일 지난 글 내리기를 건너뛴다")
     apply.add_argument("--no-supersede", action="store_true", help="정정공고로 대체된 원 공고 내리기를 건너뛴다")
@@ -462,6 +519,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="목록에서 내릴 글 id 파일 (기본: 입력 파일과 같은 폴더의 retired.json)",
     )
     apply.set_defaults(func=cmd_apply_refined)
+
+    ai_export = sub.add_parser("ai-export", help="AI 2차 가공 대기열 내보내기 (피클용 — MCP refine_next 와 같다)")
+    ai_export.add_argument("--out", default="pending_refine.json")
+    ai_export.add_argument("--limit", type=int, default=20)
+    ai_export.set_defaults(func=cmd_ai_export)
+
+    ai_apply = sub.add_parser("ai-apply", help="AI 가 쓴 결과 반영·공개 (피클용 — MCP refine_save 와 같다)")
+    ai_apply.add_argument("--in", dest="input", required=True)
+    ai_apply.add_argument("--report", default="")
+    ai_apply.add_argument("--dry-run", action="store_true")
+    ai_apply.set_defaults(func=cmd_ai_apply)
+
+    sub.add_parser("mcp", help="MCP 서버(stdio) — Claude 가 AI 2차 가공을 할 때").set_defaults(func=cmd_mcp)
 
     reviews_cmd = sub.add_parser("reviews", help="청약·입주 후기·팁 후보 수집 + 1인칭 각색")
     reviews_cmd.add_argument("--topic", default="all", help="주제 코드(쉼표) 또는 all")
