@@ -55,8 +55,17 @@ const PUBLIC_PATHS = [
 /**
  * 배포 판 — 엣지 캐시(worker.ts)가 이 값으로 키를 나눈다.
  * 재배포하면 값이 바뀌므로 옛 HTML 이 계속 나가지 않고, 새 배포 전까지는 캐시가 유지된다.
+ *
+ * 2026-12-07: 커밋 SHA 만 쓰면 **같은 커밋으로 다시 배포**했을 때(수집 뒤 수동 Run workflow) 값이 그대로라
+ * 엣지가 옛 HTML 을 계속 내보냈다. 워크플로가 BUILD_ID(커밋+실행번호)를 넘기면 그 값을 쓴다.
  */
-const BUILD_ID = process.env.GITHUB_SHA || process.env.CF_PAGES_COMMIT_SHA || "local";
+const BUILD_ID =
+  process.env.BUILD_ID ||
+  // GitHub Actions 는 실행마다 GITHUB_RUN_ID 를 넣어 준다 — 같은 커밋으로 다시 배포해도 키가 바뀐다.
+  // (워크플로를 고치지 않아도 되도록 기본 환경변수만 쓴다. GITHUB_RUN_ID 가 없으면 커밋 SHA 로 돌아간다)
+  [process.env.GITHUB_SHA, process.env.GITHUB_RUN_ID].filter(Boolean).join("-") ||
+  process.env.CF_PAGES_COMMIT_SHA ||
+  "local";
 
 /**
  * 공개 읽기 API 의 CORS — 허용 출처는 요청 Origin 을 보고 응답 코드(lib/api-guard.ts)가 정한다.

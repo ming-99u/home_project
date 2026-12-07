@@ -390,6 +390,9 @@ def _sentences(text: str) -> list[str]:
     return pieces
 
 
+_THIRD_PERSON = re.compile(r"[가-힣]{2,4}\s*씨(?:가|는|의|를|와|과|께서)?|(?:그|이|저)\s*분(?:은|이|의|를|께서)?")
+
+
 def _score(sentence: str, topic: ReviewTopic) -> int:
     # 규정·안내 문장은 경험담이 아니다 — "…합니다" 로 끝나고 경험 동사가 없으면 버린다
     if _RULE_END.search(sentence) and not _PAST_EXPERIENCE.search(sentence):
@@ -404,6 +407,9 @@ def _score(sentence: str, topic: ReviewTopic) -> int:
         score += 2
     if _GUIDE.search(sentence):
         score -= 2
+    # 블로그 주인공의 이름·호칭이 남은 문장("세모경씨가 계약한 …")은 1인칭 후기가 아니다 (2026-12-07)
+    if _THIRD_PERSON.search(sentence):
+        score -= 5
     if len(sentence) > 130:
         score -= 1
     return score

@@ -3,7 +3,7 @@ import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
-import { FIELD_TIPS_NOTE, reviewTopicLabel, tipExcerpt, type FieldTip } from "@/lib/reviews";
+import { FIELD_TIPS_NOTE, reviewTopicLabel, stripThirdPerson, tipExcerpt, type FieldTip } from "@/lib/reviews";
 
 /**
  * 공고 상세의 "청약·입주 현장 후기".
@@ -12,15 +12,19 @@ import { FIELD_TIPS_NOTE, reviewTopicLabel, tipExcerpt, type FieldTip } from "@/
  * 다른 칸이라 따로 둔다 — 회원 글에는 댓글·작성이 붙지만 이 칸은 읽기만 한다.
  */
 export default function FieldTips({ tips, topic }: { tips: FieldTip[]; topic?: string }) {
-  if (!tips.length) return null;
+  // 3인칭 이름이 남은 문장은 빼고 그린다 — 문장이 하나도 안 남는 팁은 카드도 만들지 않는다(2026-12-07)
+  const shown = tips
+    .map((tip) => ({ ...tip, body: stripThirdPerson(tip.body) }))
+    .filter((tip) => tip.body.trim().length > 0);
+  if (!shown.length) return null;
   return (
     <section id="field-tips" aria-labelledby="field-tips-heading">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <Heading level={2} id="field-tips-heading">청약·입주 현장 후기</Heading>
-        <Badge variant="info" label={`${tips.length}건`} />
+        <Badge variant="info" label={`${shown.length}건`} />
       </div>
       <div className="space-y-3">
-        {tips.map((tip) => (
+        {shown.map((tip) => (
           <Card key={tip.id} elevation="low" padding={5}>
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="neutral" label={reviewTopicLabel(tip.topic || topic)} />

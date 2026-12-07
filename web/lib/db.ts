@@ -13,7 +13,7 @@ import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
 import { normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
-import { daysUntil, deadlineEnd, kstDate } from "./deadline";
+import { daysUntil, deadlineEnd, isPastEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
 import { rentalLine } from "./rental-terms";
 
@@ -316,9 +316,11 @@ export async function listPrograms(
   const hasNext = rows.length > pageSize;
   const page = hasNext ? rows.slice(0, pageSize) : rows;
 
+  // 날짜 이중 확인 — 상태값과 별개로, 마감 문구에만 지난 날짜가 있는 공고를 목록에서 뺀다(2026-12-07)
+  const openPage = page.filter((row) => !isPastEnd(row.apply_end, row.deadline));
   return {
     // 정정공고가 같은 단지로 두 줄 뜨지 않게 한 장으로 합친다 (lib/amendments.ts)
-    records: await withReviewCounts(collapseAmendments(page.map(toProgramRecord))),
+    records: await withReviewCounts(collapseAmendments(openPage.map(toProgramRecord))),
     ...(hasNext ? { offset: String(from + pageSize) } : {}),
   };
 }
@@ -811,7 +813,7 @@ export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]
     .order("collected_at", { ascending: false, nullsFirst: false })
     .limit(limit);
   if (error) throw new Error(`llms home_programs 조회 실패: ${error.message}`);
-  return (data ?? []) as unknown as LlmsProgramRow[];
+  return ((data ?? []) as unknown as LlmsProgramRow[]).filter((row) => !isPastEnd(row.apply_end, row.deadline));
 }
 
 /**
@@ -862,13 +864,23 @@ export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: st
   // (11-11 에 며칠 전 판이 나간 것은 Vercel CDN 이 s-maxage 판을 계속 돌려준 탓이었다)
   const { data, error } = await publicDb()
     .from("home_programs")
-    .select("slug,collected_at,source_updated_at,created_at")
+    .select("slug,collected_at,source_updated_at,created_at,apply_end,deadline")
     .in("status", VISIBLE_STATUS)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
     .not("slug", "is", null)
     .limit(5000);
   if (error) throw new Error(`사이트맵 home_programs 조회 실패: ${error.message}`);
-  return ((data ?? []) as { slug: string; collected_at: string | null; source_updated_at: string | null; created_at: string | null }[])
+  type SitemapRow = {
+    slug: string;
+    collected_at: string | null;
+    source_updated_at: string | null;
+    created_at: string | null;
+    apply_end: string | null;
+    deadline: string | null;
+  };
+  // 마감 문구에만 날짜가 있는 공고도 날짜로 한 번 더 거른다(2026-12-07) — 목록·llms 와 같은 기준
+  return ((data ?? []) as SitemapRow[])
+    .filter((r) => !isPastEnd(r.apply_end, r.deadline))
     .map((r) => ({ slug: r.slug, lastmod: r.collected_at || r.source_updated_at || r.created_at || null }));
 }
 

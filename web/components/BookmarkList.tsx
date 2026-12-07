@@ -12,7 +12,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { useEffect, useState } from "react";
 import { useBookmarks } from "./BookmarkProvider";
-import { daysUntil, dDayLabel, deadlineEnd } from "@/lib/deadline";
+import { daysUntil, deadlineDisplay, deadlineEnd } from "@/lib/deadline";
 import { plainText } from "@/lib/site";
 
 interface Item {
@@ -72,7 +72,7 @@ export default function BookmarkList() {
             return (
               <li key={it.id} className={`flex items-center gap-3 py-3 ${closed ? "opacity-50" : ""}`}>
                 <span className="min-w-[62px] shrink-0 text-center">
-                  <Badge variant={days !== null && days >= 0 && days <= 7 ? "error" : "neutral"} label={dDayLabel(days)} />
+                  <Badge variant={days !== null && days >= 0 && days <= 7 ? "error" : "neutral"} label={deadlineDisplay(f.마감일).dday} />
                 </span>
                 <div className="min-w-0 flex-1">
                   {href ? (

@@ -80,10 +80,11 @@ for (const item of content.DEPOSIT_FAQ.concat(content.ELIGIBILITY_FAQ)) {
 
 // ── 비교 글: 세 편이 서로 다른 주소이고, 표·출처·FAQ 가 비어 있지 않다 ────
 const compare = lib('compare-content');
-assert.equal(compare.COMPARE_PAGES.length, 3);
-assert.equal(new Set(compare.COMPARE_PAGES.map((page) => page.slug)).size, 3);
+assert.ok(compare.COMPARE_PAGES.length >= 3);
+assert.equal(new Set(compare.COMPARE_PAGES.map((page) => page.slug)).size, compare.COMPARE_PAGES.length);
 for (const page of compare.COMPARE_PAGES) {
-  assert.ok(page.title.includes(page.a) && page.title.includes(page.b), page.title);
+  // 제목이 두 유형을 부르는지 — 짧은 제목(shortTitle)을 그대로 쓰는 글도 있다
+  assert.ok(page.title.includes(page.shortTitle) || (page.title.includes(page.a) && page.title.includes(page.b)), page.title);
   assert.ok(page.table.length >= 6, `${page.slug} 비교표`);
   for (const row of page.table) assert.ok(row.a && row.b, `${page.slug} ${row.label}`);
   assert.ok(page.sections.length >= 3, `${page.slug} 본문`);
