@@ -22,3 +22,6 @@ out/
 .DS_Store
 .idea/
 .vscode/
+
+# 피클 2차 가공 대기열 (로컬 작업 사본 — 실제 대기열은 pipeline/queue 브랜치에만 있다)
+.queue/

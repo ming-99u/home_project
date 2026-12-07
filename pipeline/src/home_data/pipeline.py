@@ -1,8 +1,9 @@
 """파이프라인 — 수집 → 2차 가공 → 스냅샷/DB 반영.
 
   collect        LH·SH·GH 목록·상세·첨부 → web/data/programs.json (또는 --out)
-  refine         스냅샷을 다시 가공(규칙이 바뀌었거나 첨부가 늘었을 때)
-  apply-refined  Supabase home_upsert_program + home_apply_refined
+  refine         스냅샷을 다시 가공(규칙이 바뀌었거나 첨부가 늘었을 때) — AI 가 읽는 초안
+  apply-refined  Supabase home_upsert_program + home_apply_refined (새 글은 status='pending')
+  ai-export / ai-apply · MCP refine_next / refine_save  AI 2차 가공 — 통과한 글만 공개 (ai_refine.py)
 
 모든 단계가 멱등이다: 같은 입력을 다시 넣으면 같은 결과가 되고, 글 원문(content_hash)이나
 첨부(attachment_hash)가 바뀌었을 때만 해설을 다시 만든다.
@@ -438,6 +439,36 @@ def refined_payload(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# ── AI 가 쓴 뒤에만 공개 ────────────────────────────────
+# 새 글은 'pending' 으로 들어간다 — 화면(VISIBLE_STATUS)·공개 RLS 에 없는 값이라 어디에도 안 나온다.
+# AI 2차 가공(ai_refine.apply)이 검사를 통과한 해설을 쓰면 그때 'published' 가 된다.
+PENDING_STATUS = "pending"
+SKIPPED_STATUS = "skipped"  # AI 가 "이 글은 올리지 않는다"고 판단한 글 — 원문이 바뀌면 다시 pending
+AI = "ai"
+
+
+def is_ai(state: dict[str, Any] | None) -> bool:
+    return bool(state) and (state or {}).get("refined_by") == AI
+
+
+def upsert_status(row: dict[str, Any], state: dict[str, Any] | None) -> str | None:
+    """규칙 경로가 home_upsert_program 에 실어 보낼 status — None 이면 싣지 않는다(DB 값 유지).
+
+    규칙 경로는 글을 공개로 올리지 못한다: 새 글은 pending, AI 를 기다리는 글은 그대로 둔다.
+    이미 공개돼 있던 글(AI 도입 전 글 포함)의 상태 처리는 예전과 같다.
+    """
+    status = str(row.get("status") or "")
+    if state is None:
+        return status if status == "expired" else PENDING_STATUS
+    current = str(state.get("status") or "")
+    if current == PENDING_STATUS:
+        return "expired" if status == "expired" else None
+    if current == SKIPPED_STATUS:
+        changed = str(row.get("content_hash") or "") != str(state.get("content_hash") or "")
+        return PENDING_STATUS if changed else None
+    return status or None
+
+
 def apply_rows(
     rows: Iterable[dict[str, Any]],
     db: Supabase | None,
@@ -449,20 +480,43 @@ def apply_rows(
 ) -> dict[str, int]:
     """스냅샷을 DB 에 반영한다.
 
-    max_new     : 오늘(KST) 새로 공개할 수 있는 최대 건수(기본 30, 0 이면 제한 없음).
+    규칙 경로는 글을 공개로 올리지 못한다 — 새 글은 status='pending'(비공개)으로 들어가고,
+    AI 가 쓴 해설(guide.refined_by == "ai")은 규칙 해설로 덮어쓰지 않는다(kept_ai). 공개는 ai_refine.apply 가 한다.
+
+    max_new     : 오늘(KST) 만든 글 중 이미 공개된 글이 이만큼이면 새 글을 더 넣지 않는다(기본 30, 0 이면 제한 없음).
+                  새 글은 pending 으로 들어가므로, AI 가 그날 공개한 글 수가 상한에 닿았을 때만 걸린다.
                   새 글만 막는다 — 이미 있는 글의 갱신은 몇 건이든 그대로 반영한다.
     close_expired: 반영이 끝나면 마감일 지난 글을 status='expired' 로 내린다.
                    (수집이 매일 30건뿐이라, 수집에서 밀려난 글은 마감이 지나도 목록에 남는다)
     applied      : 넣으면 실제로 반영된 행을 여기에 모은다 — IndexNow 로 알릴 주소를 만들 때 쓴다.
     """
-    counts = {"uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0}
+    counts = {
+        "uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0,
+        "kept_ai": 0,
+    }
+    rows = list(rows)
+    # 글마다 지금 상태를 먼저 읽는다 — 새 글인지, AI 가 쓴 해설이 있는지에 따라 쓰는 것이 달라진다.
+    # 못 읽으면 "새 글을 공개로 올리는" 사고가 날 수 있으므로 여기서 멈춘다(SupabaseError 를 그대로 올린다).
+    states: dict[str, dict[str, Any]] = {}
+    if db is not None and not dry_run:
+        states = {
+            str(state.get("id")): state
+            for state in db.program_states([str(row.get("id") or "") for row in rows if row.get("id")])
+        }
     for row in rows:
         if dry_run or db is None:
             counts["uploaded"] += 1
             counts["refined"] += 1
             continue
+        state = states.get(str(row.get("id") or ""))
+        payload = upsert_payload(row)
+        status = upsert_status(row, state)
+        if status is None:
+            payload.pop("status", None)
+        else:
+            payload["status"] = status
         try:
-            upserted = db.upsert_program(upsert_payload(row), max_new=max_new)
+            upserted = db.upsert_program(payload, max_new=max_new)
         except Exception:  # noqa: BLE001 — 호출부에서 요약해 보고한다
             counts["errors"] += 1
             continue
@@ -475,8 +529,15 @@ def apply_rows(
             applied.append(row)
         if upserted == "inserted":
             counts["inserted"] += 1
+        refined = refined_payload(row)
+        if is_ai(state):
+            # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.
+            # 원문이 바뀌었으면 AI 대기열(ai_refine.queue)에 changed 로 다시 오른다.
+            for key in ("guide", "pitfalls", "checklist_docs"):
+                refined.pop(key, None)
+            counts["kept_ai"] += 1
         try:
-            result = db.apply_refined(refined_payload(row))
+            result = db.apply_refined(refined)
         except Exception:  # noqa: BLE001
             counts["errors"] += 1
             continue

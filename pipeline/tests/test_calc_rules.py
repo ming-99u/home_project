@@ -23,6 +23,10 @@ class FakeDb:
     def calc_rule(self, slug: str):
         return self.existing.get(slug)
 
+    # 검색 알림 전 공개 상태 확인(AI 가공 게이트) — 이 테스트는 반영된 글이 없다
+    def program_states(self, ids=None):
+        return []
+
     # 정정공고 승계(2026-12-05) — 이 테스트는 기준값만 본다: 승계할 후보가 없다
     def amendment_candidates(self):
         return []

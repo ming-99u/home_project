@@ -15,6 +15,10 @@ const { VISIBLE_STATUS, EXPIRED_STATUS, DETAIL_STATUS, isExpired } = mod.exports
 assert.deepEqual([...VISIBLE_STATUS].sort(), ['draft', 'published']);
 assert.ok(!VISIBLE_STATUS.includes('expired'), '마감으로 내린 글은 목록·검색 상태에 들어가면 안 된다');
 assert.ok(!VISIBLE_STATUS.includes('error'), '수집·발행 실패 글은 화면에 내지 않는다');
+// AI 2차 가공 대기(pending)·건너뜀(skipped) 글은 목록에도 상세에도 나오면 안 된다 (docs/ai-refine.md)
+for (const hidden of ['pending', 'skipped']) {
+  assert.ok(!VISIBLE_STATUS.includes(hidden) && !DETAIL_STATUS.includes(hidden), `${hidden} 글은 화면에 내지 않는다`);
+}
 assert.equal(EXPIRED_STATUS, 'expired');
 // 상세는 마감된 글도 읽는다 — "마감된 지원사업" 안내를 보여 주려고
 assert.deepEqual(DETAIL_STATUS, [...VISIBLE_STATUS, 'expired']);

@@ -6,7 +6,8 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 | 파일 | 언제 | 하는 일 |
 |---|---|---|
 | `ci.yml` | push·PR | `tsc`, `eslint`, `npm test`, `pytest`, `ruff` |
-| `daily-collect.yml` | 매일 21:30 UTC (06:30 KST) | LH·SH·GH 수집 + 첨부 추출 + 가공 + Supabase 반영 (하루 새 글 30건 상한, 마감 글 자동 내림) + 청약·입주 현장 후기 수집 |
+| `daily-collect.yml` | 매일 21:30 UTC (06:30 KST) | LH·SH·GH 수집 + 첨부 추출 + 규칙 가공(초안) + Supabase 반영(새 글은 비공개 `pending`, 마감 글 자동 내림) + AI 가공 대기열 내보내기 + 청약·입주 현장 후기 수집 |
+| `ai-apply.yml` | 피클이 결과를 올리면(dispatch)·매일 09:30 KST 안전망·손으로 | 피클이 쓴 AI 2차 가공 결과를 검사·반영하고 **통과한 새 글을 공개** — `docs/ai-refine.md` |
 | `refine.yml` | 손으로 | 다시 수집(본문 생략) → `refined.json` artifact |
 | `apply-refined.yml` | 손으로 | `refined.json` artifact → Supabase 반영 |
 | `cloudflare-deploy.yml` | main push(web 변경) | Cloudflare Workers 배포 |
@@ -18,9 +19,8 @@ LH·SH·GH 를 두 번 두드리던 일을 막습니다. 수집 이력은 `pipel
 날짜는 UTC 로 적힌 값을 KST 로 바꿔 비교합니다. 실패만 한 소스는 막지 않고 다시 받습니다.
 정말 한 번 더 받으려면 `collect --force`. 가드는 코드(`pipeline/src/home_data/collect_guard.py`) 안에 있습니다.
 
-이 워크플로에는 아직 `actions/cache` 가 없어서, **GitHub Actions 실행 사이에도 이어지게 하려면** 아래 스텝을
-`daily-collect.yml`(과 이 폴더 사본)에 넣습니다 — `checkout` 다음, 수집 앞입니다. 넣지 않으면 같은 작업 폴더에서
-다시 도는 실행(데스크톱·로컬)에서만 이어집니다 — 상태가 없으면 그냥 수집합니다(막지 않음).
+**GitHub Actions 실행 사이에도 이어지도록** `daily-collect.yml` 에 아래 스텝이 들어 있습니다 — `checkout` 다음, 수집 앞입니다.
+이 스텝이 없으면 같은 작업 폴더에서 다시 도는 실행(데스크톱·로컬)에서만 이어집니다 — 상태가 없으면 그냥 수집합니다(막지 않음).
 
 ```yaml
       - uses: actions/cache@v4
@@ -36,7 +36,7 @@ LH·SH·GH 를 두 번 두드리던 일을 막습니다. 수집 이력은 `pipel
 1. 저장소 → **Add file → Create new file**
 2. 파일 이름에 `.github/workflows/ci.yml` 을 그대로 입력한다 (`/` 를 치면 폴더가 만들어진다)
 3. 이 폴더의 `ci.yml` 내용을 복사해 붙여 넣고 **Commit changes**
-4. 같은 방법으로 나머지 4개를 옮긴다 (`daily-collect.yml`, `refine.yml`, `apply-refined.yml`, `cloudflare-deploy.yml`)
+4. 같은 방법으로 나머지를 옮긴다 (`daily-collect.yml`, `ai-apply.yml`, `refine.yml`, `apply-refined.yml`, `cloudflare-deploy.yml`)
 5. **Settings → Secrets and variables → Actions**
    - Secrets: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `AUTH_SECRET`, `CLOUDFLARE_API_TOKEN`,
      `CLOUDFLARE_ACCOUNT_ID`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`

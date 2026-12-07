@@ -1,0 +1,71 @@
+name: AI 2차 가공 반영 (피클 결과 → 공개)
+
+# 피클이 pipeline/queue 브랜치에 올린 refined_ready.json 을 검사·반영한다. 통과한 새 글만 공개된다.
+# Claude 가 MCP(refine_save)로 저장할 때와 같은 함수(ai_refine.apply)가 돈다 — docs/ai-refine.md
+#
+# 트리거: ① 피클이 올린 뒤 보내는 repository_dispatch(refined-ready)  ② 손으로  ③ 매일 09:30 KST 안전망
+on:
+  repository_dispatch:
+    types: [refined-ready]
+  workflow_dispatch:
+  schedule:
+    - cron: "30 0 * * *"
+
+concurrency:
+  group: ai-apply
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+  QUEUE_REPO: ${{ github.repository }}
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install pypdf olefile
+
+      - name: 피클이 올린 결과 받기
+        id: fetch
+        run: |
+          tools/queue/queue.sh get refined_ready.json "$RUNNER_TEMP/refined_ready.json" || echo '{}' > "$RUNNER_TEMP/refined_ready.json"
+          python3 - "$RUNNER_TEMP/refined_ready.json" <<'PY' >> "$GITHUB_OUTPUT"
+          import json, sys
+          try:
+              data = json.load(open(sys.argv[1], encoding="utf-8"))
+          except Exception:
+              data = {}
+          print("items=%d" % (len(data.get("items") or []) + len(data.get("skipped") or [])))
+          PY
+
+      - name: 검사 · 반영 · 공개
+        id: apply
+        if: steps.fetch.outputs.items != '0'
+        working-directory: pipeline
+        env:
+          PYTHONPATH: src
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        # 새로 공개한 주소는 IndexNow 로 알린다 — 열쇠·사이트 주소는 코드 기본값(indexnow.py)
+        run: python -m home_data ai-apply --in "$RUNNER_TEMP/refined_ready.json" --report "$RUNNER_TEMP/last_apply.json"
+
+      - name: 반영 결과 올리기 (피클이 읽는다)
+        if: always() && steps.fetch.outputs.items != '0'
+        run: |
+          [ -f "$RUNNER_TEMP/last_apply.json" ] || exit 0
+          tools/queue/queue.sh put last_apply.json "$RUNNER_TEMP/last_apply.json" "chore(queue): AI 가공 반영 결과"
+
+      - name: 처리한 결과 파일 비우기
+        if: steps.apply.outcome == 'success'
+        run: tools/queue/queue.sh clear "$RUNNER_TEMP/refined_ready.json"

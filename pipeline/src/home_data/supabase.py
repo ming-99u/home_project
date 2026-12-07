@@ -5,6 +5,7 @@
   * POST /rest/v1/rpc/home_close_expired    — 마감일 지난 글 내리기
   * POST /rest/v1/rpc/home_supersede_program — 정정공고가 있으면 원 공고 내리기(006)
   * GET  /rest/v1/home_refine_queue         — 가공 대기열
+  * GET·PATCH /rest/v1/home_programs        — AI 2차 가공(ai_refine): 상태 읽기·조건부 쓰기
 
 키는 환경변수(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)로만 받고, 오류 메시지에도 넣지 않는다.
 """
@@ -207,4 +208,72 @@ class Supabase:
     def pending(self, limit: int = 50) -> list[dict[str, Any]]:
         query = urllib.parse.urlencode({"select": "*", "limit": str(max(1, limit))})
         rows = self._request("GET", f"home_refine_queue?{query}")
-        return rows if isinstance(rows, list) else []
+        # AI 가 쓴 해설은 규칙 가공이 다시 만들지 않는다 — 원문이 바뀐 글은 AI 대기열(ai_refine.queue)이 맡는다
+        return [row for row in rows if (row.get("guide") or {}).get("refined_by") != "ai"] if isinstance(rows, list) else []
+
+    # ── AI 2차 가공(ai_refine) ────────────────────────────
+    STATE_SELECT = (
+        "id,slug,status,views,apply_end,deadline,content_hash,attachment_hash,"
+        "refined_by:guide->>refined_by,ai_content_hash:guide->>content_hash,ai_attachment_hash:guide->>attachment_hash"
+    )
+
+    @staticmethod
+    def _id_list(ids: list[str]) -> str:
+        # id 는 "소스:공고번호" — 괄호는 인코딩하지 않는다
+        return "id=in.(" + ",".join(urllib.parse.quote(value, safe="") for value in ids) + ")"
+
+    def program_states(self, ids: list[str] | None = None, *, cap: int = 5000) -> list[dict[str, Any]]:
+        """글의 상태만(큰 칸 없이) — 누가 가공했는지(refined_by)와 그때의 원문 지문.
+
+        ids 를 주면 그 글들만, 안 주면 AI 가공 대기(pending)와 보이는 글(published·draft) 전부.
+        """
+        out: list[dict[str, Any]] = []
+        if ids is not None:
+            clean = [str(value) for value in ids if value]
+            for start in range(0, len(clean), 100):
+                query = f"select={self.STATE_SELECT}&{self._id_list(clean[start : start + 100])}"
+                rows = self._request("GET", f"home_programs?{query}")
+                out.extend(row for row in rows or [] if isinstance(row, dict))
+            return out
+        while len(out) < cap:
+            page = min(1000, cap - len(out))
+            query = (
+                f"select={self.STATE_SELECT}&status=in.(pending,published,draft)&deleted_at=is.null"
+                f"&order=id&limit={page}&offset={len(out)}"
+            )
+            rows = self._request("GET", f"home_programs?{query}")
+            if not isinstance(rows, list):
+                break
+            out.extend(row for row in rows if isinstance(row, dict))
+            if len(rows) < page:
+                break
+        return out
+
+    def programs_by_ids(self, ids: list[str]) -> list[dict[str, Any]]:
+        """글 전체 행 — AI 가 읽을 원문·초안을 실어 보내고, 반영 직전에 다시 확인하는 데 쓴다."""
+        out: list[dict[str, Any]] = []
+        clean = [str(value) for value in ids if value]
+        for start in range(0, len(clean), 50):
+            rows = self._request("GET", f"home_programs?select=*&{self._id_list(clean[start : start + 50])}")
+            out.extend(row for row in rows or [] if isinstance(row, dict))
+        return out
+
+    def patch_program(self, program_id: str, fields: dict[str, Any], *, content_hash: str) -> bool:
+        """원문 지문이 그대로일 때만 칸을 고친다(조건부 쓰기) — 그사이 원문이 바뀌었으면 아무것도 안 쓴다."""
+        query = urllib.parse.urlencode({"id": f"eq.{program_id}", "content_hash": f"eq.{content_hash}"})
+        result = self._request("PATCH", f"home_programs?{query}", fields, prefer="return=representation")
+        return bool(isinstance(result, list) and result)
+
+    def refine_rules(self) -> dict[str, Any]:
+        """운영자가 `/admin/rules` 에서 고친 지금의 2차 가공 규칙(home_refine_rules) — AI 2차 가공의 지침.
+
+        규칙이 없거나 표를 못 읽으면 빈 값.
+        """
+        query = urllib.parse.urlencode({"select": "version,body,created_at", "is_current": "is.true", "limit": "1"})
+        try:
+            rows = self._request("GET", f"home_refine_rules?{query}")
+        except SupabaseError:
+            return {}
+        if isinstance(rows, list) and rows and isinstance(rows[0], dict):
+            return rows[0]
+        return {}
