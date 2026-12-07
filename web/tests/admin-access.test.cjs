@@ -1,7 +1,7 @@
 // 운영자 접근 제어 · 회원 신원 · 보안 헤더 — 회귀 방지 (node tests/admin-access.test.cjs)
 //
 // 지키려는 것
-//  1) 코드에 박아 둔 기본 운영자 계정(admin@gmail.com)이 다시 생기지 않는다  ← 권한 탈취 경로
+//  1) 코드에 박아 둔 기본 운영자 계정이 다시 생기지 않는다  ← 권한 탈취 경로
 //  2) 운영자 판별은 ADMIN_EMAILS(서버 전용)만 본다. NEXT_PUBLIC_* 같은 공개 값으로는 열리지 않는다
 //  3) 회원 API 는 이메일이 아니라 memberId(members.id)를 먼저 쓴다 ← 이메일 없는 카카오 계정의 401 방지
 //  4) 개인화 화면은 no-store, 모든 응답에 기본 보안 헤더가 붙는다
@@ -46,9 +46,11 @@ const savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
 function main() {
   // ── 1) 하드코딩된 운영자 계정이 남아 있지 않다 ──
   const sources = [...walk('app'), ...walk('lib'), ...walk('components')];
-  const offenders = sources.filter((rel) =>
-    /admin@gmail\.com/.test(stripComments(fs.readFileSync(path.join(root, rel), 'utf8')))
-  );
+  const offenders = sources.filter((rel) => {
+    const code = stripComments(fs.readFileSync(path.join(root, rel), 'utf8'));
+    // 운영자 주소를 코드에 박아 두는 형태(기본값 상수·`||` 로 붙는 이메일 리터럴)를 잡는다
+    return /DEFAULT_ADMIN_EMAIL\s*=/.test(code) || /ADMIN_EMAILS\s*\|\|\s*["'`][^"'`]*@/.test(code);
+  });
   assert.deepEqual(offenders, [], `기본 운영자 계정이 코드에 박혀 있다: ${offenders.join(', ')}`);
 
   // ── 2) 운영자 이메일 판별 ──
@@ -57,7 +59,7 @@ function main() {
   delete process.env.ADMIN_EMAILS;
   process.env.NEXT_PUBLIC_CONTACT_EMAIL = 'contact@example.com';
   assert.equal(adminEmails().size, 0, 'ADMIN_EMAILS 가 없으면 허용 목록은 비어 있어야 한다');
-  assert.equal(isAdminEmail('admin@gmail.com'), false, '예전 기본 계정이 다시 운영자가 되면 안 된다');
+  assert.equal(isAdminEmail('operator@example.com'), false, '예전 기본 계정이 다시 운영자가 되면 안 된다');
   assert.equal(isAdminEmail('contact@example.com'), false, '공개 환경변수(NEXT_PUBLIC_*)는 권한이 아니다');
   assert.equal(isAdminEmail(''), false);
   assert.equal(isAdminEmail(null), false);
@@ -71,7 +73,7 @@ function main() {
 
   delete process.env.ADMIN_EMAILS;
   process.env.ADMIN_EMAILS = '';
-  assert.equal(isAdminEmail('admin@gmail.com'), false, '빈 값이면 아무도 운영자가 아니다(닫힌 쪽으로 실패)');
+  assert.equal(isAdminEmail('operator@example.com'), false, '빈 값이면 아무도 운영자가 아니다(닫힌 쪽으로 실패)');
 
   // ── 3) 세션 신원 — memberId 우선 ──
   const { pickSessionIdentity } = loadPure('lib/session-identity.ts');

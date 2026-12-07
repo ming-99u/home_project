@@ -5,7 +5,7 @@
  *   1) 서버 환경변수 `ADMIN_EMAILS` (쉼표 구분) — 부트스트랩용
  *   2) DB `home_members.is_admin` (024 마이그레이션) — 권장 경로. lib/admin.ts 가 본다
  *
- * 예전에는 `DEFAULT_ADMIN_EMAIL = "admin@gmail.com"` 을 코드에 박아 두었다. 그 계정이 DB 에 없으면
+ * 예전에는 `DEFAULT_ADMIN_EMAIL` 에 운영자 주소를 코드에 박아 두었다. 그 계정이 DB 에 없으면
  * 누구든 그 주소로 먼저 가입해 운영자가 될 수 있었다(권한 탈취). 기본값은 두지 않는다 —
  * `ADMIN_EMAILS` 가 비어 있으면 이 경로로는 아무도 운영자가 아니다(닫힌 쪽으로 실패).
  *
