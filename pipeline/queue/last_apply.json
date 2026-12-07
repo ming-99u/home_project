@@ -1,31 +1,25 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-07T22:44:08+00:00",
+  "applied_at": "2026-12-07T22:49:50+00:00",
   "dry_run": false,
   "counts": {
-    "applied": 4,
+    "applied": 3,
     "published": 0,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
-    "skipped": 1,
+    "skipped": 0,
     "errors": 0
   },
   "applied": [
-    "lh:2015122300021054",
-    "lh:2015122300021055",
-    "lh:2015122300021129",
-    "lh:2015122300021136"
+    "lh:2015122300021128",
+    "lh:2015122300021147",
+    "lh:2015122300021155"
   ],
   "published": [],
   "stale": [],
   "missing": [],
   "rejected": [],
-  "skipped": [
-    {
-      "id": "gh:885",
-      "reason": "잔여세대 일반매각(분양) 공고 — 임대 공고가 아니라 공공임대모아 게시 대상이 아님"
-    }
-  ],
+  "skipped": [],
   "errors": []
 }
