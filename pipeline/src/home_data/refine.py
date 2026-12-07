@@ -322,9 +322,14 @@ _DOC_SUFFIX = (
 
 
 def looks_like_doc(line: str) -> bool:
-    """서류 목록 한 칸으로 쓸 수 있는 짧은 말인지 — 설명문·표 머리글은 뺀다."""
+    """서류 목록 한 칸으로 쓸 수 있는 짧은 말인지 — 설명문·표 머리글·불릿 조각은 뺀다."""
     plain = _strip_bullet(line).strip(" .·-")
     if not (2 <= len(plain) <= 40):
+        return False
+    # 기호·괄호만 남은 조각("", "(", "·")은 서류가 아니다 (2026-12-07)
+    if not re.search(r"[가-힣]", plain):
+        return False
+    if plain.startswith(("|", "(", "[", ")", "]", ":")):
         return False
     if any(end in plain for end in ("다.", "요.", "경우", "때문", "합니다", "입니다", "제출하")):
         return False
@@ -358,10 +363,14 @@ def documents(text: str) -> list[str]:
     """
     lines = _lines(text)
     found: list[str] = []
+    # 띄어쓰기만 다른 같은 서류("제공 동의서" / "제공동의서")를 한 번만 남긴다 (2026-12-07)
+    seen: set[str] = set()
 
     def add(items: list[str]) -> None:
         for item in items:
-            if item not in found:
+            key = re.sub(r"[\s·ㆍ.,]+", "", item)
+            if key and key not in seen:
+                seen.add(key)
                 found.append(item)
 
     # 1) '제출서류' 머리말 — 같은 줄에 이어 적힌 서류 + 아래 20줄

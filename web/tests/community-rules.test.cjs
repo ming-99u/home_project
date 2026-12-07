@@ -64,12 +64,12 @@ assert.ok(long.text.length <= R.LIMITS.previewChars + 1, '아주 긴 한 줄은 
 assert.ok(long.text.endsWith('…'));
 
 // ── 작성자 이름은 가린다 ─────────────────────────────────────
-assert.equal(R.maskAuthor('강민구'), '강○○');
+assert.equal(R.maskAuthor('홍길동'), '홍○○');
 assert.equal(R.maskAuthor('김'), '김');
 assert.equal(R.maskAuthor(''), '회원');
 assert.equal(R.maskAuthor(null), '회원');
 assert.equal(R.maskAuthor(undefined), '회원');
-assert.ok(!R.maskAuthor('강민구').includes('민구'), '실명이 그대로 나가지 않는다');
+assert.ok(!R.maskAuthor('홍길동').includes('길동'), '실명이 그대로 나가지 않는다');
 
 // ── 수정·삭제 권한 ───────────────────────────────────────────
 assert.equal(R.canEdit({ member_id: 'm1' }, 'm1'), true);

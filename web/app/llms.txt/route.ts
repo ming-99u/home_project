@@ -102,8 +102,11 @@ export async function GET() {
         kind,
         // 단지 이름이 공고명에 이미 들어 있으면 두 번 적지 않는다
         complex && !p.name.includes(complex) ? complex : "",
+        // 임대료(보증금·월세)와 마감을 **둘 다** 적는다 — 접수기간이 있어도 마감일을 따로 알 수 있게 (2026-12-07)
         terms || p.amount || "",
-        window ? `접수 ${window}` : deadline ? `마감 ${deadline}` : "",
+        window ? `접수 ${window}` : "",
+        deadline ? `마감 ${deadline}` : "",
+        !window && !deadline ? "기간 확인" : "",
       ].filter(Boolean);
       const name = p.name.replace(/\[/g, "(").replace(/\]/g, ")");
       const desc = facts.length ? facts.join(" · ") : plainText(p.summary) || "공공임대 공고";

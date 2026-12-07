@@ -25,8 +25,23 @@ export function stripTipBoilerplate(text: string): string {
   return cleaned;
 }
 
-export interface FieldTip {
-  id: string;
+/**
+ * 3인칭 호칭이 남은 문장을 걷어 낸다 — "세모경씨가 계약한 행복주택은 감액 연 3.5%가 맞았더라"(2026-12-07 실제 화면).
+ * 블로그 글의 주인공 이름을 그대로 두면 사이트가 '남의 후기'를 옮겨 적은 것처럼 보인다.
+ * 남는 문장이 없으면 빈 문자열 — 부르는 쪽이 그 팁을 그리지 않는다.
+ */
+const THIRD_PERSON = /[가-힣]{2,4}\s*씨(?:가|는|의|를|와|과|께서)?|(?:그|이|저)\s*분(?:은|이|의|를|께서)?/;
+
+export function stripThirdPerson(text: string): string {
+  const sentences = String(text ?? "")
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (!sentences.length) return "";
+  return sentences.filter((sentence) => !THIRD_PERSON.test(sentence)).join(" ");
+}
+
+export interface FieldTip {  id: string;
   program_id: string | null;
   program_name: string | null;
   program_slug: string | null;
@@ -150,7 +165,7 @@ export async function countFieldTips(
 
 /** 팁 한 줄 요약 — 카드 밖(게시판)에서 쓴다. 문장이 잘려도 말이 되게 마침표에서 끊는다 */
 export function tipExcerpt(body: string, max = 120): string {
-  const text = String(body ?? "").replace(/\s+/g, " ").trim();
+  const text = stripThirdPerson(String(body ?? "")).replace(/\s+/g, " ").trim();
   if (text.length <= max) return text;
   const cut = text.slice(0, max);
   const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("다 "), cut.lastIndexOf("요 "));

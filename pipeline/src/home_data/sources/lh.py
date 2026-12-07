@@ -311,7 +311,8 @@ def _schedule(text: str) -> dict[str, str]:
     for label, key in patterns:
         match = re.search(re.escape(label) + r"\s*[:：]\s*([^\n]{0,60})", text)
         if match and key not in out:
-            value = normalize.clean(match.group(1))
+            # 날짜가 없는 값(다음 줄 라벨)은 일정이 아니다 (2026-12-07)
+            value = normalize.schedule_value(match.group(1))
             if value and value != "~":
                 out[key] = value
     return out

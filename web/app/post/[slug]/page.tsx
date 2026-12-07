@@ -34,7 +34,7 @@ import BookmarkButton from "@/components/BookmarkButton";
 import ShareButtons from "@/components/ShareButtons";
 import AddToCalendar from "@/components/AddToCalendar";
 import CompareLinks from "@/components/CompareLinks";
-import { deadlineDisplay, deadlineEnd } from "@/lib/deadline";
+import { deadlineDisplay, deadlineEnd, kstDate } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
 import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
@@ -126,6 +126,8 @@ interface PostData {
   가공본문: boolean; // MCP 2차 가공 HTML 여부
   발행일?: string;
   확인일?: string;
+  /** 구조화 데이터(dateModified)용 원래 시각 */
+  확인시각?: string;
   시도?: string;
   시군구?: string;
   출처?: string;
@@ -210,7 +212,9 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
           : null,
         가공본문: refined,
         발행일: program.created_at ?? undefined,
-        확인일: program.collected_at ?? program.source_updated_at ?? undefined,
+        // 화면에는 한국 날짜로 — UTC 앞 10자를 쓰면 06:30 KST 수집분이 전날로 보인다(2026-12-07)
+        확인일: kstDate(program.collected_at) ?? kstDate(program.source_updated_at) ?? undefined,
+        확인시각: program.collected_at ?? program.source_updated_at ?? undefined,
         출처: sourceLabel(program.source),
         // "주택토지과" 처럼 부서만 보이지 않게 상위 기관을 앞에 붙인다 (구조화 데이터 provider 에도 그대로 쓴다)
         담당: agencyLabel(program.provider_name, program.managing_agency),
@@ -376,8 +380,13 @@ function jsonLd(post: PostData, source: string) {
       // (2026-12-06: 새로 들어온 글은 created_at 이 수집 스냅샷의 collected_at 보다 늦어
       //  `dateModified 10:45 < datePublished 10:52` 로 나갔다). 확인일이 없으면 발행일을 쓰고,
       // 둘 다 있으면 늦은 쪽을 dateModified 로 둔다 — "최근에 다시 확인했다"는 말이 항상 참이게.
+      // 신청 마감 — AI·검색이 본문을 읽지 않고도 "언제까지"를 알 수 있게 (2026-12-07)
+      ...(() => {
+        const end = deadlineEnd(post.신청마감일, post.마감일);
+        return end ? { validThrough: end } : {};
+      })(),
       ...(post.발행일 && { datePublished: post.발행일 }),
-      ...(laterIso(post.확인일, post.발행일) && { dateModified: laterIso(post.확인일, post.발행일) }),
+      ...(laterIso(post.확인시각, post.발행일, post.확인일) && { dateModified: laterIso(post.확인시각, post.발행일, post.확인일) }),
       // 임대조건·접수기간·계산기 동선 — AI 검색이 "보증금 얼마·월세 얼마·언제까지"를 그대로 인용하게 (2026-12-05)
       ...rentalLd(post),
     },
@@ -691,7 +700,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
                 <p className="mt-4 text-xs text-[var(--text-subtle)]">
                   {post.출처 && <>출처: {post.출처}</>}
                   {post.출처 && post.확인일 && " · "}
-                  {post.확인일 && <>정보 확인일: {post.확인일.slice(0, 10)}</>}
+                  {post.확인일 && <>정보 확인일: {post.확인일}</>}
                 </p>
               )}
 
@@ -918,9 +927,10 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
 
             {/* 신뢰 박스 — 출처·최종 확인일·민간 서비스 고지·오류 신고 (2026-12-04) */}
             <TrustBox
-              source={`${post.공사 ? `${post.공사} ` : ""}${post.담당 || "공사 공고 게시판"}`}
+              // 담당(agencyLabel)이 이미 공사 코드를 앞에 붙인다 — 앞에 또 붙이면 "SH SH 서울주택도시개발공사"(2026-12-07)
+              source={post.담당 || post.공사 || "공사 공고 게시판"}
               sourceUrl={post.공식URL}
-              checkedAt={(post.확인일 || post.발행일 || "").slice(0, 10) || referenceDate}
+              checkedAt={post.확인일 || (post.발행일 || "").slice(0, 10) || referenceDate}
               note="공고 원문·첨부 공고문이 기준입니다. 자격·일정은 해당 공사 안내를 따르세요."
             />
 

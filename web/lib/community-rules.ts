@@ -69,7 +69,7 @@ export function excerpt(content: string, lines = 2): { text: string; truncated: 
 
 /**
  * 작성자 표시 이름 — 실명을 그대로 내보내지 않는다.
- * "강민구" → "강○○", 이름이 없으면 "회원". 한 글자면 그대로.
+ * "홍길동" → "홍○○", 이름이 없으면 "회원". 한 글자면 그대로.
  */
 export function maskAuthor(name?: string | null): string {
   const n = String(name ?? "").trim();

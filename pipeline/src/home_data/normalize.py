@@ -251,6 +251,20 @@ def ymd(value: object) -> str | None:
         return None
 
 
+# 일정 값에 날짜가 있는지 — "당첨자 발표"처럼 라벨만 다음 줄로 넘어온 값을 일정으로 쓰지 않기 위한 기준.
+#   공고문 표는 머리글 줄과 값 줄이 따로 있어, 정규식이 머리글 다음 줄의 **다른 라벨**을 값으로 잡았다
+#   (2026-12-07 sh-314336: '당첨자 발표' 값이 '서류심사 대상자 조회').
+_DATE_TOKEN = re.compile(r"\d{4}\s*[.\-/년]\s*\d{1,2}|\d{1,2}\s*[.월]\s*\d{1,2}\s*일?")
+
+
+def schedule_value(value: object) -> str:
+    """일정 표에서 뽑은 값 — 날짜가 없으면 일정이 아니다(빈 문자열)."""
+    text = clean(value)
+    if not text or not _DATE_TOKEN.search(text):
+        return ""
+    return text
+
+
 def all_dates(value: object) -> list[str]:
     if not value:
         return []
