@@ -316,6 +316,7 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         print(f"  (공고 연결 없이 진행 — {args.programs} 가 없습니다)", flush=True)
     items: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
+    used_programs: set[str] = set()  # 한 공고에는 한 주제의 후기만 붙인다 (2026-12-08)
     try:
         reviews._credentials()
     except reviews.ReviewError as error:
@@ -332,9 +333,14 @@ def cmd_reviews(args: argparse.Namespace) -> int:
         except reviews.ReviewError as error:
             print(f"  ! {error}", file=sys.stderr, flush=True)
             continue
-        program = reviews.pick_program(topic, programs)
+        program = reviews.pick_program(topic, programs, used=used_programs)
         made = 0
         for candidate in found["candidates"]:
+            # 공고 하나에 후기가 3건 이상 붙으면 상세 하단이 같은 유형의 사연으로 채워진다 — 최대 2건
+            program_id = str((program or {}).get("id") or "")
+            if program_id and sum(1 for row in items if str(row.get("program_id") or "") == program_id) >= 2:
+                skipped.append({"url": candidate["url"], "reason": "공고당 후기 2건 제한"})
+                continue
             tip = reviews.rewrite_tip(candidate["text"], topic, seed=candidate["url"])
             problems = reviews.validate_tip(tip, source_text=candidate["text"])
             if problems:
@@ -345,6 +351,8 @@ def cmd_reviews(args: argparse.Namespace) -> int:
             )
             items.append(payload)
             made += 1
+        if program and made:
+            used_programs.add(str(program.get("id") or ""))
         print(f"  → 후보 {found['searched']}건 중 {made}건 각색", flush=True)
 
     items, duplicates = reviews.dedupe_tips(items)

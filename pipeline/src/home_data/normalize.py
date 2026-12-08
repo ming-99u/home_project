@@ -112,8 +112,22 @@ def amendment_key(
         amendment_base_name(name),
     )
 
+# DB(PostgREST)가 받지 못하는 제어문자 — \x00 하나가 섞이면 그 글 전체가 저장에 실패한다.
+#   sh:314511(2026-12-08): 테이블 셀을 그대로 옮겨 적은 guide·checklist_docs 에 \x00 이 들어가
+#   apply-refined 가 errors=1 로 끝나고 그 공고만 갱신되지 않았다. 줄바꿈(\n)·탭(\t)은 살린다.
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0080-\u009f\ufeff]")
 _WS = re.compile(r"[\s\u00a0]+")
 _TAGS = re.compile(r"<[^>]+>")
+
+
+def sanitize_text(value: object) -> str:
+    """\x00·제어문자·BOM 을 지운 문자열 — DB 에 넣기 전 어느 단계에서든 통과시킨다."""
+    text = str(value or "")
+    if not text:
+        return ""
+    return _CONTROL.sub("", text)
+
+
 # 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은
 # <script> 가 붙어 있고, strip_tags 는 태그만 지우므로 스크립트 내용이 본문·요약에 남는다.
 #   LH 실제 사례: <li>입주예정월 : </li><script>function goGis0(){ … }</script>
@@ -198,7 +212,7 @@ CITY_TO_SIDO: dict[str, str] = {
 def clean(value: object) -> str:
     if value is None:
         return ""
-    return _WS.sub(" ", str(value)).strip()
+    return _WS.sub(" ", sanitize_text(value)).strip()
 
 
 def looks_like_script(value: object) -> bool:
@@ -217,7 +231,7 @@ def looks_like_script(value: object) -> bool:
 def strip_tags(value: object) -> str:
     if value is None:
         return ""
-    text = _DROP_BLOCKS.sub(" ", str(value))
+    text = _DROP_BLOCKS.sub(" ", sanitize_text(value))
     text = _HTML_COMMENT.sub(" ", text)
     text = re.sub(r"(?i)<br\s*/?>", "\n", text)
     text = re.sub(r"(?i)</(p|li|tr|div|h[1-6]|td|th)\s*>", "\n", text)
@@ -234,6 +248,18 @@ def html_to_text(value: object, *, limit: int | None = None) -> str:
     return out
 
 
+# 연도가 이 범위를 벗어나면 날짜로 보지 않는다 — `9999.01.01` 같은 자리표시(2026-12-04),
+# 마감 계산에서 D-day 9,999 가 되던 값(2026-12-07). web/lib/deadline.ts 의 기준과 같다.
+PLAUSIBLE_MIN_YEAR = 2000
+PLAUSIBLE_AHEAD = 3
+
+
+def plausible_year(year: int, today: dt.date | None = None) -> bool:
+    """실제 공고에 쓰일 수 있는 연도인가 — 2000 ~ 올해+3."""
+    today = today or dt.date.today()
+    return PLAUSIBLE_MIN_YEAR <= year <= today.year + PLAUSIBLE_AHEAD
+
+
 def ymd(value: object) -> str | None:
     """'2026.03.31.' / '2026-11-30' / '2026년 3월 5일' → 'YYYY-MM-DD'."""
     if not value:
@@ -243,7 +269,7 @@ def ymd(value: object) -> str | None:
         return None
     year, month, day = (int(part) for part in match.groups())
     # 9999.01.01 같은 자리표시 날짜 — 실제 접수일이 아니므로 버린다(2026-12-04 데이터 이상값)
-    if year < 2000 or year > dt.date.today().year + 3:
+    if not plausible_year(year):
         return None
     try:
         return dt.date(year, month, day).isoformat()
@@ -257,9 +283,44 @@ def ymd(value: object) -> str | None:
 _DATE_TOKEN = re.compile(r"\d{4}\s*[.\-/년]\s*\d{1,2}|\d{1,2}\s*[.월]\s*\d{1,2}\s*일?")
 
 
+# 일정 값 앞에 남는 표 머리글 — `당첨자발표일 : 9999.01.01`, `서류제출대상자발표 : 2026.12.05`
+#   (2026-12-08 sh-314511 화면에 "당첨자발표일 : 9999.01.01"이 그대로 나갔다)
+_SCHEDULE_LABEL = re.compile(r"^(?:[가-힣A-Za-z][가-힣A-Za-z·/\s]{1,18})\s*[:：]\s*")
+# 값 안의 날짜 하나 — 연도가 붙은 것만 연도를 검사한다(`12.05` 처럼 연도가 생략된 표기가 흔하다)
+_FULL_DATE = re.compile(r"(\d{4})\s*[.\-/년]\s*\d{1,2}\s*[.\-/월]\s*\d{1,2}")
+_DANGLING_SEP = re.compile(r"^\s*[~∼\-–,·]\s*|\s*[~∼\-–,·]\s*$")
+# 날짜를 걷어 낸 자리에 남는 꼬리 라벨 — `2026.12.05 당첨자발표일 :`
+_TRAILING_LABEL = re.compile(r"\s*[가-힣A-Za-z][가-힣A-Za-z·/\s]{1,18}\s*[:：]\s*$")
+
+
+def _drop_implausible_dates(text: str) -> str:
+    """`9999.01.01` 같은 자리표시 날짜를 값에서 덜어 낸다 — `2026.12.01 ~ 9999.12.31` → `2026.12.01`."""
+    def _keep(match: re.Match[str]) -> str:
+        return match.group(0) if plausible_year(int(match.group(1))) else ""
+
+    cleaned = _FULL_DATE.sub(_keep, text)
+    if cleaned == text:
+        return text
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    while True:
+        shorter = _DANGLING_SEP.sub("", cleaned).strip()
+        shorter = _TRAILING_LABEL.sub("", shorter).strip()
+        if shorter == cleaned:
+            return cleaned
+        cleaned = shorter
+
+
 def schedule_value(value: object) -> str:
-    """일정 표에서 뽑은 값 — 날짜가 없으면 일정이 아니다(빈 문자열)."""
+    """일정 표에서 뽑은 값 — 라벨 접두와 자리표시 날짜를 걷어 내고, 남은 날짜가 없으면 일정이 아니다."""
     text = clean(value)
+    if not text:
+        return ""
+    stripped = _SCHEDULE_LABEL.sub("", text)
+    # 접두를 떼면 날짜부터 시작하는 값만 쓴다 — `계약 기간 : 2026.12.01` 은 떼고,
+    # `접수 2026.12.01` 처럼 라벨이 붙은 문장은 그대로 둔다(콜론이 없으면 접두가 아니다)
+    if stripped != text and _DATE_TOKEN.search(stripped):
+        text = stripped
+    text = _drop_implausible_dates(text).strip(" :：")
     if not text or not _DATE_TOKEN.search(text):
         return ""
     return text

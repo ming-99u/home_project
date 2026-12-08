@@ -865,7 +865,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
             {/* 경험 정보 — 공식 사실·해설 바로 아래에 따로. '놓치기 쉬운 점'·FAQ 를 읽은 흐름에서 이어진다 */}
             {post.해설?.reviews && <ProgramReviews reviews={post.해설.reviews} name={post.제목} />}
 
-            {/* 청약·입주 현장 후기 — 공개 글을 읽고 다시 쓴 경험. 회원 후기(#community)와 다른 칸 */}
+            {/* 청약·입주 현장 후기 — 청약·입주 경험을 정리한 글. 회원 후기(#community)와 다른 칸 */}
             {fieldTips.length > 0 && <FieldTips tips={fieldTips} />}
 
             <DetailChanges

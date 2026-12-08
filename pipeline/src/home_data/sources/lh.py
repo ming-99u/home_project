@@ -35,6 +35,7 @@ from .base import (
     extract_attachments,
     fill_amount,
     is_attachment_name,
+    is_result_notice,
 )
 
 BASE = "https://apply.lh.or.kr"
@@ -102,7 +103,8 @@ class LhSource:
             # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다.
             # (모집공고 모양까지 따지지 않는다 — "충북혁신클러스터 통합공공임대(일자리연계형 지원주택)"
             #  처럼 "모집" 없는 정상 공고가 있어서다. 주거 표시가 있으면 그대로 둔다)
-            if not title or normalize.is_non_residential(title):
+            # 당첨자 발표·명단·매각처럼 신청할 글이 아닌 공고도 여기서 뺀다 (2026-12-08 점검)
+            if not title or normalize.is_non_residential(title) or is_result_notice(title):
                 continue
             # 날짜 칸만 (제목 안의 '(2026.11.30)' 을 게시일로 착각하지 않게)
             dates = [normalize.ymd(td) for td in tds if _DATE_TD.fullmatch(td)]

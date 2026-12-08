@@ -157,6 +157,26 @@ _NOTICE_ONLY: tuple[str, ...] = (
     "당첨자", "당첨 결과", "결과 발표", "발표", "계약 안내", "계약안내", "재계약",
     "심사서류", "서류 제출 안내", "서류제출 안내", "입주대상자 명부",
 )
+# 모집이 아니라 결과·처분 글 — LH·GH 는 이 거르기를 하지 않아 "당첨자 발표"·"매각" 글이
+# 목록에 그대로 들어왔고, 상세에는 보증금·자격 없이 발표문만 올랐다(2026-12-08 점검).
+_RESULT_WORDS: tuple[str, ...] = _NOTICE_ONLY + ("당첨자발표", "당첨자 발표", "명단", "명부", "매각", "처분")
+# "분양" 은 임대가 아닌 글('상가 분양'·'공동주택 분양공고')의 표시다.
+# "분양전환"(10년 공공임대)은 임대 유형이라 남긴다.
+_SALE_WORD = re.compile(r"분양(?!\s*전환)")
+
+
+def is_result_notice(title: str) -> bool:
+    """모집 공고가 아니라 결과 발표·명단·매각 글인지 — 상세를 받기 전에 목록에서 거른다.
+
+    '모집' 이 제목에 있으면 모집 공고로 본다 — "○○ 예비입주자 모집공고(당첨자 발표)" 처럼
+    결과 안내가 섞여 있어도 신청할 글이기 때문이다. 잘못 거르는 것보다 한 건 더 남기는 편이 낫다.
+    """
+    text = (title or "").strip()
+    if not text or "모집" in text:
+        return False
+    if any(word in text for word in _RESULT_WORDS):
+        return True
+    return bool(_SALE_WORD.search(text))
 
 
 def is_recruit_notice(title: str) -> bool:
@@ -172,7 +192,7 @@ def is_recruit_notice(title: str) -> bool:
         return False
     if normalize.is_non_residential(text):
         return False
-    if "모집" not in text and any(word in text for word in _NOTICE_ONLY):
+    if is_result_notice(text):
         return False
     if "모집" in text or "입주자" in text or "공급" in text:
         return True

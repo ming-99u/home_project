@@ -29,6 +29,7 @@ from .base import (
     extract_attachments,
     fill_amount,
     is_attachment_name,
+    is_result_notice,
 )
 
 BASE = "https://apply.gh.or.kr"
@@ -72,7 +73,8 @@ class GhSource:
             title = _text(link.group("body"))
             # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다
             # ("모집" 없는 정상 공고가 있을 수 있어 모집공고 모양까지는 따지지 않는다)
-            if not title or normalize.is_non_residential(title):
+            # 당첨자 발표·명단·매각 글도 신청할 공고가 아니다 (2026-12-08 점검)
+            if not title or normalize.is_non_residential(title) or is_result_notice(title):
                 continue
             dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
             status = next((td for td in tds if td in ("공고중", "접수마감", "마감", "접수중")), "")

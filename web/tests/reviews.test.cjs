@@ -3,7 +3,7 @@
 // 지키려는 것
 //  1) 주제 코드 → 화면 이름이 pipeline/src/home_data/reviews.py 의 주제와 어긋나지 않는다
 //  2) 카드 미리보기는 문장 중간에서 끊지 않는다 (말이 되게 자른다)
-//  3) "공개된 신청자 글을 다시 쓴 경험" 안내 문구에 출처·블로그 같은 말이 없다
+//  3) "청약·입주 경험을 정리한 글" 안내 문구에 출처·블로그·"다시 쓴" 같은 말이 없다
 //  4) 상세·게시판에 그리는 후기 목록은 5분 캐시(REVIEW_REVALIDATE)를 쓰지 않는다 — 화면 캐시 보호
 //     (2026-12-03 부터 화면은 배포 때 만든다 — docs/isr-cache.md)
 const assert = require('node:assert/strict');
@@ -35,8 +35,10 @@ assert.equal(R.tipExcerpt('짧은 팁이에요.', 80), '짧은 팁이에요.');
 assert.equal(R.tipExcerpt('  여러   칸   공백  ', 80), '여러 칸 공백');
 
 // ── 안내 문구 ───────────────────────────────────────────────
-assert.ok(R.FIELD_TIPS_NOTE.includes('다시 쓴'));
-for (const word of ['블로그', '출처', '요약', '네이버', 'http']) {
+// 2026-12-08: "공개된 신청자 글을 읽고 다시 쓴 경험이에요"는 이 글의 출처가 공개 글이라는 것을 드러내고,
+// 이미 남의 글을 고쳐 썼다는 인상을 줬다 — 우리가 쓴 경험이라는 중립 문구로 바꿨다.
+assert.ok(R.FIELD_TIPS_NOTE.includes('경험을 정리한'));
+for (const word of ['다시 쓴', '공개된', '블로그', '출처', '요약', '네이버', 'http']) {
   assert.ok(!R.FIELD_TIPS_NOTE.includes(word), `안내 문구에 '${word}' 가 없어야 한다`);
 }
 
