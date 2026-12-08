@@ -43,7 +43,9 @@ AI 는 피클(대기열 JSON)이든 Claude(MCP)든 **같은 함수 두 개**를 
 1. **원문 다시 채우기** `python -m home_data source-refill --limit 10 --budget 240 [--dry-run]` — 공개·대기 중이고 마감 전인 글 가운데
    옛 한도(파일 3개·4만 자)로 저장된 글(`source.is_full` 이 아닌 글)을, 대기 글 먼저 → 조회수 순으로 골라 저장된 첨부 주소로 다시 받는다
    (공사 목록·상세는 부르지 않는다). 수집과 같은 함수로 읽고 `attachment_text`·`attachment_meta`·`attachment_hash` 만 고친다.
-   다시 받아도 못 읽은 글은 있던 원문을 지우지 않고 `full` 표시만 남겨 다음에 또 두드리지 않는다. 결과는 `filled`·`failed`·`remaining`.
+   못 읽은 글은 있던 원문을 지우지 않고 meta 에 실패 횟수(`tries`)만 남긴다 — 다음 실행이 다시 시도하고(아직 시도 안 한 글 뒤 차례),
+   3번(`pipeline.REFILL_TRIES`) 실패하면 `full` 표시를 붙여 더 두드리지 않는다. 그때까지는 AI 대기열(`changed`·`upgrade`)에 오르지 않는다.
+   결과는 `filled`·`failed`·`remaining`(아직 대상으로 남은 글 수).
    `daily-collect.yml` 이 DB 반영 뒤 매일 10건씩 돈다(입력 `refill_limit`). 아직 수집 목록에 있는 글은 매일 수집이 전문으로 덮는다.
 2. **AI 다시 쓰기** — 대기열이 곧 계획이다. `changed`·`upgrade` 는 **전문이 채워진 글만** 오른다(잘린 원문으로 AI 를 쓰지 않는다).
    기다리는 공개 글 수는 대기열 `counts.source_pending`. 반영된 글은 DB 표시(`refined_by`·해시)로 대기열에서 빠지므로 언제 멈춰도 이어서 돈다.

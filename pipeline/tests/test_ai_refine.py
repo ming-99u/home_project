@@ -284,17 +284,52 @@ class SourceRefillTest(unittest.TestCase):
         # 채워진 글은 대기열(upgrade)에 오른다
         self.assertEqual({item["id"] for item in ai_refine.queue(db, today=TODAY)["items"]}, {"s:1", "s:2", "s:3"})
 
-    def test_unreadable_is_marked_and_not_retried(self):
-        failed = [{"name": "공고문.hwp", "url": "https://x/1", "full": True, "ok": False, "error": "HTTP 404", "warning": "HTTP 404"}]
+    FAILED = [{"name": "공고문.hwp", "url": "https://x/1", "full": True, "ok": False, "error": "HTTP 404", "warning": "HTTP 404"}]
+
+    def test_failure_is_retried_three_times_then_marked_full(self):
         db = FakeDb([self._old("s:1")])
-        report = self._run(db, extract=lambda items: ("", failed))
-        self.assertEqual((report["filled"], report["failed"], report["remaining"]), ([], ["s:1"], 0))
         row = db.rows["s:1"]
+        for attempt in (1, 2):
+            # 1·2번째 실패 — 대상에 남는다(일시 장애 한 번으로 굳히지 않는다). 있던 meta 는 그대로, 실패 횟수만 남긴다
+            report = self._run(db, extract=lambda items: ("", self.FAILED))
+            self.assertEqual((report["filled"], report["failed"], report["remaining"]), ([], ["s:1"], 1), attempt)
+            self.assertFalse(source.is_full(row))
+            pending = {k: v for k, v in self.FAILED[0].items() if k != "full"}
+            self.assertEqual(row["attachment_meta"], [OLD_META[0], {**pending, "tries": attempt}])
+            self.assertEqual([s["id"] for s in pipeline.refill_targets(db.program_states(), today=TODAY)], ["s:1"])
+            # 다 못 채운 글은 AI 대기열에 오르지 않는다(옛 4만 자 원문으로 다시 쓰지 않게)
+            self.assertEqual(ai_refine.queue(db, today=TODAY)["items"], [])
+        report = self._run(db, extract=lambda items: ("", self.FAILED))
+        self.assertEqual((report["failed"], report["remaining"]), (["s:1"], 0))
         self.assertEqual((row["attachment_text"], row["attachment_hash"]), ("옛 원문…", "a1"))  # 있던 원문은 지우지 않는다
         self.assertTrue(source.is_full(row))
-        self.assertEqual([(m["ok"], m.get("warning")) for m in row["attachment_meta"]], [(True, None), (False, "HTTP 404")])
+        self.assertEqual(
+            [(m["ok"], m.get("tries"), m.get("truncated"), m.get("warning")) for m in row["attachment_meta"]],
+            [(True, None, True, None), (False, pipeline.REFILL_TRIES, None, "HTTP 404")],
+        )
         self.assertTrue(source.info(row["attachment_text"], row["attachment_meta"])["truncated"])
+        self.assertEqual(self._run(db)["calls"], 0)  # 3번 실패한 글은 더 두드리지 않는다
+
+    def test_success_after_a_failure_leaves_targets_at_once(self):
+        db = FakeDb([self._old("s:1")])
+        self._run(db, extract=lambda items: ("", self.FAILED))
+        report = self._run(db)
+        self.assertEqual((report["filled"], report["failed"], report["remaining"]), (["s:1"], [], 0))
+        self.assertTrue(source.is_full(db.rows["s:1"]))
+        self.assertNotIn("tries", str(db.rows["s:1"]["attachment_meta"]))
         self.assertEqual(self._run(db)["calls"], 0)
+
+    def test_failed_rows_go_behind_untried_ones(self):
+        db = FakeDb([self._old("s:tried", status="pending", views=9), self._old("s:fresh", views=1)])
+        self._run(db, extract=lambda items: ("", self.FAILED), limit=1)
+        self.assertEqual([s["id"] for s in pipeline.refill_targets(db.program_states(), today=TODAY)], ["s:fresh", "s:tried"])
+
+    def test_no_readable_attachment_is_final_at_once(self):
+        # 받을 수 있는 첨부가 아예 없으면 다시 해도 같다 — 실패 횟수를 셀 파일이 없으니 바로 끝낸다
+        db = FakeDb([self._old("s:1")])
+        report = self._run(db, extract=lambda items: ("", []))
+        self.assertEqual((report["failed"], report["remaining"]), (["s:1"], 0))
+        self.assertTrue(source.is_full(db.rows["s:1"]))
 
     def test_partial_download_failure_does_not_shrink_source(self):
         # 주 공고문을 못 받고 작은 파일만 읽었다 — 있던 원문보다 줄어들면 덮어쓰지 않는다
@@ -304,8 +339,9 @@ class SourceRefillTest(unittest.TestCase):
         ]
         db = FakeDb([self._old("s:1", attachment_text="가" * 40_000)])
         report = self._run(db, extract=lambda items: ("안내문", partial))
-        self.assertEqual(report["failed"], ["s:1"])
+        self.assertEqual((report["failed"], report["remaining"]), (["s:1"], 1))
         self.assertEqual(len(db.rows["s:1"]["attachment_text"]), 40_000)
+        self.assertFalse(source.is_full(db.rows["s:1"]))  # 다음 실행이 다시 시도한다
 
     def test_budget_and_dry_run(self):
         db = FakeDb([self._old("s:1", views=2), self._old("s:2", views=1)])

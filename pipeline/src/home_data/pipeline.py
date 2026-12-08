@@ -353,8 +353,14 @@ def _refresh_money(program: NormalizedProgram) -> None:
 
 
 # ── 원문 다시 채우기 ────────────────────────────────────────
+REFILL_TRIES = 3  # 다시 받기를 이만큼 실패한 글은 더 두드리지 않는다 — 일시 장애 한 번으로 굳히지 않게 3번까지
+
+
 def refill_targets(states: Iterable[dict[str, Any]], *, today: dt.date | None = None) -> list[dict[str, Any]]:
-    """원문을 다시 채울 글 — 공개·대기 상태이고 마감 전인데 전문이 아닌 글. 대기(pending) 먼저 → 조회수 많은 것."""
+    """원문을 다시 채울 글 — 공개·대기 상태이고 마감 전인데 전문이 아닌 글. 대기(pending) 먼저 → 조회수 많은 것.
+
+    한 번 이상 실패한 글(meta 에 tries)은 아직 시도하지 않은 글 뒤로 보낸다.
+    """
     found = [
         state
         for state in states
@@ -362,7 +368,14 @@ def refill_targets(states: Iterable[dict[str, Any]], *, today: dt.date | None = 
         and not source.is_full(state)
         and not is_closed_notice(state.get("apply_end") or state.get("deadline"), today=today)
     ]
-    found.sort(key=lambda s: (s.get("status") != PENDING_STATUS, -int(s.get("views") or 0), str(s.get("id"))))
+    found.sort(
+        key=lambda s: (
+            any(item.get("tries") for item in s.get("attachment_meta") or []),
+            s.get("status") != PENDING_STATUS,
+            -int(s.get("views") or 0),
+            str(s.get("id")),
+        )
+    )
     return found
 
 
@@ -381,7 +394,8 @@ def source_refill(
 
     한 번에 limit 건·budget 초만 쓰고 멈춘다. 상태는 DB(attachment_meta 의 full)에 남아 다음 실행이 이어서 한다.
     공사 목록·상세는 다시 부르지 않는다 — 저장된 `attachments[].url` 만 받고, 수집과 같은 함수로 읽는다.
-    다시 받아도 못 읽은 글은 있던 원문을 지우지 않고 full 표시만 남긴다(같은 글을 매일 다시 두드리지 않게).
+    못 읽은 글은 있던 원문을 지우지 않고 meta 에 실패 횟수(tries)를 남긴다 — REFILL_TRIES 번까지 다음 실행이 다시 시도하고,
+    그 뒤에는 full 표시를 붙여 더 두드리지 않는다.
     해설·금액은 건드리지 않는다 — attachment_hash 가 바뀌므로 AI 대기열(ai_refine.queue)이 다시 쓴다.
     """
     from .sources.base import Attachment, extract_attachments
@@ -409,6 +423,7 @@ def source_refill(
         text, meta = extract_attachments(items, timeout=timeout)
         # 내려받기 실패가 섞여 원문이 오히려 줄었으면(주 공고문을 못 받은 경우) 있던 원문을 덮어쓰지 않는다
         lost = any(item.get("error") for item in meta) and len(text) < len(str(row.get("attachment_text") or ""))
+        done = True  # 이 글이 대상에서 빠지는가
         if text and not lost:
             key = "filled"
             fields: dict[str, Any] = {
@@ -418,12 +433,29 @@ def source_refill(
             }
         else:
             key = "failed"
-            kept = [{**item, "full": True, "truncated": True} for item in row.get("attachment_meta") or [] if item.get("ok")]
-            fields = {"attachment_meta": kept + [item for item in meta if not item.get("ok")]}
+            old_meta = [item for item in row.get("attachment_meta") or [] if isinstance(item, dict)]
+            failed: list[dict[str, Any]] = []
+            for item in meta:
+                if item.get("ok"):
+                    continue
+                # 실패 횟수는 DB 에 있던 같은 파일(같은 url, 없으면 같은 이름)에서 이어 센다
+                before = next((m for m in old_meta if m.get("url") == item.get("url")), None) or next(
+                    (m for m in old_meta if m.get("name") == item.get("name")), {}
+                )
+                record = {**item, "tries": int(before.get("tries") or 0) + 1}
+                if record["tries"] < REFILL_TRIES:
+                    record.pop("full", None)  # 아직 굳히지 않는다 — 다음 실행이 다시 시도한다
+                failed.append(record)
+            done = all(item.get("full") for item in failed)  # 못 읽은 파일이 없으면(받을 첨부가 없다) 다시 해도 같다
+            kept = [item for item in old_meta if item.get("ok")]
+            if done:
+                kept = [{**item, "full": True, "truncated": True} for item in kept]
+            fields = {"attachment_meta": kept + failed}
         if not db.patch_program(program_id, fields, content_hash=str(row.get("content_hash") or "")):
             continue  # 그사이 원문이 바뀌었다 — 다음 수집·다음 실행이 맡는다
         report[key].append(program_id)
-        report["remaining"] -= 1
+        if done:
+            report["remaining"] -= 1
         if log:
             log(f"  {key} {program_id} — 첨부 {len(meta)}건 · 본문 {len(text):,}자")
     return report
