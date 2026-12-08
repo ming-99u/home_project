@@ -1,9 +1,13 @@
 """AI 2차 가공 — 피클(대기열 JSON)과 Claude(MCP)가 **같이 쓰는 한 곳**.
 
   queue(db)           가공할 글 + 규칙 + 초안   → 피클: `ai-export` 가 파일로 / Claude: MCP `refine_next`
+  source_part(db, …)  원문 조각 하나            → Claude: MCP `refine_source` (피클은 파일에 조각이 다 들어 있다)
   apply(db, payload)  AI 가 쓴 해설 검사·반영·공개 ← 피클: `ai-apply` 가 파일에서 / Claude: MCP `refine_save`
 
-두 경로는 이 두 함수만 부른다. 고를 글·규칙·검사·공개 조건을 고칠 때는 **여기만** 고치면 양쪽이 같이 바뀐다
+원문은 자르지 않고 저장돼 있다. 묶음은 글자 수 예산(BUDGET_CHARS)으로 끊고, 긴 원문은 조각(source.py)으로 나눠 싣는다.
+AI 는 조각을 끝까지 읽고 조각마다 붙은 확인표(receipt)를 돌려줘야 반영된다.
+
+두 경로는 이 함수들만 부른다. 고를 글·규칙·검사·공개 조건을 고칠 때는 **여기만** 고치면 양쪽이 같이 바뀐다
 (cli.py·mcp_server.py 에 가공 판단을 넣지 않는다 — tests/test_ai_refine.py 가 지킨다).
 
 새 글은 수집 때 status='pending'(화면에 안 나온다)으로 들어가고, AI 가 쓴 해설이 공개 검사(quality.check)를
@@ -15,12 +19,15 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from . import indexnow, pipeline, quality, refine
+from . import indexnow, pipeline, quality, refine, source
 from .pipeline import AI, PENDING_STATUS, SKIPPED_STATUS
 
-QUEUE_SCHEMA = "home-data/refine-queue@1"
+QUEUE_SCHEMA = "home-data/refine-queue@2"  # @2: attachment_text → source·source_parts, receipts 필수
 READY_SCHEMA = "home-data/refined-ready@1"
 VISIBLE = ("published", "draft")
+
+BUDGET_CHARS = 300_000  # 한 묶음에 싣는 원문 글자 수 예산
+INLINE_CHARS = 20_000  # MCP 응답 하나에 바로 싣는 원문 글자 수 — 나머지 조각은 refine_source 로 받는다
 
 # AI 가 쓰는 칸 — 글로 풀어 쓰는 칸만. 그 밖의 칸은 초안(기계가 공고문에서 읽은 값)을 그대로 둔다:
 # 임대조건 rent · 주택형별 표 units · 단지 주소 location · 일정 schedule · 서식 링크 forms.
@@ -30,7 +37,8 @@ AI_KEYS = ("quick", "qualification", "checklist", "documents", "mistakes", "pitf
 SPEC = """\
 글마다 아래 모양으로 돌려준다. id·content_hash 는 받은 값을 그대로 단다(그사이 원문이 바뀐 글을 덮어쓰지 않게).
 
-  {"id": "...", "content_hash": "...", "summary": "(선택) 목록 카드에 나가는 2~3문장 요약",
+  {"id": "...", "content_hash": "...", "receipts": ["1번 조각 확인표", "2번 조각 확인표", …],
+   "summary": "(선택) 목록 카드에 나가는 2~3문장 요약",
    "guide": {
      "quick": {"who": "누가", "amount": "보증금·월세", "when": "언제", "where": "어디서 신청"},  // 3칸 이상, 칸마다 200자 이내
      "qualification": {"income": "소득 기준", "asset": "총자산 기준", "vehicle": "자동차 기준", "note": "무주택 등"},
@@ -41,10 +49,16 @@ SPEC = """\
      "faq": [{"q": "…", "a": "…"}]                                 // 최대 10
    }}
 
+- 원문은 source_parts 를 1번부터 끝까지 **전부** 읽는다. 한 건씩, 조각마다 자격·제외·금액·일정·서류·절차·주의를 메모하고,
+  다 읽은 뒤 합쳐서 쓴다. text 가 없는 조각({"n": k})은 MCP refine_source(id, k) 로 받는다.
+- 뒤 조각(별표·붙임·정정)이 앞과 다르면 뒤를 따른다.
+- 원문을 통째로 옮기지 않는다 — 표는 신청자에게 필요한 수치만. 해설 칸·길이 한도는 그대로다.
+- 저장할 때 읽은 조각의 확인표(receipt)를 순서대로 receipts 에 넣는다. 하나라도 빠지거나 순서가 다르면 반영되지 않는다.
+  source.files 에 못 읽은 파일(ok: false)이 있으면 그 내용은 지어내지 않는다. source.truncated 가 true 면 원문 뒤가 잘린 글이다.
 - guide 에는 위 칸만 쓴다. 안 쓴 칸은 초안(draft) 값이 그대로 남는다.
 - 임대조건(rent)·주택형별 표(units)·단지 주소(location)·일정(schedule)·서식(forms)은 쓰지 않는다 — 공고문에서 기계가 읽은 값을 쓴다.
-  quick.amount·qualification 의 금액·퍼센트는 원문(attachment_text)·초안에 적힌 숫자 그대로 옮긴다(계산해서 바꾸지 않는다).
-- 원문(attachment_text·첨부 파일·url)에 없는 값은 만들지 않는다 — 없는 자격·서류·일정을 지어내지 않는다.
+  quick.amount·qualification 의 금액·퍼센트는 원문(source_parts)·초안에 적힌 숫자 그대로 옮긴다(계산해서 바꾸지 않는다).
+- 원문(source_parts·첨부 파일·url)에 없는 값은 만들지 않는다 — 없는 자격·서류·일정을 지어내지 않는다.
 - HTML·마크다운·표 조각(`|`)을 쓰지 않는다.
 - 올리지 않을 글(주거 공고가 아닌 글·원문을 읽을 수 없는 글)은 items 대신
   skipped 에 {"id", "content_hash", "reason"} 으로 보낸다.
@@ -78,8 +92,16 @@ _ORDER = {"new": 0, "changed": 1, "upgrade": 2}
 
 
 def pick(states: list[dict[str, Any]], limit: int, *, today: dt.date | None = None) -> list[tuple[dict[str, Any], str]]:
-    """새 글 → 원문이 바뀐 글 → 기존 공개 글 순서, 그 안에서는 조회수 많은 것부터."""
-    found = [(state, why) for state in states if (why := reason(state, today=today))]
+    """새 글 → 원문이 바뀐 글 → 기존 공개 글 순서, 그 안에서는 조회수 많은 것부터.
+
+    이미 공개된 글(changed·upgrade)은 전문이 채워진 뒤에만 오른다 — 잘린 원문으로 다시 쓰느라 AI 를 쓰지 않게.
+    전문은 다음 수집이나 `source-refill` 이 채운다.
+    """
+    found = [
+        (state, why)
+        for state in states
+        if (why := reason(state, today=today)) and (why == "new" or source.is_full(state))
+    ]
     found.sort(key=lambda pair: (_ORDER[pair[1]], -int(pair[0].get("views") or 0), str(pair[0].get("id"))))
     return found[:limit] if limit else found
 
@@ -87,6 +109,7 @@ def pick(states: list[dict[str, Any]], limit: int, *, today: dt.date | None = No
 def queue_item(row: dict[str, Any], why: str) -> dict[str, Any]:
     # 초안은 AI 가 돌려줄 guide 와 같은 모양 — 함정 TOP3 는 pitfalls 컬럼에 있어 여기서 합친다
     draft = {**dict(row.get("guide") or {}), "pitfalls": row.get("pitfalls") or []}
+    text = str(row.get("attachment_text") or "")
     return {
         "id": row.get("id"),
         "content_hash": row.get("content_hash") or "",
@@ -104,30 +127,82 @@ def queue_item(row: dict[str, Any], why: str) -> dict[str, Any]:
         "target": row.get("target") or "",
         "amount": row.get("amount") or "",
         "summary": row.get("summary") or "",
-        "attachment_text": row.get("attachment_text") or "",
+        "source": source.info(text, row.get("attachment_meta") or []),
+        "source_parts": source.parts(str(row.get("id")), text),
         "attachments": row.get("attachments") or [],
         "draft": draft,
     }
 
 
-def queue(db: Any, *, limit: int = 20, today: dt.date | None = None) -> dict[str, Any]:
-    """AI 가 가공할 글 묶음. 규칙(home_refine_rules 현재 행)은 부를 때마다 새로 읽는다."""
-    found = pick(db.program_states(), 0, today=today)
-    chosen = found[:limit] if limit else found
-    rows = {str(row.get("id")): row for row in db.programs_by_ids([str(state["id"]) for state, _ in chosen])}
+def queue(
+    db: Any,
+    *,
+    limit: int = 20,
+    budget_chars: int = BUDGET_CHARS,
+    inline_chars: int | None = None,
+    today: dt.date | None = None,
+) -> dict[str, Any]:
+    """AI 가 가공할 글 묶음. 규칙(home_refine_rules 현재 행)은 부를 때마다 새로 읽는다.
+
+    우선순위 순으로 담다가 원문 글자 합이 budget_chars 를 넘게 되면 멈춘다(최소 1건은 담는다). limit 은 건수 상한.
+    inline_chars 를 주면(MCP) 묶음 앞에서부터 그만큼의 조각에만 본문·확인표를 싣는다 — 나머지는 source_part 로 받는다.
+    """
+    states = db.program_states()
+    found = pick(states, 0, today=today)
+    items: list[dict[str, Any]] = []
+    used = 0
+    for state, why in (found[:limit] if limit else found):
+        # 원문 전문이 같이 오므로 한 건씩 읽는다 — 예산이 차면 뒤 글은 읽지 않는다
+        row = next(iter(db.programs_by_ids([str(state["id"])])), None)
+        if row is None:
+            continue
+        chars = len(row.get("attachment_text") or "")
+        if items and used + chars > budget_chars:
+            break
+        used += chars
+        items.append(queue_item(row, why))
+    if inline_chars is not None:
+        left = inline_chars
+        for item in items:
+            for part in item["source_parts"]:
+                left -= len(part["text"])
+                if left < 0:  # 확인표는 본문과 함께만 나간다
+                    del part["receipt"], part["text"]
     current = db.refine_rules() or {}
     counts = {key: sum(1 for _, why in found if why == key) for key in _ORDER}
+    # 전문이 아직 안 채워져 다시 쓰기를 기다리는 공개 글 — source-refill 이 줄인다
+    counts["source_pending"] = sum(1 for s in states if s.get("status") in VISIBLE and not source.is_full(s))
     return {
         "schema": QUEUE_SCHEMA,
         "generated_at": _now().isoformat(timespec="seconds"),
-        "counts": {"exported": len(chosen), **counts},
+        "counts": {"exported": len(items), **counts},
         "rules": {"version": str(current.get("version") or ""), "text": str(current.get("body") or "")},
         "spec": SPEC,
-        "items": [queue_item(rows[str(state["id"])], why) for state, why in chosen if str(state["id"]) in rows],
+        "items": items,
     }
 
 
+def source_part(db: Any, program_id: str, n: int) -> dict[str, Any]:
+    """원문 조각 하나 — {"id", "n", "of", "receipt", "text"}. queue 가 본문 없이 번호만 실은 조각을 받는다."""
+    rows = db.programs_by_ids([str(program_id)])
+    found = source.parts(str(program_id), str(rows[0].get("attachment_text") or "")) if rows else []
+    if not 1 <= int(n) <= len(found):
+        raise ValueError(f"조각이 없습니다: {program_id} {n}/{len(found)}")
+    return {"id": str(program_id), "of": len(found), **found[int(n) - 1]}
+
+
 # ── 받은 해설 검사 ──────────────────────────────────────────
+def receipt_problems(item: dict[str, Any], row: dict[str, Any]) -> list[str]:
+    """원문을 끝까지 읽었나 — 지금 DB 전문으로 계산한 모든 조각의 확인표와 순서까지 같아야 한다. 조각이 없으면 보지 않는다."""
+    expected = [part["receipt"] for part in source.parts(str(row.get("id")), str(row.get("attachment_text") or ""))]
+    given = item.get("receipts")
+    given = [str(value) for value in given] if isinstance(given, list) else []
+    if not expected or given == expected:
+        return []
+    matched = sum(1 for a, b in zip(given, expected, strict=False) if a == b)
+    return [f"원문을 끝까지 읽지 않음 (확인표 {matched}/{len(expected)})"]
+
+
 def build_guide(item: dict[str, Any], row: dict[str, Any], *, now: dt.datetime | None = None) -> tuple[dict[str, Any], list[str]]:
     """AI 가 쓴 칸을 초안 위에 얹고 공개 검사를 돌린다 → (guide, 문제 목록). guide 에는 pitfalls 가 같이 들어 있다."""
     written = item.get("guide")
@@ -176,6 +251,7 @@ def apply(db: Any, payload: dict[str, Any], *, dry_run: bool = False, now: dt.da
             continue
         program_id = str(row["id"])
         guide, problems = build_guide(item, row, now=now)
+        problems = receipt_problems(item, row) + problems
         if problems:
             report["rejected"].append({"id": program_id, "problems": problems})
             continue

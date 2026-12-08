@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .. import attachments, normalize
+from ..models import MAX_ATTACHMENT_CHARS
 
 # 자리표시 파일명 — 실제 서식이 아니라 안내 문구만 있는 첨부
 PLACEHOLDER_NAMES = {
@@ -76,23 +77,48 @@ def is_supported_attachment(name: str) -> bool:
     return any(lower.endswith(ext) for ext in ALLOWED_EXT)
 
 
-def pick_text_attachments(items: list[Attachment], *, limit: int = 3) -> list[Attachment]:
-    """본문을 뽑을 첨부 고르기 — 공고문(HWP/PDF)을 먼저, 안내문·서식은 뒤로.
+# 전문으로 읽는 첨부 수 상한 — 운영 DB 의 공고는 첨부가 최대 12개였다(2026-12-08)
+MAX_FILES = 12
+# 규칙 초안(refine.py)이 읽는 분량 — 전문 저장 전과 똑같이 앞 3개 파일 · 파일당 60,000자.
+# 초안의 숫자 칸(보증금·월세·주택형 표)은 그대로 공개되므로, 읽는 분량이 달라지면 화면 값이 달라진다.
+RULE_FILES = 3
+RULE_FILE_CHARS = 60_000
 
-    같은 문서가 hwp·pdf 로 같이 오는 경우가 많아 첫 두 개만 쓴다. 본문 텍스트가
-    길게 뽑히는 한 개면 충분하고, 3개를 넘기면 호출 시간만 늘어난다.
-    """
+
+def pick_text_attachments(items: list[Attachment], *, limit: int | None = None) -> list[Attachment]:
+    """본문을 뽑을 첨부 고르기 — 공고문(HWP/PDF)을 먼저, 안내문·서식은 뒤로."""
     usable = [a for a in items if is_attachment_name(a.name) and is_supported_attachment(a.name)]
     usable.sort(key=lambda a: 0 if ("공고" in a.name or "모집" in a.name) else 1)
     return usable[:limit]
 
 
-def extract_attachments(items: list[Attachment], *, limit: int = 3, timeout: float = 40) -> tuple[str, list[dict[str, Any]]]:
-    """첨부를 내려받아 본문 텍스트를 뽑는다. 실패한 첨부는 meta 에 이유를 남기고 계속 간다."""
+def _document_key(name: str) -> str:
+    """확장자를 뗀 파일 이름 — 같은 문서를 hwp·pdf 로 같이 올린 첨부를 알아보는 열쇠."""
+    return re.sub(r"\s+", "", (name or "").rsplit(".", 1)[0]).lower()
+
+
+def read_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[str, list[dict[str, Any]], str]:
+    """첨부를 내려받아 본문을 자르지 않고 뽑는다 → (전문, meta, 규칙 초안이 읽을 글자).
+
+    · 읽을 수 있는 첨부는 전부(MAX_FILES 까지) 읽는다. 이름이 같고 확장자만 다른 파일은 먼저 읽힌 하나만 전문에 싣는다.
+    · meta 의 각 항목에 full=true — 옛 한도(파일 3개·4만 자)가 아니라 이 방식으로 읽었다는 표시.
+      못 읽은 파일도 ok=false·warning 과 함께 남긴다. 상한(파일당·합계)에 걸리면 truncated=true.
+    · 규칙 초안이 읽을 글자는 전문 저장 전의 결과와 같다(RULE_FILES·RULE_FILE_CHARS) — 그때 읽던 파일은 지금도 다 읽는다.
+    """
     texts: list[str] = []
+    rule_texts: list[str] = []
     meta: list[dict[str, Any]] = []
-    for item in pick_text_attachments(items, limit=limit):
-        record: dict[str, Any] = {"name": item.name, "url": item.url}
+    stored: set[str] = set()
+    total = 0
+    for index, item in enumerate(pick_text_attachments(items)):
+        key = _document_key(item.name)
+        store = key not in stored and len(meta) < MAX_FILES
+        if store and total >= MAX_ATTACHMENT_CHARS:
+            meta[-1]["truncated"] = True  # 합계 상한 — 뒤 파일은 싣지 못했다
+            store = False
+        if not store and index >= RULE_FILES:
+            continue
+        record: dict[str, Any] = {"name": item.name, "url": item.url, "full": True}
         try:
             downloaded = attachments.fetch_attachment(item.url, timeout=timeout)
             extraction = attachments.extract_text(downloaded.name or item.name, downloaded.data)
@@ -100,12 +126,34 @@ def extract_attachments(items: list[Attachment], *, limit: int = 3, timeout: flo
             record["method"] = extraction.method
             if extraction.warnings:
                 record["warnings"] = extraction.warnings[:3]
+            if extraction.truncated:
+                record["truncated"] = True
             if extraction.ok:
-                texts.append(f"[{downloaded.name or item.name}]\n{extraction.text}")
+                title = downloaded.name or item.name
+                text = extraction.text
+                if index < RULE_FILES:
+                    cut = text if len(text) <= RULE_FILE_CHARS else text[:RULE_FILE_CHARS].rstrip() + "…"
+                    rule_texts.append(f"[{title}]\n{cut}")
+                if store:
+                    if total + len(text) > MAX_ATTACHMENT_CHARS:
+                        text = text[: MAX_ATTACHMENT_CHARS - total]
+                        record.update(chars=len(text), truncated=True)
+                    texts.append(f"[{title}]\n{text}")
+                    total += len(text)
+                    stored.add(key)
+            else:
+                record["warning"] = (extraction.warnings or ["본문을 읽지 못했습니다."])[0]
         except attachments.AttachmentError as error:
-            record.update({"ok": False, "error": str(error)[:200]})
-        meta.append(record)
-    return "\n\n".join(texts), meta
+            record.update({"ok": False, "error": str(error)[:200], "warning": str(error)[:200]})
+        if store:
+            meta.append(record)
+    return "\n\n".join(texts), meta, "\n\n".join(rule_texts)
+
+
+def extract_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[str, list[dict[str, Any]]]:
+    """첨부를 내려받아 본문 전문을 뽑는다. 실패한 첨부는 meta 에 이유를 남기고 계속 간다."""
+    text, meta, _ = read_attachments(items, timeout=timeout)
+    return text, meta
 
 
 def krw_text(value: int | None) -> str:

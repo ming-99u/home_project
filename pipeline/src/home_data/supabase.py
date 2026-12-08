@@ -213,7 +213,7 @@ class Supabase:
 
     # ── AI 2차 가공(ai_refine) ────────────────────────────
     STATE_SELECT = (
-        "id,slug,status,views,apply_end,deadline,content_hash,attachment_hash,"
+        "id,slug,status,views,apply_end,deadline,content_hash,attachment_hash,attachment_meta,"
         "refined_by:guide->>refined_by,ai_content_hash:guide->>content_hash,ai_attachment_hash:guide->>attachment_hash"
     )
 
@@ -223,7 +223,7 @@ class Supabase:
         return "id=in.(" + ",".join(urllib.parse.quote(value, safe="") for value in ids) + ")"
 
     def program_states(self, ids: list[str] | None = None, *, cap: int = 5000) -> list[dict[str, Any]]:
-        """글의 상태만(큰 칸 없이) — 누가 가공했는지(refined_by)와 그때의 원문 지문.
+        """글의 상태만(큰 칸 없이) — 누가 가공했는지(refined_by)와 그때의 원문 지문, 전문 여부(attachment_meta).
 
         ids 를 주면 그 글들만, 안 주면 AI 가공 대기(pending)와 보이는 글(published·draft) 전부.
         """
@@ -250,11 +250,14 @@ class Supabase:
         return out
 
     def programs_by_ids(self, ids: list[str]) -> list[dict[str, Any]]:
-        """글 전체 행 — AI 가 읽을 원문·초안을 실어 보내고, 반영 직전에 다시 확인하는 데 쓴다."""
+        """글 전체 행 — AI 가 읽을 원문·초안을 실어 보내고, 반영 직전에 다시 확인하는 데 쓴다.
+
+        원문 전문(글마다 최대 60만 자)이 같이 오므로 한 요청에 5건씩만 읽는다.
+        """
         out: list[dict[str, Any]] = []
         clean = [str(value) for value in ids if value]
-        for start in range(0, len(clean), 50):
-            rows = self._request("GET", f"home_programs?select=*&{self._id_list(clean[start : start + 50])}")
+        for start in range(0, len(clean), 5):
+            rows = self._request("GET", f"home_programs?select=*&{self._id_list(clean[start : start + 5])}")
             out.extend(row for row in rows or [] if isinstance(row, dict))
         return out
 

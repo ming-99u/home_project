@@ -8,6 +8,10 @@ on:
   repository_dispatch:
     types: [refined-ready]
   workflow_dispatch:
+    inputs:
+      budget_chars:
+        description: "다음 묶음에 싣는 원문 글자 수 예산 (비우면 변수 AI_BUDGET_CHARS, 없으면 300000)"
+        default: ""
   schedule:
     - cron: "30 0 * * *"
 
@@ -69,3 +73,18 @@ jobs:
       - name: 처리한 결과 파일 비우기
         if: steps.apply.outcome == 'success'
         run: tools/queue/queue.sh clear "$RUNNER_TEMP/refined_ready.json"
+
+      # 반영이 끝나면 다음 묶음을 바로 내보낸다 — 대기열이 곧 리필 계획이다.
+      # 반영된 글은 DB 표시(refined_by·해시)로 대기열에서 빠지므로, 언제 멈춰도 다음 실행이 이어서 한다.
+      - name: 다음 AI 가공 묶음 내보내기 (pipeline/queue 브랜치)
+        if: steps.apply.outcome == 'success'
+        working-directory: pipeline
+        env:
+          PYTHONPATH: src
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          python -m home_data ai-export --limit 20 \
+            --budget-chars "${{ github.event.inputs.budget_chars || vars.AI_BUDGET_CHARS || '300000' }}" \
+            --out "$RUNNER_TEMP/pending_refine.json"
+          ../tools/queue/queue.sh put pending_refine.json "$RUNNER_TEMP/pending_refine.json" "chore(queue): AI 가공 대기열 갱신"

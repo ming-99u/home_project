@@ -39,6 +39,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlparse
 
 from . import config, http
+from .models import RULE_CHARS
 
 BLOG_API = "https://naverapihub.apigw.ntruss.com/search/v1/blog"
 AUTH_ID_HEADER = "X-NCP-APIGW-API-KEY-ID"
@@ -755,7 +756,8 @@ def pick_program(topic: ReviewTopic, programs: Iterable[dict[str, Any]]) -> dict
     best_score = 0
     for program in programs:
         name = str(program.get("name") or "")
-        blob = f"{name}\n{program.get('attachment_text') or ''}"
+        # 원문이 전문으로 저장돼도 예전과 같은 분량(앞 4만 자)만 본다 — 연결되는 공고가 달라지지 않게
+        blob = f"{name}\n{(program.get('attachment_text') or '')[:RULE_CHARS]}"
         score = sum(2 if word in name else 1 for word in topic.program_keywords if word in blob)
         if score > best_score:
             best, best_score = program, score

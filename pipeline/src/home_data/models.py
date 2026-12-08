@@ -17,13 +17,16 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-# 첨부 본문에서 뽑은 텍스트의 저장 길이 한도 — 스냅샷·DB 가 커지지 않게
+# 첨부 본문(원문)은 자르지 않고 저장한다 (2026-12-08) — AI 가 조각으로 나눠 끝까지 읽는다(source.py).
+# 합계 상한은 폭주 방지용이고, 걸리면 그 파일 meta 에 truncated 가 남는다(sources/base.py read_attachments).
+MAX_ATTACHMENT_CHARS = 600_000
+
+# 저장해 둔 원문으로 규칙 초안을 다시 만들 때(pipeline.refine_rows) 읽는 분량 — 전문 저장 전의 저장 한도와 같다.
 #
 # 2026-12-04 12,000자 → 40,000자 (2026-12-05)
 #   실제 공고문은 5만~12만자이고, 정작 임차인이 먼저 보는 '임대보증금·월임대료' 표는 문서 뒤쪽
 #   (주택형별 공급내역·임대조건)에 있다. 12,000자에서 잘라 저장하니 보증금·월세가 빈 공고가 7/34(20%)였다.
-#   40,000자면 표가 들어오는 대부분의 공고를 덮고, 한 회차 스냅샷도 30건 안팎이라 크기가 문제되지 않는다.
-MAX_ATTACHMENT_CHARS = 40_000
+RULE_CHARS = 40_000
 
 
 @dataclass
@@ -74,12 +77,10 @@ class NormalizedProgram:
         data["id"] = self.id
         data["content_hash"] = self.content_hash()
         data["attachment_hash"] = self.attachment_hash()
-        if len(data.get("attachment_text") or "") > MAX_ATTACHMENT_CHARS:
-            data["attachment_text"] = data["attachment_text"][:MAX_ATTACHMENT_CHARS].rstrip() + "…"
         return data
 
     def attachment_hash(self) -> str:
-        """첨부 본문 해시 — 첨부가 바뀌면 2차 가공을 다시 돌리라는 신호."""
+        """첨부 본문 해시(전문 기준) — 첨부가 바뀌면 2차 가공을 다시 돌리라는 신호."""
         text = (self.attachment_text or "").strip()
         return hashlib.sha256(text.encode("utf-8")).hexdigest()[:32] if text else ""
 
