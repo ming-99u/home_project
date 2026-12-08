@@ -316,5 +316,56 @@ class DepositOnlyTableTest(unittest.TestCase):
         self.assertEqual(deposit, (None, None), "계약금+잔금=계 가 안 맞는 줄은 다른 표다")
 
 
+class ScheduleValueTests(unittest.TestCase):
+    """일정 값 정리 (2026-12-08) — 라벨 접두와 자리표시 날짜(9999)를 화면에 내보내지 않는다."""
+
+    def test_strips_label_prefix(self):
+        self.assertEqual(
+            normalize.schedule_value("당첨자발표일 : 2026.12.05"), "2026.12.05"
+        )
+        self.assertEqual(
+            normalize.schedule_value("계약기간 : 2026.12.08 ~ 2026.12.12"),
+            "2026.12.08 ~ 2026.12.12",
+        )
+
+    def test_drops_placeholder_dates(self):
+        # sh:314511 — "당첨자발표일 : 9999.01.01"이 그대로 화면에 나갔다
+        self.assertEqual(normalize.schedule_value("당첨자발표일 : 9999.01.01"), "")
+        self.assertEqual(normalize.schedule_value("9999.12.31"), "")
+        self.assertEqual(
+            normalize.schedule_value("2026.12.01 ~ 9999.12.31"), "2026.12.01"
+        )
+
+    def test_drops_value_without_date(self):
+        self.assertEqual(normalize.schedule_value("당첨자 발표"), "")
+        self.assertEqual(normalize.schedule_value(""), "")
+
+    def test_keeps_yearless_date(self):
+        self.assertEqual(normalize.schedule_value("12.05 ~ 12.09"), "12.05 ~ 12.09")
+
+    def test_plausible_year_range(self):
+        self.assertTrue(normalize.plausible_year(2026))
+        self.assertFalse(normalize.plausible_year(1999))
+        self.assertFalse(normalize.plausible_year(9999))
+
+
+class SanitizeTests(unittest.TestCase):
+    """\x00·제어문자 제거 (2026-12-08) — DB insert 실패(errors 1)의 원인을 수집 단계에서 없앤다."""
+
+    def test_clean_drops_nul_and_controls(self):
+        self.assertEqual(normalize.clean("계약\x00기간\x01 안내"), "계약기간 안내")
+        self.assertEqual(normalize.sanitize_text("\ufeff당첨자"), "당첨자")
+
+    def test_strip_tags_drops_nul(self):
+        text = normalize.strip_tags("<p>보증금\x00 3,900만원</p><p>다음 줄</p>")
+        self.assertNotIn("\x00", text)
+        self.assertIn("보증금 3,900만원", text)
+        self.assertIn("다음 줄", text, "줄바꿈은 살린다")
+
+    def test_clean_keeps_newlines_out(self):
+        # clean 은 한 줄로 눌러 쓰는 자리 — 줄바꿈은 공백이 된다
+        self.assertEqual(normalize.clean("가\n나"), "가 나")
+
+
 if __name__ == "__main__":
     unittest.main()

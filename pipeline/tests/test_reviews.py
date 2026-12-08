@@ -157,6 +157,29 @@ class CollectTest(unittest.TestCase):
         self.assertIsNone(reviews.pick_program(topic, [{"id": "sh:9", "name": "상가 임대차 안내"}]))
         self.assertEqual(reviews.pick_program(topic_of("national-rental"), programs)["id"], "lh:2")
 
+    def test_topic_gate_uses_program_name(self):
+        """주제 유형이 공고 이름에 없으면 붙이지 않는다 (2026-12-08).
+
+        첨부 본문에 "10년"이 한 번 나온 매입임대 공고에 '10년 공공임대' 후기가 붙었다.
+        """
+        long_term = topic_of("long-term-rental")
+        wrong = [
+            {"id": "sh:1", "name": "2026년 청년 매입임대주택 입주자 모집", "attachment_text": "10년 거주 후 분양전환"},
+        ]
+        self.assertIsNone(reviews.pick_program(long_term, wrong))
+        right = [
+            {"id": "lh:3", "name": "2026년 10년 공공임대주택(국민임대) 입주자 모집", "attachment_text": "분양전환"},
+        ]
+        self.assertEqual(reviews.pick_program(long_term, right)["id"], "lh:3")
+
+    def test_one_topic_per_program(self):
+        """같은 공고는 이미 다른 주제가 가져갔으면 건너뛴다 — 한 카드에 여러 사연이 섞이지 않게."""
+        programs = [
+            {"id": "lh:1", "name": "2026년 행복주택 입주자 모집공고", "attachment_text": "서류 소득"},
+        ]
+        self.assertEqual(reviews.pick_program(topic_of("haengbok"), programs)["id"], "lh:1")
+        self.assertIsNone(reviews.pick_program(topic_of("haengbok"), programs, used={"lh:1"}))
+
     def test_build_review_hides_source_from_payload_body(self):
         topic = topic_of("haengbok")
         item = {"title": "행복주택 청약 후기", "link": "https://blog.naver.com/aaa/1", "postdate": "20260301"}
