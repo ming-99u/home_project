@@ -14,6 +14,14 @@ function plausible(year: number, now: Date = new Date()): boolean {
 }
 
 /**
+ * 실제 공고에 쓰일 수 있는 연도인가 — 2000 ~ 올해(KST)+5.
+ *   공고 일정 칸(`RentalFacts`)이 `9999.01.01` 같은 자리표시를 걸러 낼 때도 같은 기준을 쓴다.
+ */
+export function isPlausibleYear(year: number, now: Date = new Date()): boolean {
+  return plausible(year, now);
+}
+
+/**
  * 마감 날짜(YYYY-MM-DD). apply_end 가 있으면 그 값, 없으면 마감 문구의 마지막 날짜.
  *   "2026-11-02 ~ 2026-11-22" → "2026-11-22", "상시" → null
  *

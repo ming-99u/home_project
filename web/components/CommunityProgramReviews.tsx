@@ -50,6 +50,15 @@ export default function CommunityProgramReviews({ programId, programName, initia
   const loggedIn = status === "authenticated";
   const loginHref = `/auth/login?callbackUrl=${encodeURIComponent(`${pathname}#community`)}`;
 
+  // 서버가 그리는 상세 HTML 에는 이 칸의 글 목록이 없다(위 initial 설명). 그래서 처음 그림에서
+  // "후기를 불러오고 있어요…" 를 그리면 그 문구가 캐시된 상세 HTML 전부에 박혀, 자바스크립트가 붙기 전
+  // 화면과 검색 로봇·AI 크롤러에게 빈 로딩 문구만 보인다(2026-12-08). 처음 그림은 제목·설명·쓰기
+  // 버튼만 두고, 로딩 문구는 브라우저에서 마운트된 뒤에만 보여 준다 — 복지모아·비즈모아와 같다.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const load = useCallback(async () => {
     try {
       const res = await fetch(`/api/community/posts?program_id=${encodeURIComponent(programId)}`, { cache: "no-store" });
@@ -76,15 +85,23 @@ export default function CommunityProgramReviews({ programId, programName, initia
     await load();
   }
 
-  // 아직 글을 받아 오는 중 — 이 칸의 제목과 같은 모양으로 자리만 잡아 둔다
+  // 아직 글을 받아 오는 중 — 이 칸의 제목·설명만 그리고, 로딩 문구는 브라우저에서만
   if (!data) {
     return (
       <section id="community" aria-labelledby="community-heading" className="scroll-mt-20">
         <Card variant="muted" padding={6}>
-          <VStack gap={3}>
+          <VStack gap={1}>
             <Heading level={2} id="community-heading">후기·사례</Heading>
-            <Text as="p" display="block" size="sm" color="secondary">후기를 불러오고 있어요…</Text>
+            <Text as="p" display="block" size="sm" color="secondary">
+              이 자료의 이용 경험을 모아 둔 칸이에요. 공개된 후기를 정리한 글과 회원이 직접 쓴 글이 함께 있고,
+              결과·소요기간·막혔던 점을 적었어요.
+            </Text>
           </VStack>
+          {mounted && (
+            <Text as="p" display="block" size="sm" color="secondary" className="mt-3">
+              후기를 불러오고 있어요…
+            </Text>
+          )}
         </Card>
       </section>
     );

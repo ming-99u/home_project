@@ -12,7 +12,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from home_data.sources import gh, lh, sh
-from home_data.sources.base import is_recruit_notice
+from home_data.sources.base import is_recruit_notice, is_result_notice
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures"
 
@@ -191,6 +191,48 @@ class RecruitNoticeFilterTest(unittest.TestCase):
         title = "[정정공고]대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대(매입형)주택 입주자격완화 예비입주자모집"
         self.assertEqual(lh._complex_name(title), "대전광역시 유성구(유성타워)·대덕구(주은반석) 국민임대")
         self.assertEqual(lh._complex_name("안양냉천 경기행복주택 입주자 모집 공고"), "안양냉천 경기행복주택")
+
+
+class ResultNoticeFilterTest(unittest.TestCase):
+    """당첨자 발표·명단·매각 글은 모집 공고가 아니다 (2026-12-08 — LH·GH 목록에 그대로 올라왔다)."""
+
+    def test_result_titles_skipped(self):
+        for title in (
+            "[당첨자발표] 2026년 매입임대주택 예비입주자 명단",
+            "2026년 국민임대 당첨자 발표",
+            "○○지구 공동주택 부지 매각 공고",
+            "마곡 상가 분양 안내",
+            "예비입주자 명부 공개",
+        ):
+            self.assertTrue(is_result_notice(title), title)
+
+    def test_recruit_titles_kept(self):
+        for title in (
+            "2026년 행복주택 입주자 모집공고",
+            # 분양전환은 10년 공공임대의 유형 — 판매 글이 아니다
+            "2026년 10년 공공임대주택 분양전환 안내",
+            # 모집 낱말이 있으면 결과 안내가 섞여 있어도 신청할 글이다
+            "2026년 입주자 모집공고 및 당첨자 발표 일정 안내",
+        ):
+            self.assertFalse(is_result_notice(title), title)
+
+    def test_lh_list_skips_result_rows(self):
+        from home_data import http
+
+        row = SourceListFilterTest.lh_row
+        html = "<table><tbody>" + "".join(
+            (
+                row("2015122300021145", "서울가좌,휘경 행복주택 예비입주자 모집공고(2026.11.30)"),
+                row("2015122300022222", "2026년 국민임대 당첨자 발표"),
+            )
+        ) + "</tbody></table>"
+        original = http.get_text
+        http.get_text = lambda *a, **k: html  # type: ignore[assignment]
+        try:
+            entries = lh.LhSource().list()
+        finally:
+            http.get_text = original  # type: ignore[assignment]
+        self.assertEqual([entry.source_id for entry in entries], ["2015122300021145"])
 
 
 if __name__ == "__main__":

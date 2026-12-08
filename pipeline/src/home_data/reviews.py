@@ -86,6 +86,10 @@ class ReviewTopic:
     program_keywords: tuple[str, ...]
     # 본문에서 이 주제의 경험 문장을 고를 때 쓰는 낱말
     hints: tuple[str, ...]
+    # 공고 **이름**에 반드시 있어야 하는 유형 낱말 — 없으면 이 주제의 후기를 그 공고에 붙이지 않는다.
+    #   예전에는 첨부 본문에 "10년"이 한 번 나오면 매입임대 공고에도 '10년 공공임대' 후기가 붙었다(2026-12-08).
+    #   비어 있으면(서류·심사 같은 유형 아닌 주제) 이름 검사를 하지 않는다.
+    name_required: tuple[str, ...] = ()
 
 
 TOPICS: tuple[ReviewTopic, ...] = (
@@ -95,6 +99,7 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("행복주택 청약 후기", "행복주택 당첨 후기 서류", "행복주택 입주해봤어요"),
         program_keywords=("행복주택",),
         hints=("행복주택", "청약", "당첨", "서류", "입주", "보증금", "월세", "경쟁률"),
+        name_required=("행복주택",),
     ),
     ReviewTopic(
         code="national-rental",
@@ -102,6 +107,7 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("국민임대 청약 후기", "국민임대 당첨 후기", "국민임대 입주 서류 준비"),
         program_keywords=("국민임대",),
         hints=("국민임대", "청약", "당첨", "소득", "자산", "보증금", "월세", "계약"),
+        name_required=("국민임대", "통합공공임대"),
     ),
     ReviewTopic(
         code="maeip-rental",
@@ -109,6 +115,7 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("매입임대 신청 후기", "청년 매입임대 입주 후기", "매입임대 서류 심사"),
         program_keywords=("매입임대", "다가구", "다세대"),
         hints=("매입임대", "신청", "서류", "심사", "입주", "청년", "신혼", "집주인"),
+        name_required=("매입임대", "다가구", "다세대"),
     ),
     ReviewTopic(
         code="jeonse-rental",
@@ -116,6 +123,7 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("전세임대 신청 후기", "전세임대 입주 후기", "청년 전세임대 집 구한 후기"),
         program_keywords=("전세임대",),
         hints=("전세임대", "집주인", "계약", "보증금", "대출", "이사", "협의", "중개"),
+        name_required=("전세임대",),
     ),
     ReviewTopic(
         code="youth-safe",
@@ -123,6 +131,7 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("청년안심주택 신청 후기", "SH 청년안심주택 당첨 후기", "청년안심주택 입주 후기"),
         program_keywords=("청년안심주택", "청년주택", "역세권 청년"),
         hints=("청년안심주택", "청년", "SH", "당첨", "보증금", "월세", "입주", "역세권"),
+        name_required=("청년안심주택", "청년주택", "안심주택", "역세권 청년"),
     ),
     ReviewTopic(
         code="long-term-rental",
@@ -130,6 +139,9 @@ TOPICS: tuple[ReviewTopic, ...] = (
         queries=("10년 공공임대 분양전환 후기", "5년 공공임대 살아본 후기", "공공임대 분양전환 시세"),
         program_keywords=("10년", "5년", "분양전환", "공공분양"),
         hints=("분양전환", "10년", "5년", "시세", "매입", "임대료", "거주"),
+        # 10년 공공임대는 공고 이름에 "10년"·"국민임대"·"분양전환" 중 하나로 적힌다.
+        # 첨부 본문에 우연히 나온 "10년"만 보고 다른 유형 공고에 붙이지 않는다 (2026-12-08).
+        name_required=("10년", "분양전환", "국민임대"),
     ),
     ReviewTopic(
         code="documents",
@@ -749,12 +761,35 @@ def collect_topic(
     }
 
 
-def pick_program(topic: ReviewTopic, programs: Iterable[dict[str, Any]]) -> dict[str, Any] | None:
-    """수집한 공고 중 이 주제와 가장 맞는 글 — 제목에 주제 낱말이 있는 최신 글."""
+def topic_matches(topic: ReviewTopic, name: str) -> bool:
+    """공고 이름이 이 주제의 유형인가 — name_required 가 비어 있으면 통과."""
+    required = topic.name_required
+    if not required:
+        return True
+    text = str(name or "")
+    return any(word in text for word in required)
+
+
+def pick_program(
+    topic: ReviewTopic,
+    programs: Iterable[dict[str, Any]],
+    *,
+    used: set[str] | None = None,
+) -> dict[str, Any] | None:
+    """수집한 공고 중 이 주제와 가장 맞는 글 — 제목에 주제 낱말이 있고 유형이 맞는 최신 글.
+
+    used 에 이미 다른 주제가 가져간 공고 id 를 넣으면 그 공고는 건너뛴다 — 한 공고에 여러 주제의
+    후기가 달려 서로 다른 사연이 한 카드에 섞이는 것을 막는다(2026-12-08).
+    """
+    taken = used or set()
     best: dict[str, Any] | None = None
     best_score = 0
     for program in programs:
+        if str(program.get("id") or "") in taken:
+            continue
         name = str(program.get("name") or "")
+        if not topic_matches(topic, name):
+            continue
         blob = f"{name}\n{program.get('attachment_text') or ''}"
         score = sum(2 if word in name else 1 for word in topic.program_keywords if word in blob)
         if score > best_score:
