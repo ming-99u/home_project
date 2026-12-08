@@ -4,7 +4,7 @@
 //  1) 금액 표기 — 같은 값을 띄어쓰기만 달리 적은 원문이 "24,500만원 ~ 24,500 만원 이하"처럼 범위로 보이지 않는다
 //  2) 과거 입주예정 — 2026년 모집 공고에 실린 2022.02·2018.04·2011.04 같은 옛 값은 화면에서 걸러진다
 //  3) 건수 — 옛 분류 이름(매입임대·공공임대 등)도 6개 탭에 합쳐지고, 전체 = 탭 건수 합이다
-//  4) 상세 상단 신청 바로가기 — 공식 원문·신청 링크가 본문 맨 끝에만 있지 않다
+//  4) 상세 상단 신청 바로가기 — 2026-12-08 걷었다 (글 맨 끝에만 남긴다)
 //  5) 홈 공급 유형 칩 줄 — 휴대폰에서 가로 스크롤이라 페이지 폭을 밀지 않는다
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -70,10 +70,16 @@ const dbCode = read("lib/db.ts");
 assert.match(dbCode, /categoryDbValues\(params\.cat\)/, "목록 필터도 옛 이름을 함께 본다");
 assert.match(dbCode, /\.in\("category", DB_CATEGORY_VALUES\)/, "6종 밖 분류는 목록에서 뺀다");
 
-// ── 4) 상세 상단 신청 바로가기 ─────────────────────────────────
+// ── 4) 상세 상단 신청 바로가기 — 2026-12-08 걷었다 ─────────────────────────────
+//  공식 원문·신청 링크는 본문·해설·서류·후기·관련 공고를 모두 읽은 글 맨 끝(apply-cta)에만 둔다.
+//  실제 신청은 공사 사이트에서 하므로 버튼은 지우지 않고 자리만 내렸다.
 const post = read("app/post/[slug]/page.tsx");
-assert.match(post, /place: "top"/, "상단에도 공식 신청 링크를 둔다(클릭 이벤트로 구분)");
-assert.match(post, /commit|applyAnchor/, "본문 '신청 방법'으로 바로 가는 길도 남긴다");
+assert.doesNotMatch(post, /place: "top"/, "첫 화면(제목 카드)에 외부 신청 버튼을 두지 않는다");
+assert.match(post, /place: "body"/, "글 맨 끝의 신청 버튼은 남긴다");
+assert.match(post, /applyAnchor/, "본문 '신청 방법'으로 바로 가는 내부 길은 남긴다");
+const trustIdx = post.indexOf("<TrustBox");
+const ctaIdx = post.indexOf('<Card id="apply-cta"');
+assert.ok(trustIdx > 0 && ctaIdx > trustIdx, "신청 카드는 신뢰 박스 뒤 — 글 맨 끝에 둔다");
 const quickSection = read("components/ProgramGuideSections.tsx");
 assert.match(quickSection, /quick\.amount \|\| fallbackAmount \|\| "공고문 확인"/, "한눈에 보기의 '얼마'가 비지 않는다");
 
