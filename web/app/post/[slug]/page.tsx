@@ -668,33 +668,12 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               </dl>
 
               {/*
-                상단 신청 바로가기 — 공식 원문·신청 링크가 본문 맨 끝에만 있어서 휴대폰에서는 4,700px 아래까지
-                내려가야 했다(2026-12-04 이용자 체험 보고서: 공고 원문 4,788 / 8,642). 제목 카드의 한눈에 보기
-                바로 아래에서 같은 목적지로 바로 갈 수 있게 한다. 아래 '신청은 이렇게' 로 가는 길도 함께 둔다.
+                원문·신청으로 나가는 외부 버튼은 첫 화면에 두지 않는다 — 본문·해설·서류·후기·관련 공고를
+                모두 읽은 글 맨 끝(id="apply-cta")에만 둔다. 2026-12-04 이용자 체험 보고서(공고 원문 4,788px)
+                를 받아들여 제목 카드에도 같은 목적지 버튼을 두었는데(place: top), 첫 화면에서 바로
+                외부로 빠져나간다는 지적을 받았고, 2026-12-08 걷었다. 실제 신청은 원문에서 하므로
+                버튼 자체는 지우지 않고 글 맨 끝으로 내렸다.
               */}
-              {primaryHref && (
-                <div className="mt-4 flex flex-col gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-subtle)] p-3 sm:flex-row sm:items-center sm:justify-between">
-                  <p className="text-[13px] leading-relaxed text-[var(--text-muted)]">{cta.lead}</p>
-                  <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <a
-                      href={applyAnchor}
-                      className="rounded-lg px-2 py-2 text-[13px] font-semibold text-[var(--text-muted)] underline underline-offset-2"
-                    >
-                      신청 방법 먼저 보기
-                    </a>
-                    <TrackedLink
-                      event="official_click"
-                      params={{ slug: post.슬러그, place: "top" }}
-                      href={primaryHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      button="primary"
-                    >
-                      {cta.label}
-                    </TrackedLink>
-                  </div>
-                </div>
-              )}
 
               {(post.출처 || post.확인일) && (
                 <p className="mt-4 text-xs text-[var(--text-subtle)]">
@@ -766,12 +745,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               <Banner
                 status="info"
                 title="공고 원문 그대로 보여 드려요"
-                description="쉬운 말 정리와 해설은 준비 중이에요."
-                endContent={post.공식URL ? (
-                  <a href={post.공식URL} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 text-[var(--accent-dark)]">
-                    원문 보기 ↗
-                  </a>
-                ) : undefined}
+                description="쉬운 말 정리와 해설은 준비 중이에요. 공고 원문 주소는 이 글 맨 끝에서 확인할 수 있어요."
               />
             )}
 
@@ -865,7 +839,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
             {/* 경험 정보 — 공식 사실·해설 바로 아래에 따로. '놓치기 쉬운 점'·FAQ 를 읽은 흐름에서 이어진다 */}
             {post.해설?.reviews && <ProgramReviews reviews={post.해설.reviews} name={post.제목} />}
 
-            {/* 청약·입주 현장 후기 — 공개 글을 읽고 다시 쓴 경험. 회원 후기(#community)와 다른 칸 */}
+            {/* 청약·입주 현장 후기 — 청약·입주 경험을 정리한 글. 회원 후기(#community)와 다른 칸 */}
             {fieldTips.length > 0 && <FieldTips tips={fieldTips} />}
 
             <DetailChanges
@@ -875,31 +849,6 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               district={post.시군구}
               programId={post.id}
             />
-
-            {primaryHref && (
-              <Card id="apply-cta" elevation="low" padding={6} className="text-center" style={{ borderTop: `3px solid ${color}` }}>
-                <p className="text-sm text-[var(--text-muted)] mb-3">{cta.lead}</p>
-                {dday && <p className={`text-xs font-bold mb-3 ${dl.closed ? "text-stone-500" : "text-[var(--danger)]"}`}>{dl.text} · {dl.dday}</p>}
-                <TrackedLink event="official_click" params={{ slug: post.슬러그, place: "body" }}
-                  href={primaryHref}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  button="primary"
-                >
-                  {cta.label}
-                </TrackedLink>
-                {post.신청URL && post.공식URL && (
-                  <p className="mt-3 text-xs text-[var(--text-subtle)]">
-                    <a href={post.공식URL} target="_blank" rel="noopener noreferrer" className="py-3 underline underline-offset-2 hover:text-[var(--text)]">원문 보기 ↗</a>
-                  </p>
-                )}
-                {post.id && (
-                  <div className="mx-auto mt-3 max-w-[280px]">
-                    <BookmarkButton programId={post.id} name={post.제목} size="lg" />
-                  </div>
-                )}
-              </Card>
-            )}
 
             {/* 같은 지역·같은 분야 카드 — 브라우저가 /api/post/related 로 받아 그린다 (DetailRelated.tsx).
                 서버 HTML 에서 빼서 ISR 재생성 CPU 를 낮췄다. 검색에 실리는 본문이 아니라 탐색용 목록이다. */}
@@ -933,6 +882,33 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               checkedAt={post.확인일 || (post.발행일 || "").slice(0, 10) || referenceDate}
               note="공고 원문·첨부 공고문이 기준입니다. 자격·일정은 해당 공사 안내를 따르세요."
             />
+
+            {/* 원문·신청으로 나가는 유일한 외부 버튼 — 본문·해설·서류·후기·관련 공고를 모두 읽은 글 맨 끝.
+                공공임대는 실제 청약을 LH·SH·GH청약센터에서 해야 하므로 버튼은 지우지 않고 자리만 내렸다. */}
+            {primaryHref && (
+              <Card id="apply-cta" elevation="low" padding={6} className="text-center" style={{ borderTop: `3px solid ${color}` }}>
+                <p className="text-sm text-[var(--text-muted)] mb-3">{cta.lead}</p>
+                {dday && <p className={`text-xs font-bold mb-3 ${dl.closed ? "text-stone-500" : "text-[var(--danger)]"}`}>{dl.text} · {dl.dday}</p>}
+                <TrackedLink event="official_click" params={{ slug: post.슬러그, place: "body" }}
+                  href={primaryHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  button="primary"
+                >
+                  {cta.label}
+                </TrackedLink>
+                {post.신청URL && post.공식URL && (
+                  <p className="mt-3 text-xs text-[var(--text-subtle)]">
+                    <a href={post.공식URL} target="_blank" rel="noopener noreferrer" className="py-3 underline underline-offset-2 hover:text-[var(--text)]">원문 보기 ↗</a>
+                  </p>
+                )}
+                {post.id && (
+                  <div className="mx-auto mt-3 max-w-[280px]">
+                    <BookmarkButton programId={post.id} name={post.제목} size="lg" />
+                  </div>
+                )}
+              </Card>
+            )}
 
             {/* 휴대폰 하단 고정 신청 바는 2026-11-30에 걷었다 — 화면 아래를 계속 덮고 있어
                 본문보다 외부 이동을 재촉하는 것처럼 보였다는 지적. 신청·원문 링크는 본문의

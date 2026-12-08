@@ -255,7 +255,10 @@ def plausible_move_in(value: str, program: NormalizedProgram) -> bool:
 
 def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
     out: dict[str, str] = {}
-    raw = {k: _clean(v) for k, v in (program.extra.get("schedule") or {}).items() if _clean(v)}
+    # 원문 표에서 라벨을 함께 잡아 온 값(`당첨자발표일 : 9999.01.01`)과 자리표시 날짜를 걷어 낸다.
+    # 수집 단계(sources/*)도 schedule_value 를 쓰지만, 예전에 DB 에 들어간 extra.schedule 도
+    # 이 가공을 다시 거치므로 다음 반영에서 같이 고쳐진다 (2026-12-08).
+    raw = {k: normalize.schedule_value(v) for k, v in (program.extra.get("schedule") or {}).items()}
     out.update({k: v for k, v in raw.items() if v})
     if program.apply_start and program.apply_end and "접수" not in out:
         out["접수"] = f"{program.apply_start} ~ {program.apply_end}"

@@ -77,7 +77,7 @@ export function reviewTopicLabel(code: string | null | undefined): string {
 
 /** 팁 아래에 한 줄로 붙는 안내 — 출처를 밝히지 않되, 공식 정보가 아님을 분명히 한다 */
 export const FIELD_TIPS_NOTE =
-  "공개된 신청자 글을 읽고 다시 쓴 경험이에요. 보증금·월세·자격·기한은 공고문 원문을 확인하세요.";
+  "청약·입주 경험을 정리한 글이에요. 보증금·월세·자격·기한은 공고문 원문을 확인하세요.";
 
 /** 테이블·view 가 없을 때(005 이전) 조용히 빈 목록 — 로그는 한 번만 */
 let warned = false;

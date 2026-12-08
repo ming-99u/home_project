@@ -9,6 +9,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ProgramGuide } from "@/lib/program-guide";
 import { isPastMoveIn, tidyAmountText } from "@/lib/display-format";
+import { hasScheduleDate, tidyScheduleValue } from "@/lib/schedule-facts";
 
 const SCHEDULE_LABEL: Record<string, string> = {
   접수: "접수 기간",
@@ -24,11 +25,7 @@ const SCHEDULE_LABEL: Record<string, string> = {
 };
 
 /** 일정 값에 날짜가 있는가 — 라벨만 남은 행("당첨자 발표")을 화면에 그리지 않기 위한 기준(2026-12-07) */
-export function hasScheduleDate(value: string): boolean {
-  const text = String(value ?? "");
-  if (!text.trim()) return false;
-  return /\d{4}\s*[.\-/년]\s*\d{1,2}/.test(text) || /\d{1,2}\s*[.월]\s*\d{1,2}\s*일?/.test(text) || /\d{1,2}\s*월/.test(text);
-}
+export { hasScheduleDate };
 
 export default function RentalFacts({
   guide,
@@ -51,13 +48,16 @@ export default function RentalFacts({
   const hasQual = !!(qualification && (qualification.income || qualification.asset || qualification.vehicle));
   // 옛 예시·사업준공일이 '입주예정'으로 들어온 값은 보여 주지 않는다 (2026-12-04 이용자 체험 보고서)
   // 날짜 없이 라벨만 남은 행도 숨긴다 — "당첨자 발표"만 두 줄 보이면 일정을 확인한 것처럼 보인다(2026-12-07)
+  // 값 앞의 표 머리글(`당첨자발표일 : `)과 자리표시 날짜(`9999.01.01`)도 여기서 걷어 낸다(2026-12-08)
   const scheduleRows = schedule
-    ? Object.entries(schedule).filter(
-        ([key, value]) =>
-          !!value &&
-          hasScheduleDate(String(value)) &&
-          !(key === "입주예정" && isPastMoveIn(String(value), referenceDate))
-      )
+    ? Object.entries(schedule)
+        .map(([key, value]) => [key, tidyScheduleValue(String(value ?? ""))] as const)
+        .filter(
+          ([key, value]) =>
+            !!value &&
+            hasScheduleDate(String(value)) &&
+            !(key === "입주예정" && isPastMoveIn(String(value), referenceDate))
+        )
     : [];
   if (!hasRent && !hasQual && scheduleRows.length === 0) return null;
   // 금액이 비어도 자리와 안내를 남긴다 — '한눈에 보기'에서 얼마가 통째로 빠지던 문제
