@@ -514,6 +514,11 @@ def forms(program: NormalizedProgram) -> list[dict[str, str]]:
     return out
 
 
+def _exact_won(value: int) -> str:
+    """표에서 옮긴 금액 → '2,509,000원' (만원 단위로 반올림하지 않는다)."""
+    return f"{value:,}원"
+
+
 def quick_facts(program: NormalizedProgram, rent: dict[str, str], when: dict[str, str]) -> dict[str, str]:
     who = program.target or _first_match(program.attachment_text, r"신청자격\s*[:：]?\s*([^.\n]{5,120})")
     # 공고문에 보증금 한 줄만 있고 월임대료 범위가 없을 수 있다 — 없는 칸으로 KeyError 가 나 수집이 통째로 멈추던 문제(2026-12-10)
@@ -541,14 +546,11 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
         # 범위가 비었으면 표의 최소~최대를 범위로 쓴다 (정렬된 값만 들어 있다)
         deposits = sorted(int(row["deposit"].replace(",", "").replace("원", "")) for row in unit_rows if row.get("deposit"))
         monthly = sorted(int(row["monthly"].replace(",", "").replace("원", "")) for row in unit_rows if row.get("monthly"))
+        # 표에 적힌 금액은 원 단위 그대로 쓴다 — '250만원'으로 반올림하면 2,509,000원이 2,500,000원이 된다(2026-12-10 영암남풍)
         if deposits:
-            from .sources.base import krw_text
-
-            rent["deposit"] = krw_text(deposits[0]) if deposits[0] == deposits[-1] else f"{krw_text(deposits[0])} ~ {krw_text(deposits[-1])}"
+            rent["deposit"] = _exact_won(deposits[0]) if deposits[0] == deposits[-1] else f"{_exact_won(deposits[0])} ~ {_exact_won(deposits[-1])}"
         if monthly:
-            from .sources.base import krw_text
-
-            rent["monthly"] = (krw_text(monthly[0]) if monthly[0] == monthly[-1] else f"{krw_text(monthly[0])} ~ {krw_text(monthly[-1])}") + " (월)"
+            rent["monthly"] = (f"{monthly[0]:,}원" if monthly[0] == monthly[-1] else f"{_exact_won(monthly[0])} ~ {_exact_won(monthly[-1])}") + " (월)"
     guide: dict[str, Any] = {
         "quick": quick_facts(program, rent, when),
         "rent": rent,

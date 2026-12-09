@@ -6,6 +6,7 @@
  * 전용면적·세대수·보증금·월세를 넘겨 주면, 여기서 한눈에 보이는 표로 다시 세운다.
  *
  * 같은 면적이 가군/나군으로 나뉘는 공고가 많아 '구분' 칸을 함께 둔다. 값이 없으면 그 칸은 그리지 않는다.
+ * 주택형은 공고문 표에 적힌 대로 둔다 — "26.34㎡" 처럼 전용면적이기도 하고, "26형" 처럼 형 이름만 있기도 하다(2026-12-10).
  */
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -32,7 +33,7 @@ export default function UnitTable({ units, location }: { units: UnitRow[]; locat
               <caption className="sr-only">주택형별 전용면적·세대수·임대보증금·월임대료</caption>
               <thead>
                 <tr>
-                  <th scope="col">전용면적</th>
+                  <th scope="col">주택형</th>
                   {hasGroup ? <th scope="col">구분</th> : null}
                   {hasHouseholds ? <th scope="col" className="num">세대수</th> : null}
                   <th scope="col" className="num">임대보증금</th>

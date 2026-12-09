@@ -23,10 +23,15 @@ from typing import Any
 
 # 금액 — 2,469,000 / 123400 / 3억 4,000만원
 _AMOUNT = re.compile(r"\d{1,3}(?:,\d{3})+|\d{5,}")
+# 전용면적("26.99㎡"·"26.99") — 표에 따라 형 이름만 적는다(아래 _TYPE)
 _AREA = re.compile(r"^(\d{1,3}(?:\.\d{1,2})?)\s*(?:㎡|m2|M2)?$")
-_UNIT_LABEL = re.compile(r"(가군|나군|다군|[가-힣]군)")
+# 형 이름만 적는 표 — "26형 | 「가」군 | 2,509,000 | 121,000 …" (2026-12-10 영암남풍 고령자복지주택)
+#   전용면적 칸이 아니라 "26형"만 있어 _AREA 가 표 전체를 건너뛰던 문제
+_TYPE = re.compile(r"^(\d{1,3})\s*형$")
+# 임대조건 묶음 — "가군"·"「가」군"·"(나)군". 문장 속 "…군"(예비군)은 묶음이 아니다
+_UNIT_LABEL = re.compile(r"(?:[「『(\[]\s*([가-힣])|[가나다라])\s*[」』)\]]?\s*군")
 _LOCATION = re.compile(
-    r"(?:건설위치|사업위치|공급위치|단지\s*위치|소재지)\s*[:：]?\s*([^\n|]{6,90})"
+    r"(?:건설위치|사업위치|공급위치|단지\s*위치|주택\s*위치|소재지)\s*[:：]?\s*([^\n|]{6,90})"
 )
 # 주소가 아닌 안내 문구·조각 — 위치 칸에 이런 말만 있으면 버린다
 _LOCATION_NOISE = re.compile(
@@ -75,6 +80,31 @@ def _area(cell: str) -> float | None:
     return value if 5 <= value <= 200 else None
 
 
+def _type_label(cell: str) -> str | None:
+    """'26형' → '26형' — 전용면적 대신 형 이름만 적은 표의 주택형 칸."""
+    match = _TYPE.match(cell.replace(" ", ""))
+    if not match:
+        return None
+    number = int(match.group(1))
+    return f"{number}형" if 1 <= number <= 300 else None
+
+
+def _group_name(match: re.Match[str]) -> str:
+    char = match.group(1) or match.group(0)[0]
+    return f"{char}군"
+
+
+def _group_cell(cell: str) -> str:
+    """칸 전체가 '「가」군'·'(나)군'·'가군' 일 때만 묶음 이름."""
+    match = _UNIT_LABEL.fullmatch(cell.strip())
+    return _group_name(match) if match else ""
+
+
+def _spot_key(spot: float | str) -> str:
+    """주택형 키 — 26.34 는 '26.34', 형 이름은 '26형' 그대로."""
+    return spot if isinstance(spot, str) else f"{spot:g}"
+
+
 def parse_location(text: str) -> str:
     """공고문 첫머리의 건설위치·소재지 → 주소 한 줄."""
     for match in _LOCATION.finditer(text or ""):
@@ -98,37 +128,65 @@ def parse_location(text: str) -> str:
 
 
 def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
-    """임대조건 표의 한 줄들 → [{area, group, deposit, monthly, contract, balance}]"""
+    """임대조건 표의 한 줄들 → [{spot, group, deposit, monthly}]
+
+    spot 은 26.34(전용면적) 또는 '26형'(형 이름) — 표에 적힌 그대로 둔다.
+    """
     rows: list[dict[str, Any]] = []
     group = ""
+    last_spot: float | str | None = None
     for line in lines[anchor : anchor + 80]:
         if "|" not in line:
             label = _UNIT_LABEL.search(line)
             if label and len(line) < 40:
-                group = label.group(1)
+                group = _group_name(label)
             continue
         header = _UNIT_LABEL.search(line)
-        if header and len(line) < 60:
-            group = header.group(1)
-            continue
         cells = _cells(line)
         if len(cells) < 3:
             continue
-        area = next((a for a in (_area(c) for c in cells[:3]) if a is not None), None)
-        if area is None:
-            continue
-        amounts = [v for v in (_money(c) for c in cells[1:]) if v is not None]
+        # 주택형 칸은 보통 첫 칸 — 표가 어긋나 앞에 다른 칸이 있을 때만 앞 세 칸까지 본다
+        spot: float | str | None = None
+        offset = 0
+        for index in range(min(3, len(cells))):
+            spot = _type_label(cells[index]) or _area(cells[index])
+            if spot is not None:
+                offset = index
+                break
+        if spot is None:
+            # 주택형 칸이 없는 줄 — "「나」군 | 9,808,000 | 476,000 …" 는 바로 위 형의 다른 묶음이다
+            carried = _group_cell(cells[0])
+            if carried and last_spot is not None:
+                spot, explicit, rest = last_spot, carried, cells[1:]
+            elif header and len(line) < 60:
+                # 표 머리줄 — "공급형별 (㎡) | 가군 | 나군"
+                group = _group_name(header)
+                continue
+            else:
+                continue
+        else:
+            explicit = _group_cell(cells[offset + 1]) if len(cells) > offset + 1 else ""
+            rest = cells[offset + 2 :] if explicit else cells[offset + 1 :]
+        amounts = [v for v in (_money(c) for c in rest) if v is not None]
         if len(amounts) < 2:
             continue
         # 한 묶음은 (보증금, 계약금, 잔금, 월세) 4칸 — 8칸이면 가군·나군 두 묶음
         picks: list[tuple[str, int, int]] = []
-        if len(amounts) >= 8:
+        if explicit:
+            # 적용 구분(「가」군…)이 있는 표는 `주택형 | 구분 | 임대보증금 | 월임대료 …` 순서다.
+            # 보증금 | 계약금 | 잔금 | 월세 순서로 적은 표는 계약금+잔금=보증금인지로 알아본다
+            if len(amounts) >= 4 and amounts[1] + amounts[2] == amounts[0]:
+                picks.append((explicit, amounts[0], amounts[3]))
+            else:
+                picks.append((explicit, amounts[0], amounts[1]))
+        elif len(amounts) >= 8:
             picks.append((group or "가군", amounts[0], amounts[3]))
             picks.append(("나군", amounts[4], amounts[7]))
         elif len(amounts) >= 4:
             picks.append((group or "", amounts[0], amounts[3]))
         else:
             picks.append((group or "", amounts[0], amounts[1]))
+        last_spot = spot
         for name, deposit, monthly in picks:
             # 임대보증금이 100만원 미만이면 임대보증금 칸이 아니다(전환보증금·관리비 등)
             if deposit < 1_000_000 or deposit > 10**10:
@@ -140,7 +198,7 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
                 continue
             rows.append(
                 {
-                    "area": area,
+                    "spot": spot,
                     "group": name[:4],
                     "deposit": _won_text(deposit),
                     "monthly": _won_text(monthly),
@@ -149,9 +207,9 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
     return rows
 
 
-def _households(lines: list[str], anchor: int) -> dict[float, int]:
-    """공급계획 표의 (㎡ → 세대수). '26.34 | 600 | ...' 처럼 면적 옆 정수."""
-    out: dict[float, int] = {}
+def _households(lines: list[str], anchor: int) -> dict[str, int]:
+    """공급계획 표의 (주택형 → 세대수). '26.34 | 600 | ...'·'26형 | 60 | ...' 처럼 형 옆 정수."""
+    out: dict[str, int] = {}
     for line in lines[max(0, anchor - 40) : anchor + 20]:
         if "|" not in line:
             continue
@@ -159,12 +217,12 @@ def _households(lines: list[str], anchor: int) -> dict[float, int]:
         if len(cells) < 2:
             continue
         # 면적과 세대수가 **같은 줄에 나란히** 있어야 한다 — 표가 어긋나 다른 줄 숫자를 붙이지 않게
-        area = _area(cells[0])
-        if area is None:
+        spot = _type_label(cells[0]) or _area(cells[0])
+        if spot is None:
             continue
         count = cells[1].replace(" ", "")
         if count.isdigit() and 0 < int(count) <= 5000:
-            out.setdefault(area, int(count))
+            out.setdefault(_spot_key(spot), int(count))
     return out
 
 
@@ -183,15 +241,20 @@ def parse_units(text: str, limit: int = 8) -> list[dict[str, Any]]:
         return []
     households = _households(lines, anchor)
     merged: list[dict[str, Any]] = []
-    seen: set[tuple[float, str]] = set()
+    seen: set[tuple[str, str]] = set()
     for row in rows:
-        key = (row["area"], row["group"])
+        key = (_spot_key(row["spot"]), row["group"])
         if key in seen:
             continue
         seen.add(key)
-        item = dict(row)
-        item["area"] = f"{row['area']:g}㎡"
-        count = households.get(row["area"])
+        # 화면의 '주택형' 칸 — 전용면적은 '26.34㎡', 형 이름만 있으면 '26형' 그대로
+        item: dict[str, Any] = {
+            "area": row["spot"] if isinstance(row["spot"], str) else f"{row['spot']:g}㎡",
+            "group": row["group"],
+            "deposit": row["deposit"],
+            "monthly": row["monthly"],
+        }
+        count = households.get(_spot_key(row["spot"]))
         if count:
             item["households"] = count
         merged.append(item)
