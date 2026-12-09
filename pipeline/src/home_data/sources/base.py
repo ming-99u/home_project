@@ -165,17 +165,27 @@ _RESULT_WORDS: tuple[str, ...] = _NOTICE_ONLY + ("당첨자발표", "당첨자 �
 _SALE_WORD = re.compile(r"분양(?!\s*전환)")
 
 
+# 결과 낱말이 '발표 일정·계획'을 알리는 꼴인지 — 지금 모집하는 글은 이것도 함께 적는다.
+#   "2026년 입주자 모집공고 및 당첨자 발표 일정 안내" → 모집 공고(남긴다)
+#   "○○ 모집공고(8.24.) 예비 1차 당첨자 발표"      → 결과 글(거른다)
+_RESULT_SCHEDULE = re.compile(r"(?:당첨자|결과|발표)[^\n]{0,10}(?:일정|계획|예정|\d{1,2}\s*[.월])")
+
+
 def is_result_notice(title: str) -> bool:
     """모집 공고가 아니라 결과 발표·명단·매각 글인지 — 상세를 받기 전에 목록에서 거른다.
 
-    '모집' 이 제목에 있으면 모집 공고로 본다 — "○○ 예비입주자 모집공고(당첨자 발표)" 처럼
-    결과 안내가 섞여 있어도 신청할 글이기 때문이다. 잘못 거르는 것보다 한 건 더 남기는 편이 낫다.
+    2026-12-09: '모집' 이 있으면 무조건 모집 공고로 봤더니, 이미 끝난 모집의 발표문
+    ("… 예비입주자 모집공고(8.24.) 예비 1차 당첨자 발표")이 매일 다시 들어와
+    sh:314511·sh:314431 이 날마다 errors 를 만들었다. 결과 낱말을 먼저 본다 —
+    다만 "모집공고 및 당첨자 발표 일정 안내" 처럼 발표 일정만 함께 알리는 글은 남긴다.
     """
     text = (title or "").strip()
-    if not text or "모집" in text:
+    if not text:
         return False
     if any(word in text for word in _RESULT_WORDS):
-        return True
+        if "모집" not in text:
+            return True
+        return not _RESULT_SCHEDULE.search(text)
     return bool(_SALE_WORD.search(text))
 
 

@@ -187,6 +187,8 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     const program = await findProgramForDetail(slug);
     if (!program) return null;
     const refined = !!program.summary || /program-summary/.test(program.content_html ?? "");
+    // 확인일 = 마지막으로 다시 본 때 — 2차 가공 반영(refined_at)과 수집(collected_at) 중 늦은 쪽
+    const latestCheckedAt = laterIso(program.refined_at, program.collected_at);
     const guide = parseGuide(program.guide);
     return {
       data: {
@@ -213,8 +215,10 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         가공본문: refined,
         발행일: program.created_at ?? undefined,
         // 화면에는 한국 날짜로 — UTC 앞 10자를 쓰면 06:30 KST 수집분이 전날로 보인다(2026-12-07)
-        확인일: kstDate(program.collected_at) ?? kstDate(program.source_updated_at) ?? undefined,
-        확인시각: program.collected_at ?? program.source_updated_at ?? undefined,
+        // 2026-12-09: 다시 가공한 글은 collected_at 이 멈춰 있어(refined_at 만 갱신) 확인일이 옛 날짜로 남았다
+        // (sh:314244 12-02). lib/db 의 '최근 공고 확인일'과 같은 기준으로 refined_at 까지 본다.
+        확인일: kstDate(latestCheckedAt) ?? kstDate(program.source_updated_at) ?? undefined,
+        확인시각: latestCheckedAt ?? program.source_updated_at ?? undefined,
         출처: sourceLabel(program.source),
         // "주택토지과" 처럼 부서만 보이지 않게 상위 기관을 앞에 붙인다 (구조화 데이터 provider 에도 그대로 쓴다)
         담당: agencyLabel(program.provider_name, program.managing_agency),
