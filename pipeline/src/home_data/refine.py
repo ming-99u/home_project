@@ -38,7 +38,9 @@ _WON = r"([\d,]+\s*(?:억\s*)?[\d,]*\s*만?\s*원?)"
 
 
 def _clean(value: object) -> str:
-    return _SPACES.sub(" ", str(value or "")).strip()
+    # 해설 경로의 모든 문자열이 여기를 지난다 — \x00·제어문자를 여기서 지워야
+    # guide·checklist_docs 에 섞여 Postgres 가 행 전체를 거부하는 일이 없다(2026-12-09).
+    return _SPACES.sub(" ", normalize.sanitize_text(value)).strip()
 
 
 def _lines(text: str) -> list[str]:

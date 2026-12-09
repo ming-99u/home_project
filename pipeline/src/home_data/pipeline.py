@@ -169,6 +169,28 @@ def _fill_numbers_from_guide(program: NormalizedProgram, refined: dict[str, Any]
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
 
 
+def _period_from_materials(
+    program: NormalizedProgram, refined: dict[str, Any] | None
+) -> tuple[str | None, str | None]:
+    """본문에서 못 읽은 접수 기간을 해설의 '언제'·첨부 공고문에서 다시 읽는다.
+
+    2026-12-09: 옥류서원(sh:314244)은 게시판 본문에 기간이 없고 공고문 PDF 에만
+    "신청서 접수 2026.12.02~12.07" 이 있어 apply_end 가 비었고, /open 의 '지금 신청 가능'에 남았다.
+    """
+    guide = (refined or {}).get("guide") or {}
+    when = str(((guide.get("quick") or {}).get("when") or "")).strip()
+    for text in (when, program.attachment_text or ""):
+        if not text:
+            continue
+        start, end = normalize.parse_period(text)
+        if end:
+            return start, end
+        deadline = normalize.parse_deadline(text)
+        if deadline:
+            return start, deadline
+    return None, None
+
+
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
     fix_money_order(program)
     # 정정 표시가 두 번 붙은 제목은 하나로 — 화면·llms.txt·검색 결과에 `(정정공고)(정정공고)…` 가 나가지 않게
@@ -195,7 +217,20 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
         row["pitfalls"] = refined.get("pitfalls") or []
         row["checklist_docs"] = refined.get("checklist_docs") or []
         row["guide"]["attachment_hash"] = row.get("attachment_hash") or ""
-    return row
+    # 접수 기간이 비었으면 해설·첨부에서 한 번 더 찾는다 — 마감일 없이 공개되면 /open 의
+    # '지금 신청 가능'에 끝난 공고가 섞인다(2026-12-09 옥류서원).
+    if not row.get("apply_end"):
+        start, end = _period_from_materials(program, refined)
+        if end:
+            row["apply_start"] = row.get("apply_start") or start
+            row["apply_end"] = end
+            row["application_start"] = row.get("application_start") or start
+            row["application_end"] = end
+            row["deadline"] = row.get("deadline") or end
+            if row.get("status") != "expired" and is_closed_notice(end):
+                row["status"] = "expired"
+    # 마지막 그물 — 어느 경로에서 만든 값이든 \x00 은 DB 로 나가지 않는다(2026-12-09 errors 2)
+    return normalize.deep_sanitize(row)  # type: ignore[return-value]
 
 
 # ── 수집 ────────────────────────────────────────────────────

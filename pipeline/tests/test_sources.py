@@ -193,8 +193,33 @@ class RecruitNoticeFilterTest(unittest.TestCase):
         self.assertEqual(lh._complex_name("안양냉천 경기행복주택 입주자 모집 공고"), "안양냉천 경기행복주택")
 
 
+class EnterpriseOnlyTest(unittest.TestCase):
+    """기업이 신청하는 공고는 개인용 목록에서 뺀다 (2026-12-09 — gh:811 연천BIX 기업체 기숙사)."""
+
+    def test_enterprise_dormitory_is_not_a_recruit_notice(self):
+        self.assertFalse(is_recruit_notice("연천BIX 경기행복주택 기업체 기숙사 추가모집 공고"))
+        self.assertFalse(is_recruit_notice("○○ 행복주택 기업전용 추가모집"))
+
+    def test_student_or_youth_dormitory_is_kept(self):
+        # "기숙사형 청년주택"은 개인이 신청하는 유형이다
+        self.assertTrue(is_recruit_notice("[서울지역본부] 26년 4차 기숙사형 청년주택 예비입주자 모집 공고"))
+
+
 class ResultNoticeFilterTest(unittest.TestCase):
     """당첨자 발표·명단·매각 글은 모집 공고가 아니다 (2026-12-08 — LH·GH 목록에 그대로 올라왔다)."""
+
+    def test_result_after_recruit_word_is_skipped(self):
+        """'모집'이 있어도 결과 안내가 붙은 글은 결과 글이다 — sh:314511·314431 이 매일 다시 들어왔다(2026-12-09)."""
+        for title in (
+            "2026년 2차 매입임대주택 예비입주자 모집공고(8.24.) 예비 1차 당첨자 발표",
+            "장기전세주택2 모집공고 예비 1차 입주대상자 발표",
+            "[서울] 청년 매입임대 모집공고 후보자 명단 공개",
+        ):
+            self.assertTrue(is_result_notice(title), title)
+
+    def test_announcement_schedule_stays_a_recruit_notice(self):
+        self.assertFalse(is_result_notice("2026년 입주자 모집공고 및 당첨자 발표 일정 안내"))
+        self.assertFalse(is_result_notice("2026년 행복주택 모집공고(당첨자 발표 12.20)"))
 
     def test_result_titles_skipped(self):
         for title in (

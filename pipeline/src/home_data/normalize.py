@@ -128,6 +128,22 @@ def sanitize_text(value: object) -> str:
     return _CONTROL.sub("", text)
 
 
+def deep_sanitize(value: object) -> object:
+    """dict·list 안까지 제어문자를 지운다 — DB payload 경계의 마지막 그물.
+
+    2026-12-09: 2차 가공(refine)의 _clean 이 sanitize_text 를 거치지 않아, 표 셀을 그대로 옮긴
+    guide·checklist_docs 에 \x00 이 섞여 들어갔다(sh:314511·sh:314431 — 매일 errors 2).
+    해설을 만드는 곳을 하나씩 고치는 것과 별개로, 행을 실어 보내기 직전에 한 번 더 거른다.
+    """
+    if isinstance(value, str):
+        return sanitize_text(value)
+    if isinstance(value, dict):
+        return {key: deep_sanitize(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [deep_sanitize(item) for item in value]
+    return value
+
+
 # 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은
 # <script> 가 붙어 있고, strip_tags 는 태그만 지우므로 스크립트 내용이 본문·요약에 남는다.
 #   LH 실제 사례: <li>입주예정월 : </li><script>function goGis0(){ … }</script>
@@ -527,6 +543,12 @@ HOUSING_MARKERS: tuple[str, ...] = (
     "잔여세대", "선계약", "당첨자", "주택", "임대", "분양전환",
 )
 # 제목에 있으면 주거 공고가 아닌 것으로 확정 — 주거 공고 제목에는 거의 나오지 않는 말
+# 기업이 신청하는 공고 — 개인용 목록·/open 에 섞이면 안 된다.
+#   2026-12-09: 연천BIX 경기행복주택 기업체 기숙사 추가모집이 개인용 '지금 신청 가능'에 올랐다.
+#   "기숙사형 청년주택"은 개인이 신청하는 유형이라 통째로 거르지 않고 '기업체 기숙사'만 본다.
+ENTERPRISE_ONLY: tuple[str, ...] = (
+    "기업체 기숙사", "기업체기숙사", "기업전용", "기업 전용", "기업 신청", "기업신청", "기업대상",
+)
 NON_HOUSING_DECISIVE: tuple[str, ...] = (
     "상가", "점포", "근린생활시설", "근생시설", "상업시설", "업무시설",
     "개찰", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
@@ -559,6 +581,8 @@ def is_non_residential(title: object, body: object = "") -> bool:
     if not head:
         return False
     head = _HOUSING_EXEMPT.sub("주택", head)
+    if any(word in head for word in ENTERPRISE_ONLY):
+        return True
     if any(word in head for word in NON_HOUSING_DECISIVE):
         return True
     has_housing = any(word in head for word in HOUSING_MARKERS)
