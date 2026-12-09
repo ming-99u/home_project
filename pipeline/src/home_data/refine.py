@@ -510,7 +510,13 @@ def forms(program: NormalizedProgram) -> list[dict[str, str]]:
 
 def quick_facts(program: NormalizedProgram, rent: dict[str, str], when: dict[str, str]) -> dict[str, str]:
     who = program.target or _first_match(program.attachment_text, r"신청자격\s*[:：]?\s*([^.\n]{5,120})")
-    amount = program.amount or (f"보증금 {rent['deposit']} · 월 {rent['monthly']}" if rent.get("deposit") else "")
+    # 공고문에 보증금 한 줄만 있고 월임대료 범위가 없을 수 있다 — 없는 칸으로 KeyError 가 나 수집이 통째로 멈추던 문제(2026-12-10)
+    amount = program.amount or ""
+    if not amount and rent.get("deposit"):
+        amount = f"보증금 {rent['deposit']}"
+        monthly = (rent.get("monthly") or "").replace(" (월)", "").strip()
+        if monthly:
+            amount += f" · 월 {monthly}"
     period = when.get("접수") or (f"{program.apply_start} ~ {program.apply_end}" if program.apply_start else "")
     where = program.apply_method or ""
     return {k: v for k, v in {"who": who, "amount": amount, "when": period, "where": where}.items() if v}
