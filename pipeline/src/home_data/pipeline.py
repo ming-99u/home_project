@@ -504,6 +504,37 @@ def upsert_status(row: dict[str, Any], state: dict[str, Any] | None) -> str | No
     return status or None
 
 
+def _reconcile_open_state(
+    db: Supabase, row: dict[str, Any], state: dict[str, Any], counts: dict[str, int]
+) -> None:
+    """upsert 가 'unchanged' 로 빠져도 마감일·마감 상태는 저장값에 맞춘다.
+
+    content_hash 는 program_to_row 가 접수 기간을 보정하기 **전에**(제목·기간·요약·주소) 계산된다.
+    그래서 본문에 기간이 없어 첨부 공고문·해설의 '언제'에서 채운 글(2026-12-09 옥류서원
+    `sh:314244`)은 해시가 그대로이고, home_upsert_program 은 'unchanged' 로 빠져
+    apply_end·status 칸을 갱신하지 않는다 → 마감이 지난 글이 /open 에 계속 남는다.
+
+    저장된 해시를 조건으로 그 칸만 정정한다(patch_program). 그사이 원문이 바뀌었으면
+    아무것도 쓰지 않으므로 다음 수집이 원문 기준으로 다시 판단한다.
+    """
+    if not state:
+        return
+    stored_hash = str(state.get("content_hash") or "")
+    if not stored_hash:
+        return
+    fields: dict[str, Any] = {}
+    new_end = str(row.get("apply_end") or "")
+    if new_end and new_end != str(state.get("apply_end") or ""):
+        fields["apply_end"] = new_end
+    # 상태는 한 방향으로만 — 끝난 글을 내리는 쪽(expired). 되살리는 판단은 수집이 아니라 DB 값이 한다.
+    if str(row.get("status") or "") == "expired" and str(state.get("status") or "") != "expired":
+        fields["status"] = "expired"
+    if not fields:
+        return
+    if db.patch_program(str(row.get("id") or ""), fields, content_hash=stored_hash):
+        counts["patched"] = counts.get("patched", 0) + 1
+
+
 def apply_rows(
     rows: Iterable[dict[str, Any]],
     db: Supabase | None,
@@ -527,7 +558,7 @@ def apply_rows(
     """
     counts = {
         "uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0,
-        "kept_ai": 0,
+        "kept_ai": 0, "patched": 0,
     }
     rows = list(rows)
     # 글마다 지금 상태를 먼저 읽는다 — 새 글인지, AI 가 쓴 해설이 있는지에 따라 쓰는 것이 달라진다.
@@ -564,6 +595,9 @@ def apply_rows(
             applied.append(row)
         if upserted == "inserted":
             counts["inserted"] += 1
+        else:
+            # 해시가 그대로여 'unchanged' 로 빠진 글도 마감일·마감 상태는 맞춘다(옥류서원 사례)
+            _reconcile_open_state(db, row, state or {}, counts)
         refined = refined_payload(row)
         if is_ai(state):
             # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.

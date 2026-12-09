@@ -299,6 +299,89 @@ class ApplyRowsTest(unittest.TestCase):
         self.assertEqual(counts["uploaded"], 2)
 
 
+class ReconcileOpenStateTest(unittest.TestCase):
+    """upsert 가 'unchanged' 로 빠진 글도 마감일·마감 상태는 저장값에 맞춘다 — 2026-12-09 옥류서원."""
+
+    class StateDb:
+        def __init__(self, state, *, patched=True):
+            self.state = state
+            self.patched = patched
+            self.patches = []
+            self.refined = 0
+            self.close_calls = 0
+
+        def program_states(self, ids=None):
+            return [dict(self.state)]
+
+        def upsert_program(self, payload, max_new=30):
+            return "unchanged"
+
+        def apply_refined(self, payload):
+            self.refined += 1
+            return "applied"
+
+        def close_expired(self):
+            self.close_calls += 1
+            return 0
+
+        def patch_program(self, program_id, fields, *, content_hash):
+            self.patches.append((program_id, dict(fields), content_hash))
+            return self.patched
+
+    def _state(self, **kwargs):
+        base = {
+            "id": "sh:314244",
+            "slug": "sh-314244",
+            "status": "published",
+            "views": 0,
+            "apply_end": None,
+            "deadline": None,
+            "content_hash": "hash-before-period",
+        }
+        base.update(kwargs)
+        return base
+
+    def _ended_row(self):
+        """본문에는 기간이 없고 공고문·해설에만 있는 글 — 행에는 마감이 채워지고 해시는 그대로다."""
+        fresh = program(source="sh", source_id="314244", apply_start=None, apply_end=None, deadline=None)
+        return pipeline.program_to_row(
+            fresh, refined={"guide": {"quick": {"when": "신청서 접수 2026.12.02~12.07(이메일만)"}}}
+        )
+
+    def test_ended_notice_patches_period_and_status(self):
+        db = self.StateDb(self._state())
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(counts["patched"], 1)
+        self.assertEqual(len(db.patches), 1)
+        program_id, fields, content_hash = db.patches[0]
+        self.assertEqual(program_id, "sh:314244")
+        self.assertEqual(fields, {"apply_end": "2026-12-07", "status": "expired"})
+        # 저장된 해시를 조건으로 건다 — 그사이 원문이 바뀌었으면 쓰지 않는다
+        self.assertEqual(content_hash, "hash-before-period")
+
+    def test_open_notice_is_not_patched(self):
+        db = self.StateDb(self._state(apply_end="2026-12-09", deadline="2026-12-09"))
+        counts = pipeline.apply_rows([pipeline.program_to_row(program())], db)
+        self.assertEqual(db.patches, [])
+        self.assertEqual(counts["patched"], 0)
+
+    def test_patch_skipped_when_source_changed(self):
+        """그사이 원문이 바뀌어 조건부 쓰기가 거절되면 아무것도 세지 않는다."""
+        db = self.StateDb(self._state(), patched=False)
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(len(db.patches), 1)
+        self.assertEqual(counts["patched"], 0)
+
+    def test_stored_value_already_matches(self):
+        """이미 마감·종료로 저장된 글은 다시 쓰지 않는다(매일 같은 쓰기 방지)."""
+        db = self.StateDb(
+            self._state(apply_end="2026-12-07", deadline="2026-12-07", status="expired")
+        )
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(db.patches, [])
+        self.assertEqual(counts["patched"], 0)
+
+
 class RetiredListTest(unittest.TestCase):
     """retired.json — 규칙 변경 전에 들어간 글 내리기 목록."""
 
