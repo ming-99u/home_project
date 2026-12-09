@@ -64,6 +64,37 @@ class RentTest(unittest.TestCase):
         guide = refine.refine_program(program())["guide"]
         self.assertIn("3.5%", guide["rent"]["conversion"])
 
+    def test_conversion_unit_sentence_is_not_a_deposit(self):
+        """임대보증금 100만원 단위로 전환 가능' 같은 전환 안내는 보증금이 아니다 (2026-12-10 영암남풍)."""
+        text = "[공고문.hwpx]\n임대보증금 100만원 단위로 전환 가능합니다.\n임대보증금 4,500,000원\n"
+        bare = program(
+            amount=None,
+            attachment_text=text,
+            deposit_min=None,
+            deposit_max=None,
+            rent_min=None,
+            rent_max=None,
+            extra={},
+        )
+        self.assertEqual(refine.refine_program(bare)["guide"]["rent"]["deposit"], "4,500,000원")
+
+    def test_deposit_only_without_monthly_does_not_crash(self):
+        """공고문에 보증금 한 줄만 있고 월임대료 범위가 없어도 멈추지 않는다 (2026-12-10 영암남풍)."""
+        text = "[공고문.pdf]\n영암남풍 고령자복지주택 예비입주자 모집\n임대보증금 4,500,000원\n신청자격 : 만 65세 이상 무주택자\n"
+        bare = program(
+            name="영암남풍 고령자복지주택(영구임대) 소득기준완화 예비입주자 모집",
+            amount=None,
+            attachment_text=text,
+            deposit_min=None,
+            deposit_max=None,
+            rent_min=None,
+            rent_max=None,
+            extra={},
+        )
+        guide = refine.refine_program(bare)["guide"]
+        self.assertEqual(guide["quick"]["amount"], "보증금 4,500,000원")
+        self.assertNotIn("monthly", guide["rent"])
+
 
 class QualificationTest(unittest.TestCase):
     def test_income_asset_vehicle(self):
