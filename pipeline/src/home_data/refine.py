@@ -129,7 +129,13 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
     out: dict[str, str] = {}
     # 화면 값이 비었을 때만 — 공고문에 한 줄로 적힌 '임대보증금 …원'을 보탠다 (범위·표 값은 건드리지 않는다)
     if not (program.deposit_min and program.deposit_max):
-        single = _first_match(text, r"임대\s*보증금\s*[:：]?\s*(\d[\d,]*\s*(?:억\s*)?[\d,]*\s*만?\s*원)", limit=40)
+        # 뒤에 '단위'·'전환'이 붙은 금액은 임대조건이 아니라 전환 안내 문장이다 —
+        # "임대보증금 100만원 단위로 전환 가능"을 보증금으로 읽어 카드에 '보증금 100만원'이 나가던 문제(2026-12-10 영암남풍)
+        single = _first_match(
+            text,
+            r"임대\s*보증금\s*[:：]?\s*(\d[\d,]*\s*(?:억\s*)?[\d,]*\s*만?\s*원)(?!\s*\S{0,4}\s*단위)",
+            limit=40,
+        )
         if single:
             out["deposit"] = _clean(single)
     if program.deposit_min and program.deposit_max:
