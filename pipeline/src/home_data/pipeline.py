@@ -178,7 +178,7 @@ def _period_from_materials(
     "신청서 접수 2026.12.02~12.07" 이 있어 apply_end 가 비었고, /open 의 '지금 신청 가능'에 남았다.
     """
     guide = (refined or {}).get("guide") or {}
-    when = str(((guide.get("quick") or {}).get("when") or "")).strip()
+    when = str((guide.get("quick") or {}).get("when") or "").strip()
     for text in (when, program.attachment_text or ""):
         if not text:
             continue
