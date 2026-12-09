@@ -75,6 +75,16 @@ class RegionTest(unittest.TestCase):
         self.assertEqual(normalize.normalize_region(""), ("전국", ""))
         self.assertEqual(normalize.normalize_region("어딘가"), ("전국", "어딘가"))
 
+    def test_tonghap_city_uses_district(self):
+        """`전남광주통합특별시 영암군` 이 광주로 나가던 문제 (2026-12-10 영암남풍)."""
+        self.assertEqual(normalize.normalize_region("전남광주통합특별시 영암군"), ("전남", "영암군"))
+        self.assertEqual(normalize.normalize_region("전남광주통합특별시 담양군"), ("전남", "담양군"))
+        self.assertEqual(normalize.normalize_region("전남광주통합특별시 목포시"), ("전남", "목포시"))
+        # 진짜 광주 주소는 그대로 광주
+        self.assertEqual(normalize.normalize_region("전남광주통합특별시 광산구"), ("광주", "광산구"))
+        self.assertEqual(normalize.normalize_region("전남광주통합특별시 북구"), ("광주", "북구"))
+        self.assertEqual(normalize.normalize_region("광주광역시 광산구"), ("광주", "광산구"))
+
 
 class DateTest(unittest.TestCase):
     def test_ymd(self):

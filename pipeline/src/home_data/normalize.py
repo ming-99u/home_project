@@ -224,6 +224,20 @@ CITY_TO_SIDO: dict[str, str] = {
     "제주시": "제주", "서귀포": "제주",
 }
 
+# 전라남도 시·군 — "영암군"처럼 시·도 없이 시군구만 적힌 주소도 전남으로 간다
+JEOUNNAM_CITIES: tuple[str, ...] = (
+    "목포", "여수", "순천", "나주", "광양",
+    "담양", "곡성", "구례", "고흥", "보성", "화순", "장흥", "강진", "해남", "영암",
+    "무안", "함평", "영광", "장성", "완도", "진도", "신안",
+)
+CITY_TO_SIDO.update({name: "전남" for name in JEOUNNAM_CITIES})
+
+# 2026년 통합 특별시 표기 — "전남광주통합특별시 영암군"을 광주로 굳히면 영암군 공고가 광주로 나간다.
+# 통합특별시는 뒤에 온 시군구로 소속을 가른다(영암군→전남, 광산구→광주). 모르는 시군구일 때만 광주.
+TONGHAP_ALIAS = "전남광주통합특별시"
+# 통합특별시 안의 광주광역시 관할 구
+TONGHAP_GWANGJU_GU: frozenset[str] = frozenset({"동구", "서구", "남구", "북구", "광산구"})
+
 
 def clean(value: object) -> str:
     if value is None:
@@ -421,6 +435,19 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     return fallback or "행복주택"
 
 
+def _tonghap_sido(district: str) -> str:
+    """"전남광주통합특별시" 뒤의 시군구로 전남·광주를 가른다 — 모르는 시군구면 광주(기존 동작)."""
+    head = re.match(r"^([가-힣]{2,6}?(?:시|군|구))", re.sub(r"\s+", "", district or ""))
+    if head:
+        name = head.group(1)
+        if name in TONGHAP_GWANGJU_GU:
+            return "광주"
+        short = CITY_TO_SIDO.get(name) or CITY_TO_SIDO.get(name[:-1])
+        if short:
+            return short
+    return "광주"
+
+
 def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     """'서울특별시 중랑구' · '경기도 안양시' · '안양시' → (시도 약칭, 시군구).
 
@@ -433,9 +460,13 @@ def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     aliases_flat = [(alias, short) for short, aliases in SIDO_ALIASES.items() for alias in aliases]
     for alias, short in sorted(aliases_flat, key=lambda pair: -len(pair[0])):
         if text.startswith(alias):
-            district = text[len(alias):].strip(" ,·/()")
+            district = text[len(alias) :].strip(" ,·/()")
+            if alias == TONGHAP_ALIAS:
+                short = _tonghap_sido(district)
             return short, district
         if alias in text:
+            if alias == TONGHAP_ALIAS:
+                return _tonghap_sido(text.split(alias, 1)[1].strip(" ,·/()")), ""
             return short, ""
     # 시·군·구 이름만 있는 경우
     for city, short in sorted(CITY_TO_SIDO.items(), key=lambda kv: -len(kv[0])):

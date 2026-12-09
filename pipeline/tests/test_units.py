@@ -75,6 +75,64 @@ class UnitsTest(unittest.TestCase):
     def test_no_table_returns_empty(self) -> None:
         self.assertEqual(units.parse_units("이 공고는 표가 없는 안내문입니다."), [])
 
+    # 영암남풍 고령자복지주택(영구임대) 예비입주자 모집공고(2026.12.09) — 실제 첨부 본문 발췌.
+    #   주택형 칸이 `26형`(전용면적 아님)이고, 적용 구분이 `「가」군·「나」군 으로 나뉜 표.
+    YEONGAM_TABLE = "\n".join(
+        [
+            "1. 주택위치 : 전라남도 영암군 영암읍 잠곡동길 81 영구임대주택 100호",
+            "2. 모집대상 주택 및 임대조건",
+            "공급 형별 | 건설 호수 | 기존 예비자 | 금회 모집 예비자 | 세대별 계약면적(㎡) | 해당동",
+            "26형 | 60 | 0 | 30 | 26.99 | 16.8478 | 19.6628 | | 63.5006 | 101",
+            "■ 임대조건",
+            "주택형 | 적용 구분 | 기본임대조건(원) | 전환가능보증금 한도액(원) | 최대전환 시 임대조건(원)",
+            "임대보증금 | 월임대료",
+            "계 | 계약금 | 잔금",
+            "26형 | 「가」군 | 2,509,000 | 121,000 | 2,315,000 | 49,930 | (+) | 3,000,000 | 5,509,000 | 34,930",
+            "(-) | 1,000,000 | 1,509,000 | 52,840",
+            "「나」군 | 9,808,000 | 476,000 | 9,047,000 | 99,700 | (+) | 9,000,000 | 18,808,000 | 44,700",
+            "(-) | 6,000,000 | 3,808,000 | 117,200",
+            "• 임대보증금 100만원 단위로 전환 가능합니다.",
+        ]
+    )
+
+    def test_type_label_table(self) -> None:
+        """'26형 | 「가」군 | 2,509,000 | 121,000 …' 표를 읽는다 (2026-12-10 영암남풍)."""
+        rows = units.parse_units(self.YEONGAM_TABLE)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(
+            rows[0],
+            {
+                "area": "26형",
+                "group": "가군",
+                "deposit": "2,509,000원",
+                "monthly": "121,000원",
+                "households": 60,
+            },
+        )
+        self.assertEqual(rows[1]["group"], "나군")
+        self.assertEqual(rows[1]["deposit"], "9,808,000원")
+        self.assertEqual(rows[1]["monthly"], "476,000원")
+
+    def test_type_label_location(self) -> None:
+        # '주택위치 :' 도 단지 주소로 읽는다
+        self.assertEqual(
+            units.parse_location(self.YEONGAM_TABLE),
+            "전라남도 영암군 영암읍 잠곡동길 81 영구임대주택 100호",
+        )
+
+    def test_group_column_with_contract_balance_order(self) -> None:
+        """적용 구분이 있어도 `보증금 | 계약금 | 잔금 | 월세` 순서의 표는 월세를 마지막 칸에서 읽는다."""
+        text = "\n".join(
+            [
+                "임대조건",
+                "59형 | 가군 | 39,000,000 | 1,950,000 | 37,050,000 | 150,000",
+            ]
+        )
+        rows = units.parse_units(text)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["deposit"], "39,000,000원")
+        self.assertEqual(rows[0]["monthly"], "150,000원")
+
 
 if __name__ == "__main__":
     unittest.main()
