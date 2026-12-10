@@ -1,6 +1,7 @@
 """파이프라인 — 수집 → 2차 가공 → 스냅샷/DB 반영.
 
-  collect        LH·SH·GH 목록·상세·첨부 → web/data/programs.json (또는 --out)
+  collect        LH·SH·GH 목록·상세·첨부(전문) → web/data/programs.json (또는 --out)
+  source-refill  옛 한도로 잘려 저장된 원문을 첨부 주소로 다시 받아 전문으로 채운다 (한 번에 조금씩)
   refine         스냅샷을 다시 가공(규칙이 바뀌었거나 첨부가 늘었을 때) — AI 가 읽는 초안
   apply-refined  Supabase home_upsert_program + home_apply_refined (새 글은 status='pending')
   ai-export / ai-apply · MCP refine_next / refine_save  AI 2차 가공 — 통과한 글만 공개 (ai_refine.py)
@@ -15,12 +16,13 @@ import datetime as dt
 import html as html_lib
 import json
 import re
+import time
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
 
-from . import collect_guard, normalize, quality, refine
-from .models import NormalizedProgram
+from . import collect_guard, normalize, quality, refine, source
+from .models import RULE_CHARS, NormalizedProgram
 from .sources import SOURCES, adapter
 from .supabase import Supabase
 
@@ -316,19 +318,23 @@ def collect(
                 if log:
                     log(f"[{code}] 이미 마감된 공고 건너뜀 — {entry.title[:40]} ({program.apply_end})")
                 continue
+            full_text = program.attachment_text
             if with_text and detail.attachments:
-                from .sources.base import extract_attachments
+                from .sources.base import read_attachments
 
-                text, meta = extract_attachments(detail.attachments, timeout=timeout)
-                program.attachment_text = text
+                full_text, meta, rule_text = read_attachments(detail.attachments, timeout=timeout)
+                # 규칙 초안·금액은 전문 저장 전과 같은 분량만 읽는다(초안 값이 달라지지 않게) — 전문은 AI 가 읽는다
+                program.attachment_text = rule_text
                 program.attachment_meta = meta
-                if text:
+                if rule_text:
                     _refresh_money(program)
             if log:
-                log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(program.attachment_text):,}자")
+                log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(full_text):,}자")
             refined = refine.refine_program(program)
             # 해설에 옮겨 적힌 임대조건이 있는데 DB 금액 칸이 비었으면 그 값으로 채운다 (2026-12-06)
             _fill_numbers_from_guide(program, refined)
+            # 저장은 전문 — attachment_hash 도 전문으로 계산된다
+            program.attachment_text = full_text
             rows.append(program_to_row(program, refined=refined))
         source_reports[code] = {"ok": True, "count": len(rows) - before}
     if report is not None:
@@ -381,6 +387,115 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.summary = pick[:180] if pick else ""
 
 
+# ── 원문 다시 채우기 ────────────────────────────────────────
+REFILL_TRIES = 3  # 다시 받기를 이만큼 실패한 글은 더 두드리지 않는다 — 일시 장애 한 번으로 굳히지 않게 3번까지
+
+
+def refill_targets(states: Iterable[dict[str, Any]], *, today: dt.date | None = None) -> list[dict[str, Any]]:
+    """원문을 다시 채울 글 — 공개·대기 상태이고 마감 전인데 전문이 아닌 글. 대기(pending) 먼저 → 조회수 많은 것.
+
+    한 번 이상 실패한 글(meta 에 tries)은 아직 시도하지 않은 글 뒤로 보낸다.
+    """
+    found = [
+        state
+        for state in states
+        if str(state.get("status") or "") in (PENDING_STATUS, "published", "draft")
+        and not source.is_full(state)
+        and not is_closed_notice(state.get("apply_end") or state.get("deadline"), today=today)
+    ]
+    found.sort(
+        key=lambda s: (
+            any(item.get("tries") for item in s.get("attachment_meta") or []),
+            s.get("status") != PENDING_STATUS,
+            -int(s.get("views") or 0),
+            str(s.get("id")),
+        )
+    )
+    return found
+
+
+def source_refill(
+    db: Any,
+    *,
+    limit: int = 10,
+    budget: float = 240,
+    dry_run: bool = False,
+    timeout: float = 40,
+    today: dt.date | None = None,
+    log: Any = None,
+    clock: Any = time.monotonic,
+) -> dict[str, Any]:
+    """옛 한도(파일 3개·4만 자)로 저장된 원문을 저장된 첨부 주소로 다시 받아 전문으로 채운다.
+
+    한 번에 limit 건·budget 초만 쓰고 멈춘다. 상태는 DB(attachment_meta 의 full)에 남아 다음 실행이 이어서 한다.
+    공사 목록·상세는 다시 부르지 않는다 — 저장된 `attachments[].url` 만 받고, 수집과 같은 함수로 읽는다.
+    못 읽은 글은 있던 원문을 지우지 않고 meta 에 실패 횟수(tries)를 남긴다 — REFILL_TRIES 번까지 다음 실행이 다시 시도하고,
+    그 뒤에는 full 표시를 붙여 더 두드리지 않는다.
+    해설·금액은 건드리지 않는다 — attachment_hash 가 바뀌므로 AI 대기열(ai_refine.queue)이 다시 쓴다.
+    """
+    from .sources.base import Attachment, extract_attachments
+
+    targets = refill_targets(db.program_states(), today=today)
+    report: dict[str, Any] = {"filled": [], "failed": [], "remaining": len(targets), "dry_run": dry_run}
+    started = clock()
+    for state in targets[: limit or None]:
+        if clock() - started > budget:
+            break
+        program_id = str(state["id"])
+        if dry_run:
+            if log:
+                log(f"  대상 {program_id} ({state.get('status')})")
+            continue
+        rows = db.programs_by_ids([program_id])
+        if not rows:
+            continue
+        row = rows[0]
+        items = [
+            Attachment(name=str(item.get("name") or ""), url=str(item.get("url") or ""))
+            for item in row.get("attachments") or []
+            if isinstance(item, dict)
+        ]
+        text, meta = extract_attachments(items, timeout=timeout)
+        # 내려받기 실패가 섞여 원문이 오히려 줄었으면(주 공고문을 못 받은 경우) 있던 원문을 덮어쓰지 않는다
+        lost = any(item.get("error") for item in meta) and len(text) < len(str(row.get("attachment_text") or ""))
+        done = True  # 이 글이 대상에서 빠지는가
+        if text and not lost:
+            key = "filled"
+            fields: dict[str, Any] = {
+                "attachment_text": text,
+                "attachment_meta": meta,
+                "attachment_hash": row_to_program({**row, "attachment_text": text}).attachment_hash(),
+            }
+        else:
+            key = "failed"
+            old_meta = [item for item in row.get("attachment_meta") or [] if isinstance(item, dict)]
+            failed: list[dict[str, Any]] = []
+            for item in meta:
+                if item.get("ok"):
+                    continue
+                # 실패 횟수는 DB 에 있던 같은 파일(같은 url, 없으면 같은 이름)에서 이어 센다
+                before = next((m for m in old_meta if m.get("url") == item.get("url")), None) or next(
+                    (m for m in old_meta if m.get("name") == item.get("name")), {}
+                )
+                record = {**item, "tries": int(before.get("tries") or 0) + 1}
+                if record["tries"] < REFILL_TRIES:
+                    record.pop("full", None)  # 아직 굳히지 않는다 — 다음 실행이 다시 시도한다
+                failed.append(record)
+            done = all(item.get("full") for item in failed)  # 못 읽은 파일이 없으면(받을 첨부가 없다) 다시 해도 같다
+            kept = [item for item in old_meta if item.get("ok")]
+            if done:
+                kept = [{**item, "full": True, "truncated": True} for item in kept]
+            fields = {"attachment_meta": kept + failed}
+        if not db.patch_program(program_id, fields, content_hash=str(row.get("content_hash") or "")):
+            continue  # 그사이 원문이 바뀌었다 — 다음 수집·다음 실행이 맡는다
+        report[key].append(program_id)
+        if done:
+            report["remaining"] -= 1
+        if log:
+            log(f"  {key} {program_id} — 첨부 {len(meta)}건 · 본문 {len(text):,}자")
+    return report
+
+
 # ── 2차 가공 ────────────────────────────────────────────────
 def refine_rows(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], int]:
     """스냅샷 행들을 다시 가공한다 — 가공 결과가 달라진 행 수를 함께 돌려준다."""
@@ -388,6 +503,9 @@ def refine_rows(rows: Iterable[dict[str, Any]]) -> tuple[list[dict[str, Any]], i
     changed = 0
     for row in rows:
         program = row_to_program(row)
+        # 저장된 원문은 전문이다 — 규칙 초안은 전문 저장 전과 같은 분량(RULE_CHARS)만 읽는다
+        if len(program.attachment_text) > RULE_CHARS:
+            program.attachment_text = program.attachment_text[:RULE_CHARS].rstrip() + "…"
         refined = refine.refine_program(program)
         new_row = dict(row)
         new_row["guide"] = refined["guide"]

@@ -341,17 +341,25 @@ export async function listPrograms(
   };
 }
 
+/**
+ * 상세 화면이 쓰는 칸 — ProgramRow 의 칸 그대로다(칸을 더하면 여기도 더한다).
+ * `*` 로 읽지 않는다: attachment_text(공고문 원문 전문, 글마다 수십만 자)는 AI 2차 가공만 읽고 화면은 쓰지 않는다.
+ */
+const PROGRAM_DETAIL_COLUMNS =
+  `${PROGRAM_LIST_COLUMNS},content_html,guide,created_at,source,managing_agency,extra,contact,benefit_type,` +
+  "collected_at,source_updated_at,apply_start,apply_end,registered_at,deleted_at," +
+  "pitfalls,year_changes,self_check_items,checklist_docs," +
+  "elig_age_min,elig_age_max,elig_income_max,elig_household_min,elig_household_max,elig_regions,elig_requires";
+
 export async function findProgramBySlug(
   slug: string,
   statuses: string[] = VISIBLE_STATUS
 ): Promise<ProgramRow | null> {
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select("*")
-    .eq("slug", slug)
-    .in("status", statuses)
-    .limit(1)
-    .maybeSingle();
+  const read = (columns: string) =>
+    publicDb().from("home_programs").select(columns).eq("slug", slug).in("status", statuses).limit(1).maybeSingle();
+  let { data, error } = await read(PROGRAM_DETAIL_COLUMNS);
+  // 칸이 아직 없는 DB(뒤에 더한 마이그레이션 전)에서는 예전처럼 전체를 읽는다 — 상세가 깨지지 않게
+  if (error) ({ data, error } = await read("*"));
   if (error) throw new Error(`home_programs 조회 실패: ${error.message}`);
   return (data as ProgramRow | null) ?? null;
 }

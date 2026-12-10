@@ -25,10 +25,13 @@
   ※ apply-refined 는 글을 공개로 올리지 못한다 — 새 글은 비공개(pending)로 들어가고 규칙 해설은 AI 가 읽는 초안이다.
 
   AI 2차 가공(통과한 글만 공개 — docs/ai-refine.md). 피클과 Claude(MCP)가 같은 함수(ai_refine.py)를 탄다:
-  python -m home_data ai-export --limit 20 --out pending_refine.json     # 가공할 글·규칙·초안 (= MCP refine_next)
+  python -m home_data ai-export --limit 20 --budget-chars 300000 --out pending_refine.json  # 가공할 글·규칙·초안·원문 조각 (= MCP refine_next)
   python -m home_data ai-apply --in refined_ready.json [--dry-run]       # 검사·반영·공개       (= MCP refine_save)
   python -m home_data mcp                                               # MCP 서버(stdio) — pip install "mcp>=2.3,<3"
   python -m home_data apply-refined --in ../web/data/programs.json --no-indexnow  # 검색엔진 알림 생략
+
+  원문 다시 채우기(옛 한도로 잘려 저장된 글 — 한 번에 조금씩, 상태는 DB 에 남아 다음 실행이 이어서 한다):
+  python -m home_data source-refill --limit 10 --budget 240 [--dry-run]  # SUPABASE 키 필요
 
   내림 목록(규칙 변경 전에 들어간 글 정리 — 입력 파일 옆 retired.json 을 자동으로 읽는다):
   python -m home_data apply-refined --in data/programs.json --retire data/retired.json
@@ -237,7 +240,7 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
 
 def cmd_ai_export(args: argparse.Namespace) -> int:
     """피클 쪽 AI 2차 가공 대기열 — MCP refine_next 와 같은 함수(ai_refine.queue)."""
-    payload = ai_refine.queue(_require_db(), limit=args.limit)
+    payload = ai_refine.queue(_require_db(), limit=args.limit, budget_chars=args.budget_chars)
     _write(Path(args.out), payload)
     print(f"AI 가공 대기 {payload['counts']} → {args.out}")
     return 0
@@ -255,6 +258,19 @@ def cmd_ai_apply(args: argparse.Namespace) -> int:
     for item in report["errors"]:
         print(f"  ! 실패 {item['id']} — {item['error']}", file=sys.stderr)
     return 0 if not report["errors"] else 1
+
+
+def cmd_source_refill(args: argparse.Namespace) -> int:
+    """옛 한도로 잘린 원문을 다시 받아 전문으로 채운다 — 정해진 건수·시간만 쓰고 멈춘다(pipeline.source_refill)."""
+    try:
+        report = pipeline.source_refill(
+            _require_db(), limit=args.limit, budget=args.budget, dry_run=args.dry_run, timeout=args.timeout, log=print
+        )
+    except SupabaseError as error:
+        print(f"원문 다시 채우기 실패: {error}", file=sys.stderr)
+        return 1
+    print(f"filled={len(report['filled'])} failed={len(report['failed'])} remaining={report['remaining']}")
+    return 0
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -531,6 +547,12 @@ def build_parser() -> argparse.ArgumentParser:
     ai_export = sub.add_parser("ai-export", help="AI 2차 가공 대기열 내보내기 (피클용 — MCP refine_next 와 같다)")
     ai_export.add_argument("--out", default="pending_refine.json")
     ai_export.add_argument("--limit", type=int, default=20)
+    ai_export.add_argument(
+        "--budget-chars",
+        type=int,
+        default=ai_refine.BUDGET_CHARS,
+        help="한 묶음에 싣는 원문 글자 수 예산 (기본 300000) — 넘게 되면 거기서 멈춘다(최소 1건)",
+    )
     ai_export.set_defaults(func=cmd_ai_export)
 
     ai_apply = sub.add_parser("ai-apply", help="AI 가 쓴 결과 반영·공개 (피클용 — MCP refine_save 와 같다)")
@@ -538,6 +560,13 @@ def build_parser() -> argparse.ArgumentParser:
     ai_apply.add_argument("--report", default="")
     ai_apply.add_argument("--dry-run", action="store_true")
     ai_apply.set_defaults(func=cmd_ai_apply)
+
+    refill = sub.add_parser("source-refill", help="옛 한도로 잘린 원문을 다시 받아 전문으로 채운다 (한 번에 조금씩)")
+    refill.add_argument("--limit", type=int, default=10, help="한 번에 다시 받을 글 수 (기본 10)")
+    refill.add_argument("--budget", type=float, default=240, help="쓸 시간(초) — 넘으면 다음 글을 시작하지 않는다 (기본 240)")
+    refill.add_argument("--timeout", type=float, default=40)
+    refill.add_argument("--dry-run", action="store_true", help="내려받지도 쓰지도 않고 대상만 본다")
+    refill.set_defaults(func=cmd_source_refill)
 
     sub.add_parser("mcp", help="MCP 서버(stdio) — Claude 가 AI 2차 가공을 할 때").set_defaults(func=cmd_mcp)
 

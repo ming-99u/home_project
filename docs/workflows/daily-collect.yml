@@ -17,6 +17,12 @@ on:
       no_text:
         description: "첨부 본문 추출 생략 (1 이면 생략)"
         default: "0"
+      refill_limit:
+        description: "원문 다시 채우기 — 옛 한도로 잘린 글을 이번에 몇 건 다시 받을지"
+        default: "10"
+      budget_chars:
+        description: "AI 가공 묶음에 싣는 원문 글자 수 예산 (비우면 변수 AI_BUDGET_CHARS, 없으면 300000)"
+        default: ""
 
 concurrency:
   group: home-daily-collect
@@ -86,6 +92,17 @@ jobs:
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: python -m home_data apply-refined --in data/programs.json --max-new "${{ github.event.inputs.max_new || '30' }}"
 
+      # 옛 한도(파일 3개·4만 자)로 저장된 글의 원문을 저장된 첨부 주소로 다시 받아 전문으로 채운다.
+      # 한 번에 정해진 건수·시간(240초)만 쓰고, 상태는 DB(attachment_meta.full)에 남아 매일 조금씩 줄어든다.
+      # 채워진 글은 attachment_hash 가 바뀌어 바로 아래 AI 대기열에 오른다. 실패해도 뒤 단계는 계속 간다.
+      - name: 원문 다시 채우기 (옛 한도로 잘린 글 → 전문)
+        continue-on-error: true
+        env:
+          PYTHONPATH: src
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: python -m home_data source-refill --limit "${{ github.event.inputs.refill_limit || '10' }}"
+
       # AI 2차 가공 대기열 — 새 글은 여기까지 비공개(pending)다. 피클(tools/queue/queue.sh)이나
       # Claude(MCP refine_next)가 해설을 쓰면 ai-apply.yml / refine_save 가 검사해 공개한다 (docs/ai-refine.md)
       - name: AI 2차 가공 대기열 내보내기 (pipeline/queue 브랜치)
@@ -100,7 +117,10 @@ jobs:
             echo "::notice::SUPABASE_SERVICE_ROLE_KEY 가 없어 AI 가공 대기열을 건너뜁니다."
             exit 0
           fi
-          python -m home_data ai-export --limit 20 --out "$RUNNER_TEMP/pending_refine.json"
+          # 묶음은 원문 글자 수 예산으로 끊는다 — 저장소 변수 AI_BUDGET_CHARS 로 줄이거나 늘린다
+          python -m home_data ai-export --limit 20 \
+            --budget-chars "${{ github.event.inputs.budget_chars || vars.AI_BUDGET_CHARS || '300000' }}" \
+            --out "$RUNNER_TEMP/pending_refine.json"
           ../tools/queue/queue.sh put pending_refine.json "$RUNNER_TEMP/pending_refine.json" "chore(queue): AI 가공 대기열 갱신"
 
       # 청약·입주 현장 후기 — 공개 블로그 글을 읽고 1인칭으로 다시 써서 공고·게시판에 붙인다.
