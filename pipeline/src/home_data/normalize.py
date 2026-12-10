@@ -785,7 +785,7 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
         # 줄바꿈만으로 끊지 않고, 사이에 다음 행의 주택형(74형)이 나오면 다른 행으로 본다
         # (2026-12-11 하남 장기전세: 74형 328,776 과 84형 372,448 을 이어 붙여 보증금·월세를 만들었다)
         span = text[pos : values[i + 3][0]]
-        if len(span) > 400 or _TYPE_CELL.search(span):
+        if len(span) > 400 or _TYPE_MARK.search(span):
             continue
         # 공고마다 단위가 다르다 — 어떤 곳은 천원(85,680), 어떤 곳은 원(15,762,000)
         deposit = _deposit_value(n1, deposit_unit(text, pos))
@@ -804,6 +804,8 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
 
 
 _TYPE_CELL = re.compile(r"^\d{1,3}\s*형$")
+# 같은 행인지 볼 때는 문자열 어디에 있어도 찾는다 (_TYPE_CELL 은 칸 전체 일치용)
+_TYPE_MARK = re.compile(r"\d{1,3}\s*형")
 
 
 def deposit_only_table(text: str) -> tuple[int | None, int | None]:
