@@ -1,10 +1,10 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-09T22:58:07+00:00",
+  "applied_at": "2026-12-10T22:56:22+00:00",
   "dry_run": false,
   "counts": {
     "applied": 1,
-    "published": 0,
+    "published": 1,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
@@ -12,12 +12,20 @@
     "errors": 0
   },
   "applied": [
-    "sh:314619"
+    "lh:2015122300021191"
   ],
-  "published": [],
+  "published": [
+    "lh:2015122300021191"
+  ],
   "stale": [],
   "missing": [],
   "rejected": [],
   "skipped": [],
-  "errors": []
+  "errors": [],
+  "superseded": [],
+  "indexnow": {
+    "submitted": 2,
+    "status": 200,
+    "error": null
+  }
 }
