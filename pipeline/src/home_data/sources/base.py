@@ -57,6 +57,8 @@ class Detail:
     schedule: dict[str, str] = field(default_factory=dict)    # 접수·서류제출·당첨자발표·계약
     contact: str = ""
     extra: dict[str, Any] = field(default_factory=dict)
+    # 참부 내려받기에 붙일 Referer — 공사 사이트가 상세 페이지를 거치지 않은 요청을 막는 곳이 있다
+    referer: str = ""
 
 
 def is_attachment_name(name: str) -> bool:
@@ -97,7 +99,9 @@ def _document_key(name: str) -> str:
     return re.sub(r"\s+", "", (name or "").rsplit(".", 1)[0]).lower()
 
 
-def read_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[str, list[dict[str, Any]], str]:
+def read_attachments(
+    items: list[Attachment], *, timeout: float = 40, referer: str | None = None
+) -> tuple[str, list[dict[str, Any]], str]:
     """첨부를 내려받아 본문을 자르지 않고 뽑는다 → (전문, meta, 규칙 초안이 읽을 글자).
 
     · 읽을 수 있는 첨부는 전부(MAX_FILES 까지) 읽는다. 이름이 같고 확장자만 다른 파일은 먼저 읽힌 하나만 전문에 싣는다.
@@ -120,7 +124,7 @@ def read_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[s
             continue
         record: dict[str, Any] = {"name": item.name, "url": item.url, "full": True}
         try:
-            downloaded = attachments.fetch_attachment(item.url, timeout=timeout)
+            downloaded = attachments.fetch_attachment(item.url, timeout=timeout, referer=referer)
             extraction = attachments.extract_text(downloaded.name or item.name, downloaded.data)
             record.update(extraction.to_meta())
             record["method"] = extraction.method
@@ -150,9 +154,11 @@ def read_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[s
     return "\n\n".join(texts), meta, "\n\n".join(rule_texts)
 
 
-def extract_attachments(items: list[Attachment], *, timeout: float = 40) -> tuple[str, list[dict[str, Any]]]:
+def extract_attachments(
+    items: list[Attachment], *, timeout: float = 40, referer: str | None = None
+) -> tuple[str, list[dict[str, Any]]]:
     """첨부를 내려받아 본문 전문을 뽑는다. 실패한 첨부는 meta 에 이유를 남기고 계속 간다."""
-    text, meta, _ = read_attachments(items, timeout=timeout)
+    text, meta, _ = read_attachments(items, timeout=timeout, referer=referer)
     return text, meta
 
 

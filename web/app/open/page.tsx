@@ -100,9 +100,10 @@ export default async function OpenProgramsPage() {
         <div className="mt-4">
           <AudienceFilter counts={audienceCounts} />
         </div>
-        <div className="mt-3 flex flex-wrap gap-2">
+        {/* 유형 칩 — 휴대폰에서는 한 줄 가로 스크롤(2026-12-10: 필터 13줄이 첫 화면을 먹었다) */}
+        <div className="mt-3 -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
           {CATEGORY_PAGES.map((c) => (
-            <Link key={c.slug} href={`/category/${c.slug}`} className="rounded-full border border-[var(--border)] px-3 py-1.5 text-[13px] text-[var(--text-muted)] hover:border-[var(--accent-border)] hover:text-[var(--accent-dark)]">
+            <Link key={c.slug} href={`/category/${c.slug}`} className="shrink-0 rounded-full border border-[var(--border)] px-3 py-1.5 text-[13px] text-[var(--text-muted)] hover:border-[var(--accent-border)] hover:text-[var(--accent-dark)]">
               {c.label}
             </Link>
           ))}

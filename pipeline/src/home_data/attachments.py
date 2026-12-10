@@ -129,7 +129,7 @@ def fetch_attachment(
     if parts.scheme not in ("http", "https"):
         raise AttachmentError(f"http(s) 주소가 아닙니다: {parts.scheme or '(없음)'}")
     safe = urllib.parse.urlunsplit((parts.scheme, parts.netloc, parts.path, "", ""))
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/octet-stream, */*;q=0.8"}
+    headers = {"User-Agent": USER_AGENT, "Accept": "application/octet-stream, */*;q=0.8", "Accept-Language": "ko-KR,ko;q=0.9,en;q=0.8"}
     if referer:
         headers["Referer"] = referer
     request = urllib.request.Request(url, headers=headers)

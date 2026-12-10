@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import html as html_lib
+import json
 import re
 import urllib.parse
 
@@ -52,6 +53,11 @@ _ATTACH = re.compile(
 )
 _FILE_SEQ = re.compile(r"existFile\('(\d+)'\)")
 _TAG = re.compile(r"<[^>]+>")
+# 첨부의 진짜 fileSeq 는 화면이 들고 있는 downList 에 있다 — existFile('0')+1 로 짐작하면
+# 500 이 난다(2026-12-10 sh-314619: 공고문을 다시 올려 fileSeq 가 3·4 로 밀렸다).
+_DOWNLIST = re.compile(r"initParam\.downList\s*=\s*(\[.*?\])\s*;", re.DOTALL)
+# 본문 끝 — 이 아래는 게시판 이동 메뉴(이전글/다음글)와 사이트 꼬리말이라 공고 내용이 아니다.
+_BODY_END = re.compile(r"이전글\s*/?\s*다음글|이전\s*글\s*다음\s*글")
 
 
 def _text(value: str) -> str:
@@ -106,19 +112,28 @@ class ShSource:
     def detail(self, entry: ListEntry) -> Detail:
         html = http.get_text(entry.url, timeout=self.timeout)
         body = normalize.html_to_text(html)
+        # 공고 내용은 `이전글/다음글` 앞까지만 — 다른 공고의 발표일이 일정·요약에 섞이지 않게(2026-12-10)
+        notice = _body_slice(body, entry.title)
         attachments = self._files(html, entry.source_id)
         return Detail(
             title=entry.title,
             posted_at=entry.posted_at,
-            body_text=_body_slice(body, entry.title),
+            body_text=notice,
             attachments=attachments,
-            supply=_supply(body),
-            schedule=_schedule(body),
+            supply=_supply(notice),
+            schedule=_schedule(notice),
+            # 문의처는 게시판 하단(이전글 아래)에 있어 잘라 낸 본문 밖이다 — 원문 전체에서 찾는다
             contact=_contact(body),
+            referer=entry.url,
         )
 
     @staticmethod
     def _files(html: str, seq: str) -> list[Attachment]:
+        listed = _downlist_files(html)
+        # downList 가 있으면 그 파일 번호를 그대로 쓴다 — 화면 순서와 서버 번호가 어긋날 수 있어
+        # (재업로드·삭제 뒤) 이름으로 짝지어 두고, 짝이 안 맞으면 existFile 순서로 떨어진다.
+        if listed:
+            return listed
         out: list[Attachment] = []
         for match in _ATTACH.finditer(html):
             name = _text(match.group("body"))
@@ -138,6 +153,10 @@ class ShSource:
         start, end = normalize.parse_period(text)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
         deposit, rent = normalize.rent_money(text)
+        amount = fill_amount(deposit, rent)
+        summary = _summary(text, entry.title) or normalize.card_summary(
+            amount=amount, target=_target_text(text), end=end or deadline
+        )
         return NormalizedProgram(
             source=self.code,
             source_id=entry.source_id,
@@ -152,8 +171,8 @@ class ShSource:
             complex_name=_complex_name(entry.title),
             contact=detail.contact or "SH 맞춤주택공급부 1600-3456",
             target=_target_text(text),
-            amount=fill_amount(deposit, rent),
-            summary=_summary(text, entry.title),
+            amount=amount,
+            summary=summary,
             apply_method="SH 인터넷청약시스템 또는 현장 접수",
             apply_start=start,
             apply_end=end or deadline,
@@ -170,6 +189,39 @@ class ShSource:
         )
 
 
+def _downlist_files(html: str) -> list[Attachment]:
+    """상세 페이지의 `initParam.downList` → 첨부 목록 (진짜 fileSeq 포함).
+
+    서버는 fileSeq 가 틀리면 HTTP 500 을 준다. 화면의 existFile('0') 은 0부터 세는 화면 번호일 뿐
+    서버 번호와 같지 않다 — 공고문을 다시 올리면 3·4 처럼 밀린다(2026-12-10 sh-314619).
+    """
+    match = _DOWNLIST.search(html)
+    if not match:
+        return []
+    try:
+        rows = json.loads(match.group(1))
+    except json.JSONDecodeError:
+        return []
+    out: list[Attachment] = []
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict):
+            continue
+        name = _text(str(row.get("oriFileNm") or ""))
+        file_seq = str(row.get("fileSeq") or "").strip()
+        if not name or not file_seq or not is_attachment_name(name):
+            continue
+        params = {
+            "brdId": str(row.get("brdId") or BRD_ID),
+            "seq": str(row.get("seq") or ""),
+            "fileTp": str(row.get("fileTp") or "A"),
+            "fileSeq": file_seq,
+        }
+        if not params["seq"]:
+            continue
+        out.append(Attachment(name=name, url=f"{DOWNLOAD}?{urllib.parse.urlencode(params)}"))
+    return out
+
+
 def _body_slice(text: str, title: str) -> str:
     # 본문은 제목 다음부터 시작한다 — 제목이 두 번 나오면 두 번째부터
     first = text.find(title)
@@ -177,7 +229,12 @@ def _body_slice(text: str, title: str) -> str:
     if start < 0:
         start = max(first, 0)
     piece = text[start: start + 8000]
-    return normalize.clean(piece)
+    # '이전글/다음글' 아래는 다른 공고의 제목·발표일이다 — 모집 일정에 섞이면
+    # 다른 공고 문장이 이 공고의 일정으로 읽힌다(2026-12-10 sh-314619).
+    end = _BODY_END.search(piece)
+    if end:
+        piece = piece[: end.start()]
+    return normalize.clean_lines_text(piece)
 
 
 def _supply(text: str) -> dict[str, str]:
@@ -233,9 +290,12 @@ def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
         if normalize.looks_like_script(line):
             continue
+        # 면책·서비스 안내 문장은 요약이 아니다 (2026-12-10)
+        if normalize.is_boilerplate_summary(line) or normalize.is_filename_line(line):
+            continue
         if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
             return line
-    return title
+    return ""
 
 
 def _collect_text(detail: Detail) -> str:
@@ -252,7 +312,7 @@ def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = No
             continue
         program = source.to_program(entry, detail)
         if with_text:
-            text, meta = extract_attachments(detail.attachments, timeout=timeout)
+            text, meta = extract_attachments(detail.attachments, timeout=timeout, referer=detail.referer or None)
             program.attachment_text = text
             program.attachment_meta = meta
             if text:

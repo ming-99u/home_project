@@ -164,8 +164,10 @@ _SCRIPT_LINE = re.compile(
 _CODE_CHARS = re.compile(r"[{};]")
 _DATE = re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
 _PERIOD = re.compile(
-    r"(?:접수|신청)\s*(?:기간|일정)?\s*[:：]?\s*"
-    r"(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\.?)\s*(?:\([^)]{0,12}\))?\s*(?:10:00)?\s*[~∼\-–]\s*"
+    # 라벨은 `접수기간`·`신청기간` 말고 `모집신청일`·`접수일` 처럼 '일'로 끝나는 표기도 있다
+    #   (2026-12-10 sh-314619: "모집공고일 이후 상시 접수 (모집신청일: 2026년 12월 9일(수) ~ 2026년 12월 15일(화))")
+    r"(?:접수|신청)\s*(?:기간|일정|일)?\s*[:：]?\s*"
+    r"(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\s*일?\.?)\s*(?:\([^)]{0,12}\))?\s*(?:10:00)?\s*[~∼\-–]\s*"
     r"(?:(20\d{2})[.\-/년]\s*)?(\d{1,2})[.\-/월]\s*(\d{1,2})"
 )
 _DEADLINE = re.compile(
@@ -243,6 +245,18 @@ def clean(value: object) -> str:
     if value is None:
         return ""
     return _WS.sub(" ", sanitize_text(value)).strip()
+
+
+def clean_lines_text(value: object, *, limit: int | None = None) -> str:
+    """줄바꿈을 남긴 채 정리한다 — 요약·일정은 줄 단위로 읽어야 문장 하나를 고를 수 있다.
+
+    `clean` 은 줄바꿈을 공백으로 바꿔 본문 전체를 한 줄로 만든다. 그러면 `_summary` 가
+    "20~160자 줄"을 찾지 못해 제목이나 금액만 남는다(2026-12-10 sh-314619).
+    """
+    text = sanitize_text(value)
+    lines = [clean(line) for line in str(text).splitlines()]
+    joined = "\n".join(line for line in lines if line)
+    return joined[:limit] if limit else joined
 
 
 def looks_like_script(value: object) -> bool:
@@ -527,8 +541,52 @@ def money_range(values: Iterable[int]) -> tuple[int | None, int | None]:
 _BOILERPLATE_SUMMARY = re.compile(
     r"(19\s*\.\s*9\s*\.\s*27|공공\s*마이데이터|청약자격\s*미숙지|고객\s*여러분께서는|"
     r"신청과\s*관련한\s*상담은|예비입주자\s*모집공고일은|중복선정이\s*되지\s*않|"
-    r"입주자모집\s*공고\s*신청\s*시\s*동일유형)"
+    r"입주자모집\s*공고\s*신청\s*시\s*동일유형|"
+    # LH 가 모든 공고 '기타사항'에 붙이는 면책 문장 — 카드 요약이 이것만 나왔다(2026-12-10)
+    r"상담을\s*실시하고\s*있(?:으나|으며)|착오\s*안내가|개별상황\s*등에\s*대한\s*의사소통\s*오류|"
+    r"LH\s*콜센터(?:\s*\(?\s*1600-1004\s*\)?)?\s*등을\s*통해|"
+    # 단지 서비스 안내 — "본 단지는 … MyMy서비스 적용 단지입니다"(2026-12-10 김제하동)
+    r"MyMy\s*서비스|적용\s*단지입니다|"
+    r"청약\s*신청은\s*인터넷|모집공고문을\s*반드시\s*숙지|"
+    # LH 상세 템플릿 문장 — 모든 공고에 같게 붙는다
+    r"인터넷청약신청\s*가능\s*여부는\s*공고문을\s*확인|현장신청만\s*가능한\s*경우)"
 )
+
+# 첨부 파일 이름이 한 줄로 들어온 것 — 요약·일정 줄로 쓰지 않는다
+_FILENAME_LINE = re.compile(r"\.(?:hwp|hwpx|hml|pdf|docx?|xlsx?|pptx?|zip|alz)\b", re.IGNORECASE)
+
+
+def is_filename_line(text: object) -> bool:
+    """`[별지1~3] 신청서양식.pdf` 처럼 첨부 파일 이름만 있는 줄인가."""
+    body = clean(text)
+    return bool(body) and len(body) <= 120 and bool(_FILENAME_LINE.search(body))
+
+
+_SENTENCE_END = (
+    "다.", "요.", "음.", "함.", "습니다.", "입니다.", "합니다.", "됩니다.", "바랍니다.", "주세요.",
+)
+
+
+def looks_like_summary_line(text: object) -> bool:
+    """카드 요약으로 쓸 만한 한 줄인가 — 안내문·파일명·표 머리줄·메뉴를 거른다 (2026-12-10).
+
+    공고문·상세페이지에는 요약으로 쓰면 안 되는 줄이 섞여 있다:
+      `주택형 안내 : 주택형, 전용면적(제곱미터), … 대한 정보를 제공합니다`(표 설명)
+      `공급일정 (의왕월암 A-1블록 …)`(제목줄) · `(신청 전)셀프 검증하기`(메뉴)
+    문장으로 끝나거나, 날짜와 모집·신청 말을 함께 가진 줄만 요약으로 본다.
+    """
+    body = clean(text)
+    if not body or len(body) > 160:
+        return False
+    if is_boilerplate_summary(body) or is_filename_line(body):
+        return False
+    if any(word in body for word in ("대한 정보를 제공합니다", "스크린리더", "웹접근성", "셀프 검증")):
+        return False
+    if body.endswith(_SENTENCE_END):
+        return True
+    return len(body) >= 30 and bool(_DATE_TOKEN.search(body)) and any(
+        word in body for word in ("모집", "신청", "접수")
+    )
 
 
 def is_boilerplate_summary(text: object) -> bool:
@@ -545,6 +603,25 @@ def first_useful_sentence(text: object, limit: int = 140) -> str:
         if not is_boilerplate_summary(sentence):
             return sentence[:limit]
     return ""
+
+
+def card_summary(*, amount: str = "", target: str = "", end: str | None = None, fallback: str = "") -> str:
+    """보증금·월세·대상·마감을 앞세운 카드 요약 (2026-12-10).
+
+    공고문 앞머리의 면책·서비스 안내 문장을 요약으로 쓰면 카드마다 같은 말만 보인다.
+    요약으로 쓸 만한 본문 문장이 없을 때만 금액·대상·마감으로 만든다 — **금액이 없으면 만들지 않는다**
+    (대상 낱워만으로 만든 요약은 "고령자, 일반 대상"처럼 공고를 잘못 짚을 수 있다).
+    """
+    if not amount:
+        return fallback
+    parts: list[str] = [amount]
+    if target:
+        parts.append(f"{target} 대상")
+    day = ymd(end) if end else None
+    if day:
+        parsed = dt.date.fromisoformat(day)
+        parts.append(f"{parsed.month}월 {parsed.day}일까지 접수")
+    return " · ".join(parts)
 
 
 def split_sentences(text: str, limit: int = 3) -> list[str]:
