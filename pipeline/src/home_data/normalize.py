@@ -781,6 +781,12 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     for i in range(len(values) - 3):
         pos, n1 = values[i]
         n2, n3, n4 = values[i + 1][1], values[i + 2][1], values[i + 3][1]
+        # 네 칸은 한 행 안에 있어야 한다 — 행이 줄바꿈으로 나뉘는 공고(표를 좁게 인쇄)도 있어
+        # 줄바꿈만으로 끊지 않고, 사이에 다음 행의 주택형(74형)이 나오면 다른 행으로 본다
+        # (2026-12-11 하남 장기전세: 74형 328,776 과 84형 372,448 을 이어 붙여 보증금·월세를 만들었다)
+        span = text[pos : values[i + 3][0]]
+        if len(span) > 400 or _TYPE_CELL.search(span):
+            continue
         # 공고마다 단위가 다르다 — 어떤 곳은 천원(85,680), 어떤 곳은 원(15,762,000)
         deposit = _deposit_value(n1, deposit_unit(text, pos))
         if deposit is None:
@@ -813,8 +819,12 @@ def deposit_only_table(text: str) -> tuple[int | None, int | None]:
     lines = (text or "").splitlines()
     deposits: list[int] = []
     for index, line in enumerate(lines):
+        head_pos = sum(len(part) + 1 for part in lines[: index + 1])
         if "임대보증금" not in line:
             continue
+        # 머리글의 단위(임대보증금(천원))를 따른다 — 표 숫자를 원으로 읽으면 3억7,244만원이
+        # '37만원'이 된다(2026-12-11 하남 장기전세).
+        unit = deposit_unit(text, head_pos)
         for row in lines[index : index + 12]:
             if "|" not in row:
                 continue
@@ -824,13 +834,23 @@ def deposit_only_table(text: str) -> tuple[int | None, int | None]:
             amounts = [value for value in (won(cell) for cell in cells) if value]
             if len(amounts) < 3:
                 continue
-            total, contract, balance = amounts[0], amounts[1], amounts[2]
-            if abs((contract + balance) - total) > max(3, total * 0.02):
+            raw_total, raw_contract, raw_balance = amounts[0], amounts[1], amounts[2]
+            if abs((raw_contract + raw_balance) - raw_total) > max(3, raw_total * 0.02):
                 continue
-            if not (100_000 <= total <= 900_000_000):
+            total = _deposit_value(raw_total, unit)
+            if total is None or not (100_000 <= total <= 900_000_000):
                 continue
             deposits.append(total)
     return money_range(deposits)
+
+
+# 금액 뒤에 붙으면 그 금액은 임대조건이 아니라 전환·예시 설명이다 — 범위에 넣으면
+# "보증금 100만원~300만원 · 월 1만원"처럼 공고문에 없는 값이 카드에 나갔다(2026-12-11).
+_AMOUNT_EXAMPLE_TAIL = ("단위", "추가", "감소", "예시", "전환")
+
+
+def _amount_is_example(tail: str) -> bool:
+    return any(word in tail for word in _AMOUNT_EXAMPLE_TAIL)
 
 
 def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
@@ -843,8 +863,8 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         value
         for label in ("임대보증금", "보증금")
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
-        # "100만원 단위로" 처럼 금액이 아닌 문장은 건너뛴다
-        if "단위" not in body[match.end(): match.end() + 8]
+        # "100만원 단위로"·"300만원 추가 납부할 경우" 처럼 금액이 아닌 문장은 건너뛴다
+        if not _amount_is_example(body[match.end(): match.end() + 12])
         for value in [won(match.group(1))]
         if value is not None and 100_000 <= value <= 900_000_000
     ]
@@ -852,7 +872,7 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         value
         for label in ("월임대료", "월 임대료", "임대료")
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
-        if "단위" not in body[match.end(): match.end() + 8]
+        if not _amount_is_example(body[match.end(): match.end() + 12])
         for value in [won(match.group(1))]
         if value is not None and 10_000 <= value <= 3_000_000
     ]
