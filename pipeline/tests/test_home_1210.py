@@ -155,7 +155,7 @@ class LhApplyMethodTest(unittest.TestCase):
 
 
 class RoundLabelTest(unittest.TestCase):
-    """같은 제목 공고 둘이 한 배치에 오면 게시일 순서로 (1차)/(2차)를 붙인다."""
+    """같은 제목 공고 둘이 한 배치에 오면 제목에 게시일을 병기한다 — 회차(1차/2차)는 만들지 않는다."""
 
     @staticmethod
     def program(source_id: str, name: str, posted: str) -> NormalizedProgram:
@@ -163,12 +163,12 @@ class RoundLabelTest(unittest.TestCase):
             source="sh", source_id=source_id, name=name, url="https://x", posted_at=posted
         )
 
-    def test_same_title_gets_rounds(self):
+    def test_same_title_gets_posted_date(self):
         first = self.program("314244", "옥류서원 입주자 모집 공고문", "2026-12-01")
         second = self.program("314619", "옥류서원 입주자 모집 공고문", "2026-12-09")
         _label_rounds([second, first])
-        self.assertEqual(first.name, "옥류서원 입주자 모집 공고문 (1차)")
-        self.assertEqual(second.name, "옥류서원 입주자 모집 공고문 (2차)")
+        self.assertEqual(first.name, "옥류서원 입주자 모집 공고문 (12.01 공고)")
+        self.assertEqual(second.name, "옥류서원 입주자 모집 공고문 (12.09 공고)")
 
     def test_different_titles_untouched(self):
         one = self.program("1", "가 공고", "2026-12-01")
@@ -176,7 +176,7 @@ class RoundLabelTest(unittest.TestCase):
         _label_rounds([one, two])
         self.assertEqual((one.name, two.name), ("가 공고", "나 공고"))
 
-    def test_same_day_is_not_a_round(self):
+    def test_same_day_is_not_labelled(self):
         one = self.program("1", "같은 공고", "2026-12-01")
         two = self.program("2", "같은 공고", "2026-12-01")
         _label_rounds([one, two])

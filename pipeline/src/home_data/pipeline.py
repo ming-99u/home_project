@@ -352,11 +352,12 @@ def collect(
 
 
 def _label_rounds(programs: list[NormalizedProgram]) -> None:
-    """같은 제목의 공고가 같은 배치에 둘 이상이면 제목 뒤에 (1차)/(2차)를 붙인다.
+    """같은 제목의 공고가 같은 배치에 둘 이상이면 제목 뒤에 게시일을 병기한다 — `… (12.09 공고)`.
 
     2026-12-10 옥류서원: SH 가 같은 모집을 다시 올리면서 제목이 같은 글 두 장이 되었고,
-    목록에서는 어느 것이 지금 접수하는 공고인지 알 수 없었다. 회차 표기가 공고문에 없으면
-    **게시일 순서**로 번호를 붙인다(사실과 다른 회차를 지어내지 않는다 — 날짜가 같으면 붙이지 않는다).
+    목록에서는 어느 것이 지금 접수하는 공고인지 알 수 없었다. 회차(1차/2차)는 붙이지 않는다 —
+    두 공고문이 모두 스스로를 '첫 입주자 모집 공고'라고 적어 순번을 만들면 사실과 달라진다.
+    게시일이 같으면 붙이지 않는다(구분이 되지 않으므로).
     """
     groups: dict[str, list[NormalizedProgram]] = {}
     for program in programs:
@@ -365,12 +366,15 @@ def _label_rounds(programs: list[NormalizedProgram]) -> None:
     for items in groups.values():
         if len(items) < 2:
             continue
-        posted = {item.posted_at for item in items}
+        posted = {item.posted_at for item in items if item.posted_at}
         if len(posted) < 2:
             continue
-        items.sort(key=lambda item: (item.posted_at or "", item.source_id))
-        for index, item in enumerate(items, start=1):
-            item.name = f"{item.name} ({index}차)"
+        for item in items:
+            day = normalize.ymd(item.posted_at)
+            if not day:
+                continue
+            month, date = int(day[5:7]), int(day[8:10])
+            item.name = f"{item.name} ({month:02d}.{date:02d} 공고)"
 
 
 def _refresh_money(program: NormalizedProgram) -> None:
