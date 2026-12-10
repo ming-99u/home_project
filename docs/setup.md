@@ -27,6 +27,9 @@ Supabase 대시보드 → **SQL Editor** 에서 순서대로 실행합니다(여
 5. `pipeline/sql/006_home_amendments.sql` — 정정공고가 오면 원 공고를 목록에서 내리는 함수(`home_supersede_program`)와,
    옛 유형 이름·두 번 붙은 정정 표시·후기 고정 문구의 1회 정리. 넣은 뒤 다음 수집·배포부터 반영됩니다
    (없어도 사이트는 그대로 돌고, 파이프라인의 정정공고 승계만 건너뜁니다)
+6. `pipeline/sql/007_upsert_unchanged_fields.sql` — 006 의 `home_upsert_program` 을 대체합니다(반드시 006 뒤).
+   본문 지문이 같아도 파싱으로 정정된 기간(`apply_start`·`apply_end`·`deadline`)·분류·지역·첨부가 저장되게 합니다.
+   함수 하나만 다시 만드는 파일이라 006 이후에 한 번 더 실행하면 됩니다
 
 만든 뒤 **Project Settings → API** 에서 세 값을 확인합니다.
 
