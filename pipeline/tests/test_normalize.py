@@ -377,5 +377,34 @@ class SanitizeTests(unittest.TestCase):
         self.assertEqual(normalize.clean("가\n나"), "가 나")
 
 
+class MoneyUnitTests(unittest.TestCase):
+    """금액 칸 — 천원짜리 표와 전환·예시 문장 (2026-12-11)."""
+
+    def test_deposit_only_table_with_cheon_unit(self):
+        # 하남 장기전세: 머리글이 '임대보증금(천원)' 이라 328,776 은 3억2,877만6,000원이다
+        text = "\n".join(
+            [
+                "단지 | 주택형 | 임대보증금(천원) | 계약금 | 잔금",
+                "B1BL | 74형 | 328,776 | 65,755 | 263,021",
+                "B1BL | 84형 | 372,448 | 74,489 | 297,959",
+            ]
+        )
+        deposit, rent = normalize.rent_money(text)
+        self.assertEqual(deposit, (328_776_000, 372_448_000))
+        self.assertIsNone(rent[0])
+
+    def test_conversion_examples_are_not_rent(self):
+        # 청년 매입임대: 보증금은 100·200만원, '300만원 추가 납부'와 '15,000원 감소'는 전환 예시다
+        text = (
+            "임대조건 | 시중 시세의 40% (임대보증금 100만원) | 시중 시세의 50% (임대보증금 200만원)\n"
+            "임대보증금-월임대료 전환 | 임대보증금을 10만원 단위로 증액하여 월임대료를 낮출 수 있음\n"
+            "(예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소\n"
+            "보증금은 100만원(1순위)/200만원(2,3순위)입니다. 월임대료는 주택에 따라 별도 산정됩니다."
+        )
+        deposit, rent = normalize.rent_money(text)
+        self.assertEqual(deposit, (1_000_000, 2_000_000))
+        self.assertIsNone(rent[0], "전환 예시의 금액을 월임대료로 쓰지 않는다")
+
+
 if __name__ == "__main__":
     unittest.main()
