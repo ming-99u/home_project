@@ -66,7 +66,7 @@ export interface ProgramGuide {
 }
 
 export interface UnitRow {
-  /** 전용면적 (예: "26.34㎡") */
+  /** 주택형 — 전용면적("26.34㎡")이거나 형 이름("26형")만 적힌 공고도 있다 */
   area: string;
   /** 가군/나군 같은 임대조건 묶음 — 없으면 빈 문자열 */
   group?: string;

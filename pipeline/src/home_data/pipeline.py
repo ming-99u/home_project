@@ -171,6 +171,28 @@ def _fill_numbers_from_guide(program: NormalizedProgram, refined: dict[str, Any]
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
 
 
+def _period_from_materials(
+    program: NormalizedProgram, refined: dict[str, Any] | None
+) -> tuple[str | None, str | None]:
+    """본문에서 못 읽은 접수 기간을 해설의 '언제'·첨부 공고문에서 다시 읽는다.
+
+    2026-12-09: 옥류서원(sh:314244)은 게시판 본문에 기간이 없고 공고문 PDF 에만
+    "신청서 접수 2026.12.02~12.07" 이 있어 apply_end 가 비었고, /open 의 '지금 신청 가능'에 남았다.
+    """
+    guide = (refined or {}).get("guide") or {}
+    when = str((guide.get("quick") or {}).get("when") or "").strip()
+    for text in (when, program.attachment_text or ""):
+        if not text:
+            continue
+        start, end = normalize.parse_period(text)
+        if end:
+            return start, end
+        deadline = normalize.parse_deadline(text)
+        if deadline:
+            return start, deadline
+    return None, None
+
+
 def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None = None) -> dict[str, Any]:
     fix_money_order(program)
     # 정정 표시가 두 번 붙은 제목은 하나로 — 화면·llms.txt·검색 결과에 `(정정공고)(정정공고)…` 가 나가지 않게
@@ -197,7 +219,20 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
         row["pitfalls"] = refined.get("pitfalls") or []
         row["checklist_docs"] = refined.get("checklist_docs") or []
         row["guide"]["attachment_hash"] = row.get("attachment_hash") or ""
-    return row
+    # 접수 기간이 비었으면 해설·첨부에서 한 번 더 찾는다 — 마감일 없이 공개되면 /open 의
+    # '지금 신청 가능'에 끝난 공고가 섞인다(2026-12-09 옥류서원).
+    if not row.get("apply_end"):
+        start, end = _period_from_materials(program, refined)
+        if end:
+            row["apply_start"] = row.get("apply_start") or start
+            row["apply_end"] = end
+            row["application_start"] = row.get("application_start") or start
+            row["application_end"] = end
+            row["deadline"] = row.get("deadline") or end
+            if row.get("status") != "expired" and is_closed_notice(end):
+                row["status"] = "expired"
+    # 마지막 그물 — 어느 경로에서 만든 값이든 \x00 은 DB 로 나가지 않는다(2026-12-09 errors 2)
+    return normalize.deep_sanitize(row)  # type: ignore[return-value]
 
 
 # ── 수집 ────────────────────────────────────────────────────
@@ -587,6 +622,37 @@ def upsert_status(row: dict[str, Any], state: dict[str, Any] | None) -> str | No
     return status or None
 
 
+def _reconcile_open_state(
+    db: Supabase, row: dict[str, Any], state: dict[str, Any], counts: dict[str, int]
+) -> None:
+    """upsert 가 'unchanged' 로 빠져도 마감일·마감 상태는 저장값에 맞춘다.
+
+    content_hash 는 program_to_row 가 접수 기간을 보정하기 **전에**(제목·기간·요약·주소) 계산된다.
+    그래서 본문에 기간이 없어 첨부 공고문·해설의 '언제'에서 채운 글(2026-12-09 옥류서원
+    `sh:314244`)은 해시가 그대로이고, home_upsert_program 은 'unchanged' 로 빠져
+    apply_end·status 칸을 갱신하지 않는다 → 마감이 지난 글이 /open 에 계속 남는다.
+
+    저장된 해시를 조건으로 그 칸만 정정한다(patch_program). 그사이 원문이 바뀌었으면
+    아무것도 쓰지 않으므로 다음 수집이 원문 기준으로 다시 판단한다.
+    """
+    if not state:
+        return
+    stored_hash = str(state.get("content_hash") or "")
+    if not stored_hash:
+        return
+    fields: dict[str, Any] = {}
+    new_end = str(row.get("apply_end") or "")
+    if new_end and new_end != str(state.get("apply_end") or ""):
+        fields["apply_end"] = new_end
+    # 상태는 한 방향으로만 — 끝난 글을 내리는 쪽(expired). 되살리는 판단은 수집이 아니라 DB 값이 한다.
+    if str(row.get("status") or "") == "expired" and str(state.get("status") or "") != "expired":
+        fields["status"] = "expired"
+    if not fields:
+        return
+    if db.patch_program(str(row.get("id") or ""), fields, content_hash=stored_hash):
+        counts["patched"] = counts.get("patched", 0) + 1
+
+
 def apply_rows(
     rows: Iterable[dict[str, Any]],
     db: Supabase | None,
@@ -610,7 +676,7 @@ def apply_rows(
     """
     counts = {
         "uploaded": 0, "inserted": 0, "refined": 0, "stale": 0, "missing": 0, "skipped": 0, "closed": 0, "errors": 0,
-        "kept_ai": 0,
+        "kept_ai": 0, "patched": 0,
     }
     rows = list(rows)
     # 글마다 지금 상태를 먼저 읽는다 — 새 글인지, AI 가 쓴 해설이 있는지에 따라 쓰는 것이 달라진다.
@@ -647,6 +713,9 @@ def apply_rows(
             applied.append(row)
         if upserted == "inserted":
             counts["inserted"] += 1
+        else:
+            # 해시가 그대로여 'unchanged' 로 빠진 글도 마감일·마감 상태는 맞춘다(옥류서원 사례)
+            _reconcile_open_state(db, row, state or {}, counts)
         refined = refined_payload(row)
         if is_ai(state):
             # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.

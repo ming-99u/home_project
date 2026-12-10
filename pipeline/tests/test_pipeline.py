@@ -199,6 +199,29 @@ class RowTest(unittest.TestCase):
         self.assertEqual(back.deposit_max, 39_000_000)
         self.assertEqual(back.extra["supply"]["단지"], "안양냉천 행복주택")
 
+    def test_nul_characters_never_reach_the_db(self):
+        """해설·서류 목록에 \x00 이 섞여도 행 전체가 저장을 거부받지 않는다 (2026-12-09 errors 2)."""
+        refined = {
+            "guide": {"quick": {"who": "무주택\x00세대주"}, "rent": {}},
+            "pitfalls": [{"title": "당첨자\x00발표", "detail": "\x00확인"}],
+            "checklist_docs": ["주민등록등본\x00"],
+        }
+        row = pipeline.program_to_row(program(), refined=refined)
+        dumped = repr(row)
+        self.assertNotIn("\\x00", dumped)
+        self.assertEqual(row["guide"]["quick"]["who"], "무주택세대주")
+        self.assertEqual(row["checklist_docs"], ["주민등록등본"])
+
+    def test_period_falls_back_to_the_notice_file(self):
+        """본문에 기간이 없어도 공고문·해설의 '언제'에 있으면 apply_end 를 채운다 — 옥류서원 사례."""
+        fresh = program(source="sh", source_id="314244", apply_start=None, apply_end=None, deadline=None)
+        row = pipeline.program_to_row(
+            fresh,
+            refined={"guide": {"quick": {"when": "신청서 접수 2026.12.02~12.07(이메일만)"}}},
+        )
+        self.assertEqual(row["apply_end"], "2026-12-07")
+        self.assertEqual(row["status"], "expired", "이미 끝난 접수는 공개 상태로 두지 않는다")
+
 
 class RefineRowsTest(unittest.TestCase):
     def test_refine_rows_adds_guide(self):
@@ -274,6 +297,89 @@ class ApplyRowsTest(unittest.TestCase):
         self.assertEqual(db.upserts, [])
         self.assertEqual(db.close_calls, 0)
         self.assertEqual(counts["uploaded"], 2)
+
+
+class ReconcileOpenStateTest(unittest.TestCase):
+    """upsert 가 'unchanged' 로 빠진 글도 마감일·마감 상태는 저장값에 맞춘다 — 2026-12-09 옥류서원."""
+
+    class StateDb:
+        def __init__(self, state, *, patched=True):
+            self.state = state
+            self.patched = patched
+            self.patches = []
+            self.refined = 0
+            self.close_calls = 0
+
+        def program_states(self, ids=None):
+            return [dict(self.state)]
+
+        def upsert_program(self, payload, max_new=30):
+            return "unchanged"
+
+        def apply_refined(self, payload):
+            self.refined += 1
+            return "applied"
+
+        def close_expired(self):
+            self.close_calls += 1
+            return 0
+
+        def patch_program(self, program_id, fields, *, content_hash):
+            self.patches.append((program_id, dict(fields), content_hash))
+            return self.patched
+
+    def _state(self, **kwargs):
+        base = {
+            "id": "sh:314244",
+            "slug": "sh-314244",
+            "status": "published",
+            "views": 0,
+            "apply_end": None,
+            "deadline": None,
+            "content_hash": "hash-before-period",
+        }
+        base.update(kwargs)
+        return base
+
+    def _ended_row(self):
+        """본문에는 기간이 없고 공고문·해설에만 있는 글 — 행에는 마감이 채워지고 해시는 그대로다."""
+        fresh = program(source="sh", source_id="314244", apply_start=None, apply_end=None, deadline=None)
+        return pipeline.program_to_row(
+            fresh, refined={"guide": {"quick": {"when": "신청서 접수 2026.12.02~12.07(이메일만)"}}}
+        )
+
+    def test_ended_notice_patches_period_and_status(self):
+        db = self.StateDb(self._state())
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(counts["patched"], 1)
+        self.assertEqual(len(db.patches), 1)
+        program_id, fields, content_hash = db.patches[0]
+        self.assertEqual(program_id, "sh:314244")
+        self.assertEqual(fields, {"apply_end": "2026-12-07", "status": "expired"})
+        # 저장된 해시를 조건으로 건다 — 그사이 원문이 바뀌었으면 쓰지 않는다
+        self.assertEqual(content_hash, "hash-before-period")
+
+    def test_open_notice_is_not_patched(self):
+        db = self.StateDb(self._state(apply_end="2026-12-09", deadline="2026-12-09"))
+        counts = pipeline.apply_rows([pipeline.program_to_row(program())], db)
+        self.assertEqual(db.patches, [])
+        self.assertEqual(counts["patched"], 0)
+
+    def test_patch_skipped_when_source_changed(self):
+        """그사이 원문이 바뀌어 조건부 쓰기가 거절되면 아무것도 세지 않는다."""
+        db = self.StateDb(self._state(), patched=False)
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(len(db.patches), 1)
+        self.assertEqual(counts["patched"], 0)
+
+    def test_stored_value_already_matches(self):
+        """이미 마감·종료로 저장된 글은 다시 쓰지 않는다(매일 같은 쓰기 방지)."""
+        db = self.StateDb(
+            self._state(apply_end="2026-12-07", deadline="2026-12-07", status="expired")
+        )
+        counts = pipeline.apply_rows([self._ended_row()], db)
+        self.assertEqual(db.patches, [])
+        self.assertEqual(counts["patched"], 0)
 
 
 class RetiredListTest(unittest.TestCase):

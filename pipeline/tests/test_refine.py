@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from home_data import refine
+from home_data import pipeline, refine
 from home_data.models import NormalizedProgram
 
 # LH 2026.11.30 공고문(PDF)에서 실제로 확인한 문장들
@@ -55,6 +55,21 @@ def program(**kwargs) -> NormalizedProgram:
 
 
 class RentTest(unittest.TestCase):
+    # 영암남풍 고령자복지주택(2026.12.09) 임대조건 표 발췌 — `26형 | 「가」군 | 2,509,000 | 121,000 …`
+    YEONGAM = "\n".join(
+        [
+            "1. 주택위치 : 전라남도 영암군 영암읍 잠곡동길 81 영구임대주택 100호",
+            "2. 모집대상 주택 및 임대조건",
+            "■ 임대조건",
+            "주택형 | 적용 구분 | 기본임대조건(원) | 전환가능보증금 한도액(원) | 최대전환 시 임대조건(원)",
+            "임대보증금 | 월임대료",
+            "계 | 계약금 | 잔금",
+            "26형 | 「가」군 | 2,509,000 | 121,000 | 2,315,000 | 49,930 | (+) | 3,000,000 | 5,509,000 | 34,930",
+            "「나」군 | 9,808,000 | 476,000 | 9,047,000 | 99,700 | (+) | 9,000,000 | 18,808,000 | 44,700",
+            "• 임대보증금 100만원 단위로 전환 가능합니다.",
+        ]
+    )
+
     def test_deposit_and_monthly(self):
         guide = refine.refine_program(program())["guide"]
         self.assertEqual(guide["rent"]["deposit"], "3,990만원 ~ 4,500만원")
@@ -63,6 +78,54 @@ class RentTest(unittest.TestCase):
     def test_conversion_sentence_kept(self):
         guide = refine.refine_program(program())["guide"]
         self.assertIn("3.5%", guide["rent"]["conversion"])
+
+    def test_conversion_unit_sentence_is_not_a_deposit(self):
+        """임대보증금 100만원 단위로 전환 가능' 같은 전환 안내는 보증금이 아니다 (2026-12-10 영암남풍)."""
+        text = "[공고문.hwpx]\n임대보증금 100만원 단위로 전환 가능합니다.\n임대보증금 4,500,000원\n"
+        bare = program(
+            amount=None,
+            attachment_text=text,
+            deposit_min=None,
+            deposit_max=None,
+            rent_min=None,
+            rent_max=None,
+            extra={},
+        )
+        self.assertEqual(refine.refine_program(bare)["guide"]["rent"]["deposit"], "4,500,000원")
+
+    def test_deposit_only_without_monthly_does_not_crash(self):
+        """공고문에 보증금 한 줄만 있고 월임대료 범위가 없어도 멈추지 않는다 (2026-12-10 영암남풍)."""
+        text = "[공고문.pdf]\n영암남풍 고령자복지주택 예비입주자 모집\n임대보증금 4,500,000원\n신청자격 : 만 65세 이상 무주택자\n"
+        bare = program(
+            name="영암남풍 고령자복지주택(영구임대) 소득기준완화 예비입주자 모집",
+            amount=None,
+            attachment_text=text,
+            deposit_min=None,
+            deposit_max=None,
+            rent_min=None,
+            rent_max=None,
+            extra={},
+        )
+        guide = refine.refine_program(bare)["guide"]
+        self.assertEqual(guide["quick"]["amount"], "보증금 4,500,000원")
+        self.assertNotIn("monthly", guide["rent"])
+    def test_units_range_keeps_won(self):
+        """공고문 표의 보증금·월세를 원 단위 그대로 범위로 쓴다 (2026-12-10 영암남풍)."""
+        bare = program(
+            name="영암남풍 고령자복지주택(영구임대) 예비입주자 모집",
+            amount=None,
+            attachment_text=self.YEONGAM,
+            deposit_min=None,
+            deposit_max=None,
+            rent_min=None,
+            rent_max=None,
+            extra={},
+        )
+        guide = refine.refine_program(bare)["guide"]
+        self.assertEqual(guide["rent"]["deposit"], "2,509,000원 ~ 9,808,000원")
+        self.assertEqual(guide["rent"]["monthly"], "121,000원 ~ 476,000원 (월)")
+        # 이 문자열이 deposit_min/max·rent_min/max 로 옮겨진다
+        self.assertEqual(pipeline._rent_numbers(guide["rent"]), ((2_509_000, 9_808_000), (121_000, 476_000)))
 
 
 class QualificationTest(unittest.TestCase):

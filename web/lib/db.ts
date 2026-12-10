@@ -65,6 +65,8 @@ export interface ProgramRow {
   benefit_type?: string | null;
   collected_at?: string | null;
   source_updated_at?: string | null;
+  /** 2차 가공 반영 시각 — 확인일(dateModified)은 collected_at 과 이 값 중 늦은 쪽 */
+  refined_at?: string | null;
   apply_start?: string | null;
   apply_end?: string | null;
   /** 출처 포털 등록일 (YYYY-MM-DD 문자열) */
@@ -173,6 +175,19 @@ async function withReviewCounts<T extends { id: string }>(records: T[]): Promise
   return records.map((r) => ({ ...r, reviewCount: counts[r.id] ?? 0 }));
 }
 
+/**
+ * 개인이 신청할 수 없는 공고(기업체 기숙사·기업 전용) — 목록·지역·분야·사이트맵·llms 에서 뺀다.
+ *
+ * 2026-12-09: 연천BIX 경기행복주택 기업체 기숙사(gh:811)가 개인용 /open '지금 신청 가능'에 섞였다.
+ * 수집 단계(pipeline normalize.is_non_residential)에서도 거르지만, 이미 DB 에 들어간 글은
+ * 화면 쿼리에서 한 번 더 거른다. "기숙사형 청년주택"은 개인이 신청하는 유형이라 통째로 거르지 않는다.
+ */
+const ENTERPRISE_ONLY_TITLE = ["기업체 기숙사", "기업체기숙사", "기업전용", "기업 전용", "기업 신청", "기업신청"];
+
+function dropEnterpriseOnly<Q extends { not: (column: string, operator: string, value: string) => Q }>(query: Q): Q {
+  return ENTERPRISE_ONLY_TITLE.reduce((q, word) => q.not("name", "ilike", `%${word}%`), query);
+}
+
 export function toProgramRecord(row: ProgramRow): ProgramRecord {
   return {
     id: row.id,
@@ -265,7 +280,7 @@ export async function listPrograms(
     for (const term of searchTerms(params.q)) {
       q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
     }
-    return q;
+    return dropEnterpriseOnly(q);
   };
   // 정렬 — 기본은 마감임박순(2026-12-03 통일): 마감일 오름차순, 마감 없는(상시) 건은 뒤, 같은 날은 최신.
   //        최신순=등록일, 인기순=조회수(views, home_programs 에 있는 컬럼).
@@ -288,6 +303,7 @@ export async function listPrograms(
     countQ = countQ.in("category", params.cat ? categoryDbValues(params.cat) : DB_CATEGORY_VALUES);
     if (params.agency) countQ = countQ.eq("provider_name", params.agency);
     for (const term of searchTerms(params.q)) countQ = countQ.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
+    countQ = dropEnterpriseOnly(countQ);
     const { count, error: countError } = await localOf(countQ);
     if (countError) throw new Error(`home_programs 건수 조회 실패: ${countError.message}`);
     const localTotal = count ?? 0;
@@ -604,22 +620,28 @@ export async function listProgramsByRegion(
     .in("category", category ? categoryDbValues(category) : DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`);
 
-  const { data, error } = await query.order("apply_end", { ascending: true, nullsFirst: false }).order("created_at", { ascending: false }).limit(limit);
+  const { data, error } = await dropEnterpriseOnly(query)
+    .order("apply_end", { ascending: true, nullsFirst: false })
+    .order("created_at", { ascending: false })
+    .limit(limit);
   if (error) throw new Error(`지역별 home_programs 조회 실패: ${error.message}`);
   return withReviewCounts(((data ?? []) as unknown as ProgramRow[]).map(toProgramRecord));
 }
 
 /** 분야 페이지 목록 — 마감임박순(2026-12-03 통일), 마감 없는 글은 뒤 */
 export async function listProgramsByCategory(category: string, limit = 100): Promise<ProgramRecord[]> {
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select(PROGRAM_LIST_COLUMNS)
-    .in("category", categoryDbValues(category))
-    .in("status", VISIBLE_STATUS)
-    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  const { data, error } = await dropEnterpriseOnly(
+    publicDb()
+      .from("home_programs")
+      .select(PROGRAM_LIST_COLUMNS)
+      .in("category", categoryDbValues(category))
+      .in("status", VISIBLE_STATUS)
+      .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  )
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit);
+
   if (error) throw new Error(`분야별 home_programs 조회 실패: ${error.message}`);
   return withReviewCounts(((data ?? []) as unknown as ProgramRow[]).map(toProgramRecord));
 }
@@ -635,12 +657,14 @@ export interface OpenHubRecord extends ProgramRecord {
  * 마감일이 지난 글은 쿼리(`apply_end`)와 상태(`expired` 제외)로 두 번 거른다.
  */
 export async function listOpenProgramsHub(limit = 150): Promise<OpenHubRecord[]> {
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select(`${PROGRAM_LIST_COLUMNS},apply_end,deadline`)
-    .in("status", VISIBLE_STATUS)
-    .in("category", DB_CATEGORY_VALUES)
-    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  const { data, error } = await dropEnterpriseOnly(
+    publicDb()
+      .from("home_programs")
+      .select(`${PROGRAM_LIST_COLUMNS},apply_end,deadline`)
+      .in("status", VISIBLE_STATUS)
+      .in("category", DB_CATEGORY_VALUES)
+      .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  )
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -812,11 +836,13 @@ export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]
   // AI 에이전트가 인용할 숫자(임대조건·접수기간)를 그대로 준다 — 요약문 대신 유형·보증금·월세·기간으로 줄을 만든다
   const columns =
     "name,slug,category,region,district,summary,complex_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end,deadline";
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select(columns)
-    .in("status", VISIBLE_STATUS)
-    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  const { data, error } = await dropEnterpriseOnly(
+    publicDb()
+      .from("home_programs")
+      .select(columns)
+      .in("status", VISIBLE_STATUS)
+      .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  )
     .not("slug", "is", null)
     .order("collected_at", { ascending: false, nullsFirst: false })
     .limit(limit);
@@ -870,11 +896,13 @@ export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: st
   // 2026-11-25: 캐시 없는 db() → publicDb(). 사이트맵 라우트 자체가 15분 ISR 캐시(revalidate)라
   // 낡은 판 문제는 라우트가 막고, 행을 매번 실시간으로 읽을 필요가 없어졌다.
   // (11-11 에 며칠 전 판이 나간 것은 Vercel CDN 이 s-maxage 판을 계속 돌려준 탓이었다)
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select("slug,collected_at,source_updated_at,created_at,apply_end,deadline")
-    .in("status", VISIBLE_STATUS)
-    .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  const { data, error } = await dropEnterpriseOnly(
+    publicDb()
+      .from("home_programs")
+      .select("slug,collected_at,source_updated_at,created_at,apply_end,deadline")
+      .in("status", VISIBLE_STATUS)
+      .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+  )
     .not("slug", "is", null)
     .limit(5000);
   if (error) throw new Error(`사이트맵 home_programs 조회 실패: ${error.message}`);
@@ -931,11 +959,13 @@ export async function listLatestAndClosing(days = 7): Promise<{
   freshTotal: number;
   closingTotal: number;
 }> {
-  const { data, error } = await publicDb()
-    .from("home_programs")
-    .select(HUB_COLUMNS)
-    .in("status", VISIBLE_STATUS)
-    .in("category", DB_CATEGORY_VALUES)
+  const { data, error } = await dropEnterpriseOnly(
+    publicDb()
+      .from("home_programs")
+      .select(HUB_COLUMNS)
+      .in("status", VISIBLE_STATUS)
+      .in("category", DB_CATEGORY_VALUES)
+  )
     .order("created_at", { ascending: false })
     .limit(1000);
   if (error) throw new Error(`새 소식 home_programs 조회 실패: ${error.message}`);

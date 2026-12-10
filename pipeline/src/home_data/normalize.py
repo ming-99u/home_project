@@ -128,6 +128,22 @@ def sanitize_text(value: object) -> str:
     return _CONTROL.sub("", text)
 
 
+def deep_sanitize(value: object) -> object:
+    """dict·list 안까지 제어문자를 지운다 — DB payload 경계의 마지막 그물.
+
+    2026-12-09: 2차 가공(refine)의 _clean 이 sanitize_text 를 거치지 않아, 표 셀을 그대로 옮긴
+    guide·checklist_docs 에 \x00 이 섞여 들어갔다(sh:314511·sh:314431 — 매일 errors 2).
+    해설을 만드는 곳을 하나씩 고치는 것과 별개로, 행을 실어 보내기 직전에 한 번 더 거른다.
+    """
+    if isinstance(value, str):
+        return sanitize_text(value)
+    if isinstance(value, dict):
+        return {key: deep_sanitize(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [deep_sanitize(item) for item in value]
+    return value
+
+
 # 화면에서만 쓰는 코드 — 글자로 읽으면 안 되는 덩어리. 공고문 본문에는 지도보기·팝업 같은
 # <script> 가 붙어 있고, strip_tags 는 태그만 지우므로 스크립트 내용이 본문·요약에 남는다.
 #   LH 실제 사례: <li>입주예정월 : </li><script>function goGis0(){ … }</script>
@@ -207,6 +223,20 @@ CITY_TO_SIDO: dict[str, str] = {
     "창원": "경남", "김해": "경남", "진주": "경남", "양산": "경남",
     "제주시": "제주", "서귀포": "제주",
 }
+
+# 전라남도 시·군 — "영암군"처럼 시·도 없이 시군구만 적힌 주소도 전남으로 간다
+JEOUNNAM_CITIES: tuple[str, ...] = (
+    "목포", "여수", "순천", "나주", "광양",
+    "담양", "곡성", "구례", "고흥", "보성", "화순", "장흥", "강진", "해남", "영암",
+    "무안", "함평", "영광", "장성", "완도", "진도", "신안",
+)
+CITY_TO_SIDO.update({name: "전남" for name in JEOUNNAM_CITIES})
+
+# 2026년 통합 특별시 표기 — "전남광주통합특별시 영암군"을 광주로 굳히면 영암군 공고가 광주로 나간다.
+# 통합특별시는 뒤에 온 시군구로 소속을 가른다(영암군→전남, 광산구→광주). 모르는 시군구일 때만 광주.
+TONGHAP_ALIAS = "전남광주통합특별시"
+# 통합특별시 안의 광주광역시 관할 구
+TONGHAP_GWANGJU_GU: frozenset[str] = frozenset({"동구", "서구", "남구", "북구", "광산구"})
 
 
 def clean(value: object) -> str:
@@ -405,6 +435,19 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     return fallback or "행복주택"
 
 
+def _tonghap_sido(district: str) -> str:
+    """"전남광주통합특별시" 뒤의 시군구로 전남·광주를 가른다 — 모르는 시군구면 광주(기존 동작)."""
+    head = re.match(r"^([가-힣]{2,6}?(?:시|군|구))", re.sub(r"\s+", "", district or ""))
+    if head:
+        name = head.group(1)
+        if name in TONGHAP_GWANGJU_GU:
+            return "광주"
+        short = CITY_TO_SIDO.get(name) or CITY_TO_SIDO.get(name[:-1])
+        if short:
+            return short
+    return "광주"
+
+
 def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     """'서울특별시 중랑구' · '경기도 안양시' · '안양시' → (시도 약칭, 시군구).
 
@@ -417,9 +460,13 @@ def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     aliases_flat = [(alias, short) for short, aliases in SIDO_ALIASES.items() for alias in aliases]
     for alias, short in sorted(aliases_flat, key=lambda pair: -len(pair[0])):
         if text.startswith(alias):
-            district = text[len(alias):].strip(" ,·/()")
+            district = text[len(alias) :].strip(" ,·/()")
+            if alias == TONGHAP_ALIAS:
+                short = _tonghap_sido(district)
             return short, district
         if alias in text:
+            if alias == TONGHAP_ALIAS:
+                return _tonghap_sido(text.split(alias, 1)[1].strip(" ,·/()")), ""
             return short, ""
     # 시·군·구 이름만 있는 경우
     for city, short in sorted(CITY_TO_SIDO.items(), key=lambda kv: -len(kv[0])):
@@ -527,6 +574,12 @@ HOUSING_MARKERS: tuple[str, ...] = (
     "잔여세대", "선계약", "당첨자", "주택", "임대", "분양전환",
 )
 # 제목에 있으면 주거 공고가 아닌 것으로 확정 — 주거 공고 제목에는 거의 나오지 않는 말
+# 기업이 신청하는 공고 — 개인용 목록·/open 에 섞이면 안 된다.
+#   2026-12-09: 연천BIX 경기행복주택 기업체 기숙사 추가모집이 개인용 '지금 신청 가능'에 올랐다.
+#   "기숙사형 청년주택"은 개인이 신청하는 유형이라 통째로 거르지 않고 '기업체 기숙사'만 본다.
+ENTERPRISE_ONLY: tuple[str, ...] = (
+    "기업체 기숙사", "기업체기숙사", "기업전용", "기업 전용", "기업 신청", "기업신청", "기업대상",
+)
 NON_HOUSING_DECISIVE: tuple[str, ...] = (
     "상가", "점포", "근린생활시설", "근생시설", "상업시설", "업무시설",
     "개찰", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
@@ -559,6 +612,8 @@ def is_non_residential(title: object, body: object = "") -> bool:
     if not head:
         return False
     head = _HOUSING_EXEMPT.sub("주택", head)
+    if any(word in head for word in ENTERPRISE_ONLY):
+        return True
     if any(word in head for word in NON_HOUSING_DECISIVE):
         return True
     has_housing = any(word in head for word in HOUSING_MARKERS)

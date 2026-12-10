@@ -41,7 +41,9 @@ export default async function OpenProgramsPage() {
   const soon = records.filter((r) => r.dday !== null && r.dday >= 0 && r.dday <= 7);
   const open = records.filter((r) => r.dday !== null && r.dday > 7);
   const always = records.filter((r) => r.dday === null);
-  const total = records.length;
+  // '지금 신청'은 기간이 확인된 글만 센다 — 마감일이 없어 일정 확인이 필요한 글을 총계에 넣으면
+  // "지금 신청할 수 있는 38건" 안내와 실제가 달라진다(2026-12-09: 그 38건 중 3건이 일정 확인·기업 글).
+  const total = soon.length + open.length;
   // 얇은 목록이면 광고·색인을 거둔다 (다른 목록 화면과 같은 규칙)
   const thin = isThinListing(total);
   // 대상 계층 칩 — 제목·지원대상 낱말로 센다 (lib/audience.ts)
@@ -89,6 +91,11 @@ export default async function OpenProgramsPage() {
         </Text>
         <Text as="p" display="block" color="secondary" className="mt-2">
           지금 신청할 수 있는 공고 <strong>{total}</strong>건 · 마감임박 <strong className="text-[var(--danger)]">{soon.length}</strong>건
+          {always.length > 0 && (
+            <>
+              {" · "}일정 확인 <strong>{always.length}</strong>건 <span className="text-[var(--text-subtle)]">(아래 &lsquo;상시·기간 확인&rsquo;)</span>
+            </>
+          )}
         </Text>
         <div className="mt-4">
           <AudienceFilter counts={audienceCounts} />

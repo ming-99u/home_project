@@ -1,6 +1,6 @@
 /**
- * 이번 주 새 자료·마감 임박 — 올 때마다 달라지는 페이지 (재방문 이유).
- * 최근 7일 새로 올라온 자료 + 7일 안에 신청이 끝나는 자료. 둘 다 적으면 광고·색인을 거둔다.
+ * 이번 주 새 공고·마감 임박 — 올 때마다 달라지는 페이지 (재방문 이유).
+ * 최근 7일 새로 올라온 공고 + 7일 안에 신청이 끝나는 공고. 둘 다 적으면 광고·색인을 거둔다.
  */
 import { Breadcrumbs, BreadcrumbItem } from "@astryxdesign/core/Breadcrumbs";
 import type { Metadata } from "next";
@@ -46,7 +46,7 @@ export default async function LatestPage() {
       <div className="mb-4">
         <Breadcrumbs label="경로" separator="›" variant="supporting">
         <BreadcrumbItem href="/">홈</BreadcrumbItem>
-<BreadcrumbItem isCurrent>새로 올라온 자료</BreadcrumbItem>
+<BreadcrumbItem isCurrent>새로 올라온 공고</BreadcrumbItem>
       </Breadcrumbs>
       </div>
 
@@ -80,7 +80,7 @@ export default async function LatestPage() {
           </div>
         ) : (
           <Card elevation="low" padding={6}>
-            <Text as="p" display="block" justify="center" color="secondary">7일 안에 신청이 끝나는 자료가 없어요.</Text>
+            <Text as="p" display="block" justify="center" color="secondary">7일 안에 신청이 끝나는 공고가 없어요.</Text>
           </Card>
         )}
       </section>
@@ -98,15 +98,15 @@ export default async function LatestPage() {
           )}
         </Heading>
         <Text as="p" display="block" color="secondary" className="mb-3">
-          <strong className="text-[var(--accent)]">새 자료</strong>는 최근 7일 안에 게시된 글,{" "}
-          <strong>새로 정리</strong>는 원문은 전부터 있었지만 이번 주에 내용을 정리해 올린 자료예요.
+          <strong className="text-[var(--accent)]">새 공고</strong>는 최근 7일 안에 게시된 글,{" "}
+          <strong>새로 정리</strong>는 원문은 전부터 있었지만 이번 주에 내용을 정리해 올린 공고예요.
         </Text>
         {fresh.length ? (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {fresh.map((p) => (
               <div key={p.id} className="relative">
                 <span className="absolute -top-2 right-3 z-10">
-                  <Badge variant={p.kind === "new" ? "info" : "neutral"} label={p.kind === "new" ? "새 자료" : "새로 정리"} />
+                  <Badge variant={p.kind === "new" ? "info" : "neutral"} label={p.kind === "new" ? "새 공고" : "새로 정리"} />
                 </span>
                 <ProgramCard data={p} />
               </div>
@@ -115,7 +115,7 @@ export default async function LatestPage() {
         ) : (
           <Card elevation="low" padding={6}>
             <Text as="p" display="block" justify="center" color="secondary">
-              이번 주에 새로 올라온 자료가 아직 없어요. <Link href="/" className="underline">전체 자료 보기</Link>
+              이번 주에 새로 올라온 공고가 아직 없어요. <Link href="/" className="underline">전체 공고 보기</Link>
             </Text>
           </Card>
         )}
