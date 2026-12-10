@@ -30,7 +30,11 @@ export default function AudienceFilter({ counts }: { counts: Record<string, numb
   }
 
   return (
-    <nav aria-label="대상 계층으로 거르기" className="flex flex-wrap items-center gap-1.5">
+    // 휴대폰에서는 한 줄 가로 스크롤 — 칩이 7~8개라 그냥 두면 두세 줄을 차지해 첫 카드가 화면 아래로 밀린다(2026-12-10)
+    <nav
+      aria-label="대상 계층으로 거르기"
+      className="-mx-4 flex items-center gap-1.5 overflow-x-auto px-4 pb-1 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0"
+    >
       <span className="mr-0.5 text-[12px] font-bold text-[var(--text-subtle)]">대상</span>
       <button type="button" className="chip" aria-pressed={active === null} onClick={() => apply(null)}>
         전체
