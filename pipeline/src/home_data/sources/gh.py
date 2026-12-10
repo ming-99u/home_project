@@ -127,6 +127,7 @@ class GhSource:
             supply=_supply(body),
             schedule=_schedule(body),
             contact=_contact(body),
+            referer=entry.url,
         )
 
     # ── 표준 모델로 ─────────────────────────────────────────
@@ -253,7 +254,7 @@ def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = No
             continue
         program = source.to_program(entry, detail)
         if with_text:
-            text, meta = extract_attachments(detail.attachments, timeout=timeout)
+            text, meta = extract_attachments(detail.attachments, timeout=timeout, referer=detail.referer or None)
             program.attachment_text = text
             program.attachment_meta = meta
             if text:

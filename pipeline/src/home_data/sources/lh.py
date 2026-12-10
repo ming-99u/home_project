@@ -31,7 +31,6 @@ from .base import (
     Attachment,
     Detail,
     ListEntry,
-    clean_lines,
     extract_attachments,
     fill_amount,
     is_attachment_name,
@@ -161,6 +160,7 @@ class LhSource:
             schedule=schedule,
             contact=contact,
             extra={"type_label": _field(body, "유형")},
+            referer=entry.url,
         )
 
     def _files(self, entry: ListEntry) -> list[Attachment]:
@@ -196,7 +196,7 @@ class LhSource:
     # ── 표준 모델로 ─────────────────────────────────────────
     def to_program(self, entry: ListEntry, detail: Detail) -> NormalizedProgram:
         text = detail.body_text + "\n" + _collect_text(detail)
-        region, district = normalize.normalize_region(entry.region_raw)
+        region, district = _region(entry, detail)
         category = normalize.classify(entry.title, text, default=entry.category_raw)
         start, end = normalize.parse_period(text)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
@@ -207,6 +207,10 @@ class LhSource:
         deposit, rent = normalize.rent_money(text)
         contact = detail.contact or "LH콜센터 1600-1004"
         programs_text = _target_text(text)
+        amount = fill_amount(deposit, rent)
+        summary = _summary(text, entry.title) or normalize.card_summary(
+            amount=amount, target=programs_text, end=end or deadline
+        )
         return NormalizedProgram(
             source=self.code,
             source_id=entry.source_id,
@@ -221,9 +225,10 @@ class LhSource:
             complex_name=detail.supply.get("단지", "") or _complex_name(entry.title),
             contact=contact,
             target=programs_text,
-            amount=fill_amount(deposit, rent),
-            summary=_summary(text, entry.title),
-            apply_method="LH청약플러스 온라인 접수(또는 모바일 앱)",
+            amount=amount,
+            summary=summary,
+            # 공고문(첨부)까지 본 값은 pipeline._refresh_money 가 한 번 더 맞춘다
+            apply_method=apply_method(detail.body_text),
             apply_start=start,
             apply_end=end or deadline,
             deadline=deadline,
@@ -320,6 +325,103 @@ def _schedule(text: str) -> dict[str, str]:
     return out
 
 
+_PREFIX = re.compile(r"^\s*[\[\(（【]\s*([^\]\)）】]{1,20}?)\s*[\]\)）】]")
+_TONGHAP_PLACE = re.compile(re.escape(normalize.TONGHAP_ALIAS) + r"\s*([가-힣]{1,6}?(?:시|군|구))?")
+
+
+def _region(entry: ListEntry, detail: Detail) -> tuple[str, str]:
+    """지역 — 목록의 지역 칸이 '전국'인데 제목에 지역본부가 붙은 공고를 살린다 (2026-12-10).
+
+    LH 목록은 `[광주전남지역본부] 고령자 매입임대주택 …` 같은 글의 지역 칸을 **전국**으로 준다.
+    그래서 지역 필터에서 `광주`로 찾으면 빠졌다. 제목 앞머리의 지역명을 보고,
+    두 지역이 붙은 이름(`광주전남`)은 공고문·첨부의 사업 대상 지역으로 가른다 — 모르면 전국 유지.
+    """
+    sido, district = normalize.normalize_region(entry.region_raw)
+    if sido != "전국":
+        return sido, district
+    found = _region_from_prefix(entry.title, _region_evidence(detail))
+    if found:
+        return found, ""
+    return sido, district
+
+
+def _region_evidence(detail: Detail) -> str:
+    """지역을 가릴 때 보는 글 — 상세 본문 전체와 첨부 파일 이름.
+
+    파일 이름에 `전남광주통합특별시광산구` 처럼 시군구가 붙어 오는 일이 많다(1127 고령자 매입임대).
+    """
+    names = " ".join(f" {a.name}" for a in getattr(detail, "attachments", []) or [])
+    return f"{detail.body_text}{names}"
+
+
+def _region_from_prefix(title: str, evidence: str) -> str | None:
+    match = _PREFIX.match(title or "")
+    if not match:
+        return None
+    inside = match.group(1)
+    named = [short for short, aliases in normalize.SIDO_ALIASES.items() if any(a in inside for a in aliases)]
+    named = list(dict.fromkeys(named))
+    if len(named) == 1:
+        return named[0]
+    if len(named) > 1:
+        sidos = _sidos_in_text(evidence, named)
+        if len(sidos) == 1:
+            return next(iter(sidos))
+    return None
+
+
+def _sidos_in_text(text: str, candidates: list[str]) -> set[str]:
+    found: set[str] = set()
+    # `전남광주통합특별시광산구` 처럼 시군구가 붙은 표기는 시군구로 소속을 가른다
+    for match in _TONGHAP_PLACE.finditer(text or ""):
+        sido, _ = normalize.normalize_region(match.group(0))
+        if sido in candidates:
+            found.add(sido)
+    # `광주광역시 북구 …` 처럼 시도 전체 이름이 있으면 그것도 근거다(짧은 이름만 있는 경우는 빼고)
+    for name in candidates:
+        for alias in normalize.SIDO_ALIASES.get(name, ()):
+            if len(alias) >= 3 and alias in (text or ""):
+                found.add(name)
+                break
+    return found
+
+
+DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"
+# 현장 접수만 하는 공고의 접수장소 — 공공임대 현장 접수는 이 세 곳에서 받는다
+_ONSITE_PLACES = ("행정복지센터", "주민센터", "주민자치센터", "관리사무소", "주거행복지원센터")
+
+
+def apply_method(text: str) -> str:
+    """신청 방법 — 본문·공고문에 접수처가 있으면 그 값을 먼저 본다 (2026-12-10).
+
+    모든 LH 글에 `LH청약플러스 온라인 접수`를 붙였더니, 현장 접수만 받는 공고(충주연수2·김제하동)에도
+    온라인 접수라고 적혔다. '현장접수만'·현장 접수장소가 확인되면 그쪽을 쓴다.
+    """
+    body = normalize.clean(text)
+    if not body:
+        return DEFAULT_APPLY_METHOD
+    place = _onsite_place(body)
+    # "현장신청만 가능한 경우에는 …" 는 LH 상세페이지 템플릿 문장이다 — 사실이 아니므로 빼고 본다.
+    # 공고 고유의 '현장접수만'·'현장방문 접수'만 신호로 쓴다(2026-12-10 충주연수2·김제하동).
+    only_on_site = re.search(r"현장\s*접수\s*만|방문\s*접수\s*만|현장\s*방문\s*접수", body)
+    if only_on_site:
+        return f"현장 접수 — {place}" if place else "현장 접수"
+    if place and any(word in place for word in _ONSITE_PLACES):
+        return f"현장 접수 — {place}"
+    return DEFAULT_APPLY_METHOD
+
+
+def _onsite_place(text: str) -> str:
+    match = re.search(r"(?:현장\s*방문\s*)?접수\s*장소\s*[:：]\s*([^\n]{2,80})", text)
+    if not match:
+        return ""
+    value = normalize.clean(match.group(1))
+    # 값 뒤에 다음 항목(당첨자발표·전화번호…)이 이어 붙는다 — 주소/기관 이름까지만 쓴다
+    value = re.split(r"\s+-\s+|\s+/\s+|당첨자|전화번호|운영기간|접수기간|모집공고일|☎|\(", value)[0].strip()
+    return value[:40]
+
+
+
 def _contact(text: str) -> str:
     match = re.search(r"전화번호\s*[:：]\s*([0-9\-]{8,15})", text)
     if match:
@@ -335,7 +437,7 @@ def _body_slice(text: str) -> str:
     if start < 0:
         return text[:6000]
     piece = text[start: end if end > start else start + 6000]
-    return normalize.clean(piece)[:8000]
+    return normalize.clean_lines_text(piece, limit=8000)
 
 
 def _target_text(text: str) -> str:
@@ -357,12 +459,13 @@ def _complex_name(title: str) -> str:
 
 
 def _summary(text: str, title: str) -> str:
-    for line in clean_lines(text):
-        if normalize.looks_like_script(line):
-            continue
-        if 20 <= len(line) <= 160 and any(word in line for word in ("모집", "공급", "신청", "입주")):
-            return line
-    return title
+    """카드 요약 초안 — LH 상세 본문은 표·화면 안내문이라 그대로 쓰면 요약이 되지 않는다.
+
+    `주택형 안내 : …대한 정보를 제공합니다`, `다운로드 버튼을 클릭하여…` 같은 문장이 요약으로 나갔다
+    (2026-12-10). LH 는 공고문(첨부)에 사람이 읽을 문장이 있으므로, 요약은 비워 두고
+    pipeline._refresh_money 가 첨부 첫 문장이나 금액·대상·마감으로 채우게 한다.
+    """
+    return ""
 
 
 def _collect_text(detail: Detail) -> str:
@@ -377,7 +480,7 @@ def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = No
         detail = source.detail(entry)
         program = source.to_program(entry, detail)
         if with_text:
-            text, meta = extract_attachments(detail.attachments, timeout=timeout)
+            text, meta = extract_attachments(detail.attachments, timeout=timeout, referer=detail.referer or None)
             program.attachment_text = text
             program.attachment_meta = meta
             if text:

@@ -296,6 +296,7 @@ def collect(
                 log(f"[{code}] 이미 마감된 공고 {len(entries) - len(alive)}건 — 목록에서 걸렀습니다")
             entries = alive
         picked = entries[: limit or len(entries)]
+        batch: list[tuple[NormalizedProgram, dict[str, Any]]] = []
         if log:
             log(f"[{code}] 목록 {len(entries)}건 (수집 {len(picked)}건)")
         for entry in picked:
@@ -322,7 +323,9 @@ def collect(
             if with_text and detail.attachments:
                 from .sources.base import read_attachments
 
-                full_text, meta, rule_text = read_attachments(detail.attachments, timeout=timeout)
+                full_text, meta, rule_text = read_attachments(
+                    detail.attachments, timeout=timeout, referer=detail.referer or None
+                )
                 # 규칙 초안·금액은 전문 저장 전과 같은 분량만 읽는다(초안 값이 달라지지 않게) — 전문은 AI 가 읽는다
                 program.attachment_text = rule_text
                 program.attachment_meta = meta
@@ -335,6 +338,10 @@ def collect(
             _fill_numbers_from_guide(program, refined)
             # 저장은 전문 — attachment_hash 도 전문으로 계산된다
             program.attachment_text = full_text
+            batch.append((program, refined))
+        # 같은 제목 공고 둘 이상 → 게시일 병기 — 표시가 없으면 같은 글이 두 장으로 보인다(2026-12-10)
+        _label_rounds([program for program, _ in batch])
+        for program, refined in batch:
             rows.append(program_to_row(program, refined=refined))
         source_reports[code] = {"ok": True, "count": len(rows) - before}
     if report is not None:
@@ -342,6 +349,28 @@ def collect(
         report["skipped"] = skipped
     rows.sort(key=lambda row: (str(row.get("posted_at") or ""), str(row.get("name") or "")), reverse=True)
     return rows
+
+
+def _label_rounds(programs: list[NormalizedProgram]) -> None:
+    """같은 제목의 공고가 같은 배치에 둘 이상이면 제목 뒤에 (1차)/(2차)를 붙인다.
+
+    2026-12-10 옥류서원: SH 가 같은 모집을 다시 올리면서 제목이 같은 글 두 장이 되었고,
+    목록에서는 어느 것이 지금 접수하는 공고인지 알 수 없었다. 회차 표기가 공고문에 없으면
+    **게시일 순서**로 번호를 붙인다(사실과 다른 회차를 지어내지 않는다 — 날짜가 같으면 붙이지 않는다).
+    """
+    groups: dict[str, list[NormalizedProgram]] = {}
+    for program in programs:
+        base = re.sub(r"\s+", "", normalize.amendment_base_name(program.name))
+        groups.setdefault(f"{program.source}|{base}", []).append(program)
+    for items in groups.values():
+        if len(items) < 2:
+            continue
+        posted = {item.posted_at for item in items}
+        if len(posted) < 2:
+            continue
+        items.sort(key=lambda item: (item.posted_at or "", item.source_id))
+        for index, item in enumerate(items, start=1):
+            item.name = f"{item.name} ({index}차)"
 
 
 def _refresh_money(program: NormalizedProgram) -> None:
@@ -355,6 +384,11 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.rent_min, program.rent_max = rent
     if deposit[0] or rent[0]:
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
+    # LH 신청 방법 — 공고문에 '현장접수만'·현장 접수장소가 적혀 있으면 그것을 먼저 쓴다 (2026-12-10)
+    if program.source == "lh":
+        from .sources import lh as lh_source
+
+        program.apply_method = lh_source.apply_method(program.attachment_text) or program.apply_method
     def same_text(a: str, b: str) -> bool:
         return normalize.clean(a).replace(" ", "") == normalize.clean(b).replace(" ", "")
 
@@ -368,7 +402,12 @@ def _refresh_money(program: NormalizedProgram) -> None:
         if found:
             program.target = ", ".join(dict.fromkeys(found))
 
-    if same_text(program.summary, program.name):
+    # 요약을 다시 만드는 때: 제목 그대로 · 비었음 · 면책/서비스 안내문만 있음 (2026-12-10)
+    if (
+        not program.summary
+        or same_text(program.summary, program.name)
+        or normalize.is_boilerplate_summary(program.summary)
+    ):
         body = "\n".join(
             line for line in program.attachment_text.splitlines() if not line.strip().startswith("[")
         )
@@ -380,11 +419,16 @@ def _refresh_money(program: NormalizedProgram) -> None:
             return len(text) >= 25 and text.endswith(("다.", "요.", "음.", "함.", "습니다.", "입니다."))
 
         pick = next(
-            (s for s in sentences if not same_text(s, program.name) and sentence_like(s)),
+            (s for s in sentences if not same_text(s, program.name) and sentence_like(s) and not normalize.is_boilerplate_summary(s)),
             "",
         )
         # 요약으로 쓸 만한 문장이 없으면 제목을 그대로 두지 않고 비운다 — 카드에서 제목이 두 번 보이지 않게
-        program.summary = pick[:180] if pick else ""
+        # (면책·서비스 안내문만 있는 글은 금액·대상·마감으로 요약을 만든다, 2026-12-10)
+        program.summary = (
+            pick[:180]
+            if pick
+            else normalize.card_summary(amount=program.amount, target=program.target, end=program.apply_end)
+        )
 
 
 # ── 원문 다시 채우기 ────────────────────────────────────────
