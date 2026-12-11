@@ -33,6 +33,7 @@ import AdGate from "@/components/AdGate";
 import TrustBox from "@/components/TrustBox";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { findProgramForDetail, isExpired, listSitemapPrograms, listOpenProgramsByCategory } from "@/lib/db";
+import { kstDate } from "@/lib/deadline";
 import { resolveDetailBlocks } from "@/lib/detail-blocks";
 import { pickForm } from "@/lib/form-download";
 import {
@@ -115,7 +116,9 @@ export default async function FormDownloadPage({ params }: { params: Promise<{ s
   const source = sourceLabel(program.source);
   const agency = agencyLabel(program.provider_name, program.managing_agency);
   const contact = program.contact ? contactText(program.contact) : undefined;
-  const checkedAt = (program.collected_at ?? program.source_updated_at ?? "").slice(0, 10);
+  // 확인일 — 상세 페이지와 같은 기준(2차 가공 refined_at → 수집 collected_at)을 한국 날짜로.
+  // collected_at 만 앞 10자를 쓰면 ① 다시 가공만 한 글은 날짜가 멈추고 ② UTC 라 06:30 KST 수집분이 전날로 보인다(2026-12-11).
+  const checkedAt = kstDate(program.refined_at ?? program.collected_at ?? program.source_updated_at) ?? "";
   const expired = isExpired(program.status);
   // 함정·서류는 상세 페이지와 같은 규칙으로 채운다 — guide 가 비어 있어도 원문(체크리스트·요약)에서 뽑은 값이 있으면 쓴다
   const detail = resolveDetailBlocks(program, guide);

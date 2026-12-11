@@ -713,7 +713,8 @@ def apply_rows(
     """스냅샷을 DB 에 반영한다.
 
     규칙 경로는 글을 공개로 올리지 못한다 — 새 글은 status='pending'(비공개)으로 들어가고,
-    AI 가 쓴 해설(guide.refined_by == "ai")은 규칙 해설로 덮어쓰지 않는다(kept_ai). 공개는 ai_refine.apply 가 한다.
+    AI 가 쓴 해설(guide.refined_by == "ai")·함정·서류·요약은 규칙 값으로 덮어쓰지 않는다(kept_ai).
+    공개는 ai_refine.apply 가 한다.
 
     max_new     : 오늘(KST) 만든 글 중 이미 공개된 글이 이만큼이면 새 글을 더 넣지 않는다(기본 30, 0 이면 제한 없음).
                   새 글은 pending 으로 들어가므로, AI 가 그날 공개한 글 수가 상한에 닿았을 때만 걸린다.
@@ -742,6 +743,12 @@ def apply_rows(
             continue
         state = states.get(str(row.get("id") or ""))
         payload = upsert_payload(row)
+        keep_ai = is_ai(state)
+        if keep_ai and str((state or {}).get("summary") or "").strip():
+            # AI 가 쓴 요약도 규칙 요약으로 덮지 않는다 — 목록 카드가 공고문 머리말
+            # ("(기준일) 모집공고일은 …", "자세한 활용 방법은 …")로 바뀌어 있었다(2026-12-11 /open 35건 중 14건).
+            # 요약은 upsert payload 로 들어가므로 upsert 전에 뺀다. 저장된 요약이 비었으면 규칙 값으로 채운다.
+            payload.pop("summary", None)
         status = upsert_status(row, state)
         if status is None:
             payload.pop("status", None)
@@ -765,7 +772,7 @@ def apply_rows(
             # 해시가 그대로여 'unchanged' 로 빠진 글도 마감일·마감 상태는 맞춘다(옥류서원 사례)
             _reconcile_open_state(db, row, state or {}, counts)
         refined = refined_payload(row)
-        if is_ai(state):
+        if keep_ai:
             # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.
             # 원문이 바뀌었으면 AI 대기열(ai_refine.queue)에 changed 로 다시 오른다.
             for key in ("guide", "pitfalls", "checklist_docs"):

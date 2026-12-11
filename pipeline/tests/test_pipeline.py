@@ -526,6 +526,42 @@ class AmendmentSupersedeTests(unittest.TestCase):
         groups = pipeline.amendment_groups(rows)
         self.assertEqual(len(groups), 3)
 
+    def test_round_suffix_does_not_split_amendment(self):
+        """제목 끝 게시일 병기(`(12.07/12.10 공고)`)가 붙은 원·정정 글이 한 묶음이 된다 (2026-12-11 부천 행복주택)."""
+        from home_data import pipeline
+
+        calls: list[list[str]] = []
+
+        class FakeDb:
+            def supersede_program(self, ids, by_slug, by_name):
+                calls.append(ids)
+                return len(ids)
+
+        rows = [
+            {
+                "id": "lh:2015122300021172",
+                "slug": "lh-2015122300021172",
+                "name": "20261207_부천시 행복주택 예비입주자 모집공고 (12.07 공고)",
+                "source": "lh",
+                "region": "경기",
+                "district": "부천시",
+                "complex_name": "부천시 행복주택",
+                "posted_at": "2026-12-07",
+            },
+            {
+                "id": "lh:2015122300021191",
+                "slug": "lh-2015122300021191",
+                "name": "[정정공고]20261207_부천시 행복주택 예비입주자 모집공고 (12.10 공고)",
+                "source": "lh",
+                "region": "경기",
+                "district": "부천시",
+                "complex_name": "부천시 행복주택",
+                "posted_at": "2026-12-10",
+            },
+        ]
+        self.assertEqual(pipeline.supersede_amendments(rows, FakeDb()), ["lh:2015122300021172"])
+        self.assertEqual(calls, [["lh:2015122300021172"]])
+
     def test_rent_numbers_fill_empty_money(self):
         """DB 금액 칸이 비어도 해설의 guide.rent 값으로 채운다 (2026-12-06 `lh:…1166`)."""
         from home_data import pipeline

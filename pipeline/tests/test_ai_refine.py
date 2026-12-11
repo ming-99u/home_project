@@ -80,6 +80,7 @@ class FakeDb:
                 "deadline": row.get("deadline"),
                 "attachment_meta": row.get("attachment_meta"),
                 "content_hash": row.get("content_hash"),
+                "summary": row.get("summary"),
                 "attachment_hash": row.get("attachment_hash"),
                 "refined_by": (row.get("guide") or {}).get("refined_by"),
                 "ai_content_hash": (row.get("guide") or {}).get("content_hash"),
@@ -490,6 +491,25 @@ class RulePathTest(unittest.TestCase):
         # 해설은 건드리지 않고 확인 시각(refined_at)만 찍는다 — 화면의 '최근 공고 확인일'이 멈추지 않게
         self.assertEqual(len(db.applied), 1)
         self.assertFalse({"guide", "pitfalls", "checklist_docs"} & set(db.applied[0]))
+
+    def test_ai_summary_is_not_overwritten(self):
+        # 2026-12-11: /open 카드 35건 중 14건 요약이 공고문 머리말("(기준일) 모집공고일은 …")로 바뀌었다.
+        # AI 가 쓴 요약은 upsert payload 에서 빼 규칙 요약이 덮지 않게 한다.
+        ai_guide = {"quick": {"who": "청년"}, "refined_by": "ai", "content_hash": "h1", "attachment_hash": "a1"}
+        db = FakeDb([{**_row("s:1", status="published", guide=ai_guide), "summary": "서울 종로 옥인동 코리빙하우스가 첫 입주자 2세대를 받습니다."}])
+        row = self._rule_row("s:1")
+        row["summary"] = "(기준일) 모집공고일은 2026.11.26이며, 이는 입주자격 판단 기준일이 됩니다."
+        pipeline.apply_rows([row], db)
+        self.assertNotIn("summary", db.upserts[0], "AI 가 쓴 요약을 규칙 요약으로 보내지 않는다")
+
+    def test_empty_summary_is_still_filled(self):
+        # AI 해설만 있고 저장된 요약이 비었으면 규칙 요약으로라도 채운다 — 카드가 빈 채로 남지 않게
+        ai_guide = {"quick": {"who": "청년"}, "refined_by": "ai", "content_hash": "h1", "attachment_hash": "a1"}
+        db = FakeDb([{**_row("s:1", status="published", guide=ai_guide), "summary": ""}])
+        row = self._rule_row("s:1")
+        row["summary"] = "보증금 1,000만원 · 월 15만원 · 청년 대상 · 12월 23일까지 접수"
+        pipeline.apply_rows([row], db)
+        self.assertEqual(db.upserts[0]["summary"], row["summary"])
 
     def test_public_row_stays_public_and_gets_rule_guide(self):
         # AI 도입 전에 공개된 글은 내리지 않는다 — 규칙 해설을 계속 갱신하고 upgrade 대기열에 오른다

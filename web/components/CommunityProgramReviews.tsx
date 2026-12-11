@@ -37,9 +37,15 @@ interface Props {
    * 없으면 글을 받아 오는 동안 자리만 잡아 둔다(빈 목록 문구가 깜박이지 않게).
    */
   initial?: PostList;
+  /**
+   * 이 글에 함께 실린 경험 글 수(해설 후기·현장 후기 카드) —
+   * 있으면 빈 칸 문구를 "회원 후기는 아직 없어요"로 구분한다. 웹 후기 2건이 본문에 실려 있는데
+   * "아직 회원이 남긴 후기가 없어요"가 함께 떠서 후기가 없는 줄 알고 나가던 모순(2026-12-11).
+   */
+  otherReviews?: number;
 }
 
-export default function CommunityProgramReviews({ programId, programName, initial }: Props) {
+export default function CommunityProgramReviews({ programId, programName, initial, otherReviews = 0 }: Props) {
   const { status } = useSession();
   const pathname = usePathname();
   const [data, setData] = useState<PostList | null>(initial ?? null);
@@ -178,8 +184,12 @@ export default function CommunityProgramReviews({ programId, programName, initia
           <Card className="mt-4">
             <EmptyState
               isCompact
-              title="아직 등록된 후기가 없어요"
-              description="첫 후기를 남기면 다음 사람에게 가장 큰 도움이 돼요."
+              title={otherReviews > 0 ? "회원 후기는 아직 없어요" : "아직 등록된 후기가 없어요"}
+              description={
+                otherReviews > 0
+                  ? "이 글 아래에 공개 글을 읽고 정리한 후기가 있어요. 직접 겪은 점을 남기면 다음 사람에게 가장 큰 도움이 돼요."
+                  : "첫 후기를 남기면 다음 사람에게 가장 큰 도움이 돼요."
+              }
               actions={
                 loggedIn ? (
                   <Button label="첫 후기 남기기" variant="secondary" onClick={() => setWriting(true)} />
