@@ -36,6 +36,11 @@ assert.equal(
   "머리말 요약은 대상으로 바꾼다",
 );
 
+// 대괄호가 낀 머리말 — /open 카드에 남아 있던 실제 문장(2026-12-11 실측)
+const bracketHead = "세부적인 사항은 아래 [공고문 숙지사항] 및 [당첨 발표 및 계약안내] 내용을 참조하시기 바랍니다.";
+assert.equal(summary.isBoilerplateSummary(bracketHead), true, "아래 [공고문 처럼 대괄호가 끼어도 머리말이다");
+assert.equal(summary.cardSummary(bracketHead, "서울, 경기, 인천"), "서울, 경기, 인천");
+
 // ── 정정공고 합치기 ────────────────────────────────────────
 const records = [
   { id: "1", fields: { 사업명: "수원시지역 호매실21단지, 고등2단지 행복주택 입주자격완화", 시도: "경기", 단지: "호매실21" } },

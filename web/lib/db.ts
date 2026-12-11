@@ -674,14 +674,19 @@ export async function listOpenProgramsHub(limit = 150): Promise<OpenHubRecord[]>
   if (error) throw new Error(`home_programs 허브 조회 실패: ${error.message}`);
   const rows = (data ?? []) as unknown as (ProgramRow & { apply_end?: string | null })[];
   return withReviewCounts(
-    rows.map((row) => {
-      const end = deadlineEnd(row.apply_end, row.deadline);
-      return {
-        ...toProgramRecord(row),
-        applicationEnd: end ?? null,
-        dday: end ? daysUntil(end) : null,
-      };
-    })
+    // 정정공고가 같은 단지로 두 줄 뜨지 않게 한 장으로 합친다 — /latest·홈 목록과 같은 규칙.
+    // 2026-12-11: 이 함수만 합치기를 빠뜨려 /open 에만 부천 행복주택 원·정정 글(…1172·…1191)이
+    //   나란히 남았다. 화면마다 다르게 보이면 다음에도 같은 문제가 생기므로 여기서도 거친다.
+    collapseAmendments(
+      rows.map((row) => {
+        const end = deadlineEnd(row.apply_end, row.deadline);
+        return {
+          ...toProgramRecord(row),
+          applicationEnd: end ?? null,
+          dday: end ? daysUntil(end) : null,
+        };
+      })
+    )
   );
 }
 
