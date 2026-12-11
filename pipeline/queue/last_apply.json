@@ -1,34 +1,55 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-11T22:46:15+00:00",
+  "applied_at": "2026-12-11T22:50:16+00:00",
   "dry_run": false,
   "counts": {
-    "applied": 3,
-    "published": 3,
+    "applied": 4,
+    "published": 4,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
-    "skipped": 0,
+    "skipped": 4,
     "errors": 0
   },
   "applied": [
-    "lh:2015122300021154",
-    "lh:2015122300021192",
-    "lh:2015122300021186"
+    "lh:2015122300021150",
+    "lh:2015122300021176",
+    "lh:2015122300021201",
+    "sh:314746"
   ],
   "published": [
-    "lh:2015122300021154",
-    "lh:2015122300021192",
-    "lh:2015122300021186"
+    "lh:2015122300021150",
+    "lh:2015122300021176",
+    "lh:2015122300021201",
+    "sh:314746"
   ],
   "stale": [],
   "missing": [],
   "rejected": [],
-  "skipped": [],
+  "skipped": [
+    {
+      "id": "gh:928",
+      "reason": "원문을 읽을 수 없음 — 첨부가 배포용 HWP 문서라 본문이 160자 경고문만 추출됨"
+    },
+    {
+      "id": "gh:929",
+      "reason": "원문을 읽을 수 없음 — 첨부가 배포용 HWP 문서라 본문이 171자 경고문만 추출됨"
+    },
+    {
+      "id": "gh:930",
+      "reason": "원문을 읽을 수 없음 — 첨부가 배포용 HWP 문서라 본문이 163자 경고문만 추출됨"
+    },
+    {
+      "id": "gh:931",
+      "reason": "원문을 읽을 수 없음 — 첨부가 배포용 HWP 문서라 본문이 161자 경고문만 추출됨"
+    }
+  ],
   "errors": [],
-  "superseded": [],
+  "superseded": [
+    "lh:2015122300021161"
+  ],
   "indexnow": {
-    "submitted": 6,
+    "submitted": 8,
     "status": 200,
     "error": null
   }
