@@ -1,10 +1,10 @@
 {
   "schema": "home-data/refine-queue@2",
-  "generated_at": "2026-12-10T22:56:30+00:00",
+  "generated_at": "2026-12-11T11:02:19+00:00",
   "counts": {
     "exported": 4,
     "new": 6,
-    "changed": 33,
+    "changed": 32,
     "upgrade": 0,
     "source_pending": 0
   },
