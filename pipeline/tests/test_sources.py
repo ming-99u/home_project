@@ -260,5 +260,42 @@ class ResultNoticeFilterTest(unittest.TestCase):
         self.assertEqual([entry.source_id for entry in entries], ["2015122300021145"])
 
 
+class LhRegionTest(unittest.TestCase):
+    """지역 칸이 `전남광주통합특별시` 하나뿐일 때 — 상세 소재지로 가른다 (2026-12-11).
+
+    라이브: `영암남풍 고령자복지주택`(`lh:…1181`)이 `광주 영암군`으로 나갔다. 목록 지역 칸은
+    `전남광주통합특별시` 뿐이라 예전 코드는 모르는 시군구 → 광주로 굳혔고, 상세 소재지
+    (`전남광주통합특별시 영암군 …`)는 읽지 않았다.
+    """
+
+    @staticmethod
+    def entry(region_raw: str, title: str) -> lh.ListEntry:
+        return lh.ListEntry(source_id="1", title=title, region_raw=region_raw)
+
+    def test_tonghap_alone_uses_detail_address(self):
+        detail = lh.Detail(supply={"소재지": "전남광주통합특별시 영암군 영암읍 잠곡동길 81"})
+        self.assertEqual(
+            lh._region(self.entry("전남광주통합특별시", "영암남풍 고령자복지주택(영구임대) 예비입주자 모집"), detail),
+            ("전남", "영암군"),
+        )
+
+    def test_tonghap_gu_stays_gwangju(self):
+        detail = lh.Detail(supply={"소재지": "전남광주통합특별시 광산구 하남산단6번로 107"})
+        self.assertEqual(
+            lh._region(self.entry("전남광주통합특별시", "광산구 고령자 매입임대"), detail),
+            ("광주", "광산구"),
+        )
+
+    def test_tonghap_without_address_keeps_old_default(self):
+        self.assertEqual(
+            lh._region(self.entry("전남광주통합특별시", "고령자 매입임대"), lh.Detail()),
+            ("광주", ""),
+        )
+
+    def test_named_region_is_untouched(self):
+        detail = lh.Detail(supply={"소재지": "서울특별시 종로구 옥인동"})
+        self.assertEqual(lh._region(self.entry("서울특별시", "옥류서원"), detail), ("서울", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

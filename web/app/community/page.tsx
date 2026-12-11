@@ -64,7 +64,7 @@ export default async function CommunityPage() {
           </section>
         )}
 
-        <CommunityBoard initial={initial} />
+        <CommunityBoard initial={initial} hasOtherPosts={fieldTips.length > 0} />
       </div>
     </div>
   );

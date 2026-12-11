@@ -32,9 +32,22 @@ const AMEND_MARK = /\[\s*(?:정정|재공고|변경)\s*(?:공고)?\s*\]|\(\s*(?:
 /** test 용 — `g` 플래그가 있으면 lastIndex 가 남아 같은 문자열도 번갈아 false 가 된다 */
 const AMEND_TEST = /\[\s*(?:정정|재공고|변경)\s*(?:공고)?\s*\]|\(\s*(?:정정|재공고|변경)\s*\)|(?:정정|변경)\s*공고|재공고/;
 
-/** 이름에서 정정·재공고 표시를 뗀 기본 이름 */
+/**
+ * 제목 끝의 게시일 병기 — `… (12.07 공고)`.
+ *
+ * 2026-12-11: 원 공고와 정정 공고가 한 배치에 함께 들어오면 파이프라인이 구분하려고 제목 끝에
+ * 게시일을 붙인다(`pipeline._label_rounds`). 이 표시를 키에 남기면 같은 공고가 두 장으로 보인다
+ * (부천 행복주택 `lh-2015122300021172` / `…1191`). 파이프라인 normalize.ROUND_SUFFIX 와 같은 규칙.
+ */
+const ROUND_SUFFIX = /\s*[\(\[]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}\s*(?:공고|모집)\s*[\)\]]\s*$/;
+
+/** 이름에서 정정·재공고 표시와 끝의 게시일 병기를 뗀 기본 이름 */
 export function baseName(name: string): string {
-  return (name || "").replace(AMEND_MARK, " ").replace(/\s{2,}/g, " ").trim();
+  return (name || "")
+    .replace(AMEND_MARK, " ")
+    .replace(ROUND_SUFFIX, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
 }
 
 export function isAmendment(name: string): boolean {

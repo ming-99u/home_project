@@ -335,9 +335,19 @@ def _region(entry: ListEntry, detail: Detail) -> tuple[str, str]:
     LH 목록은 `[광주전남지역본부] 고령자 매입임대주택 …` 같은 글의 지역 칸을 **전국**으로 준다.
     그래서 지역 필터에서 `광주`로 찾으면 빠졌다. 제목 앞머리의 지역명을 보고,
     두 지역이 붙은 이름(`광주전남`)은 공고문·첨부의 사업 대상 지역으로 가른다 — 모르면 전국 유지.
+
+    2026-12-11: 지역 칸이 `전남광주통합특별시` 하나뿐이면(시군구 없음) 지금은 광주로 굳는다.
+    그런 글은 상세의 소재지로 가른다 — 영암남풍(`…1181`)이 `광주 영암군`으로 나갔다.
     """
     sido, district = normalize.normalize_region(entry.region_raw)
     if sido != "전국":
+        if district or normalize.clean(entry.region_raw) != normalize.TONGHAP_ALIAS:
+            return sido, district
+        place = normalize.normalize_region((detail.supply or {}).get("소재지", ""))
+        if place[0] not in ("", "전국"):
+            # 소재지 전체("영암군 영암읍 잠곡동길 81")가 아니라 시군구 이름만 남긴다
+            name = re.match(r"^([가-힣]{2,6}?(?:시|군|구))", normalize.clean(place[1]))
+            return place[0], name.group(1) if name else place[1]
         return sido, district
     found = _region_from_prefix(entry.title, _region_evidence(detail))
     if found:

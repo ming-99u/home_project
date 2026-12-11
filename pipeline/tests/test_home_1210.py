@@ -91,6 +91,17 @@ class SummaryBoilerplateTest(unittest.TestCase):
     def test_service_notice_is_boilerplate(self):
         self.assertTrue(normalize.is_boilerplate_summary("본 단지는 LH MyMy서비스 적용 단지입니다."))
 
+    def test_notice_headline_is_boilerplate(self):
+        # 2026-12-11: 카드 14건 요약이 공고문 머리말이었다 — 무슨 공고인지 알 수 없다
+        for head in (
+            "(기준일) 모집공고일은 2026.11.26(목)이며, 이는 입주자격 판단 기준일이 됩니다.",
+            "자세한 활용 방법은 공고문을 참고하시기 바랍니다.",
+            "세부적인 사항은 아래 공고문 숙지사항과 [예비입주자 발표 및 계약 안내]를 참조하시기 바랍니다.",
+        ):
+            self.assertTrue(normalize.is_boilerplate_summary(head), head)
+        # 실제 내용이 있는 요약은 그대로 둔다
+        self.assertFalse(normalize.is_boilerplate_summary("부천 옥길·상동 5개 단지에서 행복주택 예비입주자 420호를 모집합니다."))
+
     def test_summary_falls_back_to_facts(self):
         text = (
             "• 입주자 모집 공고내용과 관련하여 자세한 안내가 이루어질 수 있도록 상담을 실시하고 있으나, "

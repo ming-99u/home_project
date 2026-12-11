@@ -338,8 +338,10 @@ function rentalLd(post: PostData): Record<string, unknown> {
       priceCurrency: "KRW",
       ...(Number.isFinite(rentMin) && rentMin > 0 && { price: rentMin }),
       availability: post.마감 || post.정정대체 ? "https://schema.org/SoldOut" : open ? "https://schema.org/InStock" : "https://schema.org/SoldOut",
-      ...(post.신청시작일 && { availabilityStarts: post.신청시작일.slice(0, 10) }),
-      ...(post.신청마감일 && { availabilityEnds: post.신청마감일.slice(0, 10) }),
+      // 접수 시작·끝 — availabilityStarts/Ends 에 더해 Offer 의 표준 칸(validFrom·validThrough)도 적는다.
+      // 에이전트가 "언제부터 언제까지 접수"를 Offer 만 보고도 읽을 수 있게 (2026-12-11)
+      ...(post.신청시작일 && { availabilityStarts: post.신청시작일.slice(0, 10), validFrom: post.신청시작일.slice(0, 10) }),
+      ...(post.신청마감일 && { availabilityEnds: post.신청마감일.slice(0, 10), validThrough: post.신청마감일.slice(0, 10) }),
       // 신청은 각 공사 사이트에서 한다 — 이 링크는 조건을 담아 여는 계산기(지원금 아님)다
       ...(calc && { url: `${SITE_URL}${calc}` }),
     },
@@ -837,7 +839,11 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
             {/* 회원이 직접 남긴 후기·꿀팁 & 건의 — 공식 정보·해설을 읽은 자리에서 이어진다.
                 누구나 전문을 읽는다(2026-11-30). 쓰기만 로그인 회원. */}
             {post.id && (
-              <CommunityProgramReviews programId={post.id} programName={post.제목} />
+              <CommunityProgramReviews
+                programId={post.id}
+                programName={post.제목}
+                otherReviews={fieldTips.length + (post.해설?.reviews?.length ?? 0)}
+              />
             )}
 
             {/* 경험 정보 — 공식 사실·해설 바로 아래에 따로. '놓치기 쉬운 점'·FAQ 를 읽은 흐름에서 이어진다 */}

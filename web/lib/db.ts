@@ -347,7 +347,10 @@ export async function listPrograms(
  */
 const PROGRAM_DETAIL_COLUMNS =
   `${PROGRAM_LIST_COLUMNS},content_html,guide,created_at,source,managing_agency,extra,contact,benefit_type,` +
-  "collected_at,source_updated_at,apply_start,apply_end,registered_at,deleted_at," +
+  // refined_at — '정보 확인일'은 수집(collected_at)과 2차 가공(refined_at) 중 늦은 쪽이다.
+  //   이 칸을 빼 두어 화면이 collected_at 만 보았고, 내용이 그대로라 'unchanged' 로 빠진 글은
+  //   오늘 다시 훑어도 전날 날짜가 찍혔다(2026-12-11 lh:…1191·…0974).
+  "refined_at,collected_at,source_updated_at,apply_start,apply_end,registered_at,deleted_at," +
   "pitfalls,year_changes,self_check_items,checklist_docs," +
   "elig_age_min,elig_age_max,elig_income_max,elig_household_min,elig_household_max,elig_regions,elig_requires";
 

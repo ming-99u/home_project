@@ -25,11 +25,17 @@ import type { CommunityPost, PostList } from "@/lib/community-types";
 
 interface Props {
   initial: PostList;
+  /**
+   * 같은 화면 위쪽에 읽을 거리(현장 후기 카드 등)가 이미 있는지 —
+   * 있으면 빈 칸 문구를 "회원 글은 아직 없어요"로 구분한다. 게시판에 글이 없는데
+   * 바로 위에 팁 7건이 있어 "글이 없다"와 "있다"가 한 화면에 뜨던 모순(2026-12-11).
+   */
+  hasOtherPosts?: boolean;
 }
 
 const PAGE = 20;
 
-export default function CommunityBoard({ initial }: Props) {
+export default function CommunityBoard({ initial, hasOtherPosts = false }: Props) {
   const { status } = useSession();
   const pathname = usePathname();
   const [category, setCategory] = useState<WritableCategory | null>(null);
@@ -208,13 +214,17 @@ export default function CommunityBoard({ initial }: Props) {
               category === "suggestion"
                 ? "내가 남긴 건의·제보가 아직 없어요"
                 : category
-                  ? "이 분류에는 아직 글이 없어요"
-                  : "아직 등록된 글이 없어요"
+                  ? "이 분류에는 아직 회원 글이 없어요"
+                  : hasOtherPosts
+                    ? "회원 글은 아직 없어요"
+                    : "아직 등록된 글이 없어요"
             }
             description={
               category === "suggestion"
                 ? "문의·오류 제보를 남기면 여기에서 내 글로만 보이고, 관리자도 함께 확인해요."
-                : "첫 글을 남기면 다음 사람에게 가장 큰 도움이 돼요."
+                : hasOtherPosts && !category
+                  ? "위에 정리한 현장 후기는 공개 글을 읽고 다시 쓴 글이에요. 직접 겪은 점을 남기면 다음 사람에게 가장 큰 도움이 돼요."
+                  : "첫 글을 남기면 다음 사람에게 가장 큰 도움이 돼요."
             }
           />
         </Card>

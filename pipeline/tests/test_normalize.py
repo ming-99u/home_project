@@ -406,5 +406,50 @@ class MoneyUnitTests(unittest.TestCase):
         self.assertIsNone(rent[0], "전환 예시의 금액을 월임대료로 쓰지 않는다")
 
 
+class RoundSuffixKeyTest(unittest.TestCase):
+    """제목 끝에 붙은 게시일 병기(`(12.10 공고)`)는 같은 공고를 가르지 않는다 (2026-12-11).
+
+    라이브: `/post/lh-2015122300021172`(12.07 공고)와 `lh-2015122300021191`(12.10 정정공고)가
+    `/open`·계산기·사이트맵에 나란히 실렸다. `_label_rounds` 가 붙인 접미사가 묶음 키에 들어가
+    정정 승계(supersede_amendments)가 돌지 않았다.
+    """
+
+    ORIGINAL = "20261207_부천시 행복주택 예비입주자 모집공고 (12.07 공고)"
+    AMENDED = "[정정공고]20261207_부천시 행복주택 예비입주자 모집공고 (12.10 공고)"
+
+    def test_round_suffix_is_not_in_base_name(self):
+        self.assertEqual(normalize.amendment_base_name(self.ORIGINAL), "20261207_부천시 행복주택 예비입주자 모집공고")
+        self.assertEqual(normalize.amendment_base_name(self.AMENDED), "20261207_부천시 행복주택 예비입주자 모집공고")
+
+    def test_original_and_amendment_share_one_key(self):
+        base = normalize.amendment_key(self.ORIGINAL, "경기", "부천시", "부천 행복주택", "lh")
+        amend = normalize.amendment_key(self.AMENDED, "경기", "부천시", "부천 행복주택", "lh")
+        self.assertEqual(base, amend)
+
+    def test_other_parentheses_are_kept(self):
+        # 공고 이름 자체의 괄호(공고일·차수)는 건드리지 않는다 — 접미사는 '공고'로 끝나는 MM.DD 모양뿐
+        self.assertEqual(
+            normalize.amendment_base_name("대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)"),
+            "대전광역시 유성구 국민임대 예비입주자모집공고(2026.11.16)",
+        )
+        self.assertEqual(normalize.amendment_base_name("2026년 3차 매입임대 (12.05 공고)"), "2026년 3차 매입임대")
+        # 이름 중간의 괄호는 접미사가 아니다
+        self.assertEqual(normalize.amendment_base_name("(12.05 공고) 수원 호매실21"), "(12.05 공고) 수원 호매실21")
+
+
+class SocialHousingCategoryTest(unittest.TestCase):
+    """토지임대부·사회주택은 본문의 '국민임대'에 밀리지 않는다 (2026-12-11 옥류서원)."""
+
+    def test_social_housing_is_not_national_rental(self):
+        category = normalize.classify(
+            "[토지임대부 사회주택] 옥류서원 입주자 모집 공고문",
+            "SH 서울주택도시공사 국민임대 공급 안내 국민임대 신청 자격 국민임대 임대조건",
+        )
+        self.assertEqual(category, "장기전세·안심주택")
+
+    def test_national_rental_title_still_wins(self):
+        self.assertEqual(normalize.classify("대전 유성구 국민임대 예비입주자 모집", ""), "국민임대")
+
+
 if __name__ == "__main__":
     unittest.main()
