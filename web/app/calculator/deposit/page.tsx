@@ -1,6 +1,8 @@
 import { Metadata } from "next";
+import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
 import { SITE_URL } from "@/lib/site";
 import { loadCalcRule } from "@/lib/calc-config";
@@ -39,6 +41,23 @@ export default async function Page() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      {/* 주소(?deposit=…) 조건의 계산 결과를 엣지가 이 자리에 채운다 — 크롤러·에이전트가 기본값을
+          그 조건의 답으로 인용하지 않게(2026-12-12). 규칙 값도 여기 실어 두고 worker.ts 가 읽어 간다. */}
+      <script
+        type="application/json"
+        id="calc-rules-data"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify({ slug: "deposit", rules }) }}
+      />
+      <div className="mx-auto max-w-2xl px-4 pt-10">
+        <Button variant="ghost" size="sm" href="/calculator" label="← 계산기 목록" className="mb-4" />
+        <Heading level={1}>보증금 ↔ 월세 전환 계산기</Heading>
+        <Text as="p" color="secondary" className="mt-2">
+          공고문의 전환 이율을 넣으면, 보증금을 올렸을 때 월세가 얼마나 줄어드는지 바로 나옵니다.
+          (보증금 → 월세 {rules.defaultRateToMonthly}%, 월세 → 보증금 {rules.defaultRateToDeposit}% · {rules.asOf}
+          {checkedAt ? ` · 최근 공고 확인일 ${checkedAt}` : ""})
+        </Text>
+      </div>
+      <div id="calc-url-summary" className="mx-auto max-w-2xl px-4" />
       <DepositWithParams rules={rules} related={related} checkedAt={checkedAt} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">

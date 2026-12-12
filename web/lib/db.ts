@@ -16,6 +16,7 @@ import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./const
 import { daysUntil, deadlineEnd, isPastEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
 import { rentalLine } from "./rental-terms";
+import { MAX_PROGRAM_PAGE_SIZE } from "./program-page";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
 // VISIBLE_STATUS 에 없으므로 목록·검색·추천·비교·사이트맵에서 자동으로 빠진다.
@@ -257,13 +258,24 @@ export interface ListProgramsParams {
   pageSize?: number;
   /** 시작 행 인덱스(문자열). 응답의 offset을 그대로 되돌려주면 됩니다. */
   offset?: string | null;
+  /** 조건에 맞는 전체 건수(total)를 함께 셀지 — 공개 API 만 켠다(화면은 안 쓴다). 2026-12-12 */
+  withTotal?: boolean;
+}
+
+/** 조건에 맞는 공개 글 수 — 정정공고 합치기·마감 문구 재확인 전의 후보 수 */
+export interface ProgramPage {
+  records: ProgramRecord[];
+  /** 다음 장 시작 위치 — 더 없으면 없다 */
+  offset?: string;
+  /** 조건에 맞는 전체 건수 (withTotal 일 때만) */
+  total?: number;
+  /** 이번에 돌려준 최대 건수 */
+  limit?: number;
 }
 
 /** Airtable 응답과 동일한 { records, offset } 형태를 유지합니다. */
-export async function listPrograms(
-  params: ListProgramsParams
-): Promise<{ records: ProgramRecord[]; offset?: string }> {
-  const pageSize = Math.min(params.pageSize ?? 30, 100);
+export async function listPrograms(params: ListProgramsParams): Promise<ProgramPage> {
+  const pageSize = Math.max(1, Math.min(params.pageSize ?? 30, MAX_PROGRAM_PAGE_SIZE));
   const from = Math.max(parseInt(params.offset || "0", 10) || 0, 0);
 
   // 공통 조건 — 분야·검색어. (검색: 공백으로 나눈 낱말을 모두 만족(AND), 낱말 하나는 아래 필드 중 어디에 있어도 됨(OR).
@@ -281,6 +293,27 @@ export async function listPrograms(
       q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
     }
     return dropEnterpriseOnly(q);
+  };
+  // 같은 조건의 전체 건수 — 에이전트가 30건에서 멈추지 않게 API 가 함께 돌려준다(2026-12-12).
+  // 화면은 이 값을 쓰지 않으므로 withTotal 일 때만 센다(품질 쿼리 한 번이 더 드는 일).
+  // 지역을 고른 목록은 그 지역 + 전국 공통을 합쳐 한 장으로 넘기므로, 총계도 둘을 더한다.
+  const totalCount = async (): Promise<number> => {
+    const countFor = async (regionMode: "none" | "sido" | "common"): Promise<number> => {
+      let q = publicDb().from("home_programs").select("id", { count: "exact", head: true }).in("status", VISIBLE_STATUS);
+      q = q.or(`apply_end.gte.${today},apply_end.is.null`);
+      q = q.in("category", params.cat ? categoryDbValues(params.cat) : DB_CATEGORY_VALUES);
+      if (params.agency) q = q.eq("provider_name", params.agency);
+      for (const term of searchTerms(params.q)) {
+        q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
+      }
+      if (regionMode === "sido" && params.region) q = q.in("region", sidoAliases(params.region));
+      if (regionMode === "common") q = q.eq("region", "전국");
+      const { count, error } = await dropEnterpriseOnly(q);
+      if (error) throw new Error(`home_programs 건수 조회 실패: ${error.message}`);
+      return count ?? 0;
+    };
+    if (params.region && params.includeCommon) return (await countFor("sido")) + (await countFor("common"));
+    return countFor(params.region ? "sido" : "none");
   };
   // 정렬 — 기본은 마감임박순(2026-12-03 통일): 마감일 오름차순, 마감 없는(상시) 건은 뒤, 같은 날은 최신.
   //        최신순=등록일, 인기순=조회수(views, home_programs 에 있는 컬럼).
@@ -334,11 +367,17 @@ export async function listPrograms(
 
   // 날짜 이중 확인 — 상태값과 별개로, 마감 문구에만 지난 날짜가 있는 공고를 목록에서 뺀다(2026-12-07)
   const openPage = page.filter((row) => !isPastEnd(row.apply_end, row.deadline));
-  return {
+  const result: ProgramPage = {
     // 정정공고가 같은 단지로 두 줄 뜨지 않게 한 장으로 합친다 (lib/amendments.ts)
     records: await withReviewCounts(collapseAmendments(openPage.map(toProgramRecord))),
-    ...(hasNext ? { offset: String(from + pageSize) } : {}),
   };
+  if (hasNext) result.offset = String(from + pageSize);
+  // 총계는 API 만 — 에이전트가 30건에서 멈추지 않게(2026-12-12). 화면은 이 쿼리를 하지 않는다.
+  if (params.withTotal) {
+    result.total = await totalCount();
+    result.limit = pageSize;
+  }
+  return result;
 }
 
 /**

@@ -12,7 +12,7 @@
  *    유형별 소득 기준(%)·총자산·자동차 한도와, 가구원수별 도시근로자 월평균소득 표로
  *    "이 조건이면 어느 유형에 신청할 수 있는지"를 판정한다.
  */
-import rulesData from "@/data/calc-rules.json";
+import rulesData from "../data/calc-rules.json";
 
 export type ConversionMode = "toMonthly" | "toDeposit";
 

@@ -24,8 +24,13 @@ assert.match(body, /\.select\("collected_at"\)/, "refined_at 이 없을 때 coll
 // 3) UTC → 한국 날짜는 kstDate 하나로
 assert.match(body, /kstDate\(/, "시각은 kstDate 로 한국 날짜로 바꿔야 한다");
 
-// 4) 화면은 이 값을 그대로 받아 안내문에 적는다
+// 4) 화면은 이 값을 그대로 받아 안내문에 적는다 (2026-12-12: 제목·안내문은 서버 페이지로 옮겼다 —
+//    옮긴 이유는 계산기 주소 조건의 요약 문단이 제목 아래·계산기 위에 오게 하기 위해서다)
 const deposit = fs.readFileSync(path.join(web, "app/calculator/deposit/page.tsx"), "utf8");
 assert.match(deposit, /latestProgramCheckedAt\(\)/, "보증금 계산기가 최근 확인일을 읽어야 한다");
-const client = fs.readFileSync(path.join(web, "app/calculator/deposit/DepositClient.tsx"), "utf8");
-assert.match(client, /최근 공고 확인일 \$\{checkedAt\}/, "안내문에 '최근 공고 확인일'을 적어야 한다");
+const intro = [
+  deposit,
+  fs.readFileSync(path.join(web, "app/calculator/deposit/DepositClient.tsx"), "utf8"),
+  fs.readFileSync(path.join(web, "app/calculator/deposit/DepositWithParams.tsx"), "utf8"),
+].join("\n");
+assert.match(intro, /최근 공고 확인일 \$\{checkedAt\}/, "안내문에 '최근 공고 확인일'을 적어야 한다");

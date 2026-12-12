@@ -1,6 +1,8 @@
 import { Metadata } from "next";
+import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
+import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
 import { SITE_URL } from "@/lib/site";
 import { loadCalcRule } from "@/lib/calc-config";
@@ -38,6 +40,22 @@ export default async function Page() {
   return (
     <>
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }} />
+      {/* 주소(?household=…) 조건의 판정 결과를 엣지가 이 자리에 채운다 — 크롤러·에이전트가 기본값을
+          그 조건의 답으로 인용하지 않게(2026-12-12). 규칙 값도 여기 실어 두고 worker.ts 가 읽어 간다. */}
+      <script
+        type="application/json"
+        id="calc-rules-data"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify({ slug: "eligibility", rules }) }}
+      />
+      <div className="mx-auto max-w-2xl px-4 pt-10">
+        <Button variant="ghost" size="sm" href="/calculator" label="← 계산기 목록" className="mb-4" />
+        <Heading level={1}>소득·자산 자격 체크기</Heading>
+        <Text as="p" color="secondary" className="mt-2">
+          {rules.asOf} · 가구원수와 소득·자산·자동차를 넣으면 신청할 수 있는 공공임대 유형을 알려 드려요.
+          공고마다 세부 기준이 다르니 마지막에는 공고문으로 확인하세요.
+        </Text>
+      </div>
+      <div id="calc-url-summary" className="mx-auto max-w-2xl px-4" />
       <EligibilityWithParams rules={rules} related={related} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">

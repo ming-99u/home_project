@@ -81,6 +81,8 @@ export async function GET() {
     "",
     "## 공고",
     "",
+    `- 전체 공고 JSON: ${SITE_URL}/api/programs?limit=100&offset=0 — 응답의 \`total\` 이 조건에 맞는 전체 건수이고, \`offset\` 을 다음 값으로 넘기면 다음 장입니다. \`limit\`(또는 pageSize)은 최대 200 입니다.`,
+    "",
     ...programs.map((p) => {
       const where = p.region && p.region !== "전국" ? p.region : "전국";
       // 2026-12-05: 각 줄을 "유형 · 보증금 · 월세 · 접수기간" 으로 — 예전엔 공고문 첫 문장(상투 안내문)이 붙어

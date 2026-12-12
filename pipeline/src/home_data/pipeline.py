@@ -200,12 +200,16 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
     row = program.to_dict()
     row["status"] = "expired" if is_closed_notice(program.apply_end) else "published"
     row["slug"] = slug_for(program.source, program.source_id)
-    row["content_html"] = paragraphs_html(program.extra.get("body_text") or program.summary or "")
+    # 본문 첫머리의 상투 안내문("□ LH에서는 마이홈센터…")은 읽지 않는다 — 상세 도입부가 모든 공고에서
+    # 같은 말로 시작했다(2026-12-12 점검 lh:…1156·1157·1160). 문장 단위로 앞에서만 뗀다.
+    row["content_html"] = paragraphs_html(
+        normalize.strip_boilerplate_lead(program.extra.get("body_text") or "") or program.summary or ""
+    )
     # 첨부 원문 덤프(한 문단 800자↑·목차 점선·쪽 번호·파일명 머리)는 본문으로 올리지 않는다 — 요약으로 되돌린다
     if quality.body_problems(row["content_html"]):
         row["content_html"] = paragraphs_html(program.summary or "")
     # 해설·요약·대상에도 표 행 조각(`|`)이 남지 않게 (표시 가드, 2026-12-05)
-    row["summary"] = quality.clean_text(row.get("summary") or "")
+    row["summary"] = normalize.strip_boilerplate_lead(quality.clean_text(row.get("summary") or ""))
     row["target"] = quality.clean_text(row.get("target") or "")
     row["provider_name"] = program.provider
     row["managing_agency"] = program.agency
@@ -382,6 +386,9 @@ def _refresh_money(program: NormalizedProgram) -> None:
     from .sources.base import fill_amount
 
     deposit, rent = normalize.rent_money(program.attachment_text)
+    if not (deposit[0] or rent[0]):
+        # 공고문에 금액 표기가 없으면 요약에 적힌 값으로 빈 칸을 채운다 — 요약은 공고문을 읽고 쓴 문장이다
+        deposit, rent = normalize.summary_money(program.summary or "")
     if deposit[0]:
         program.deposit_min, program.deposit_max = deposit
     if rent[0]:

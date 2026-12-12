@@ -153,6 +153,19 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
         sentence = _sentence_with(text, "전환보증금")
     if sentence:
         out["conversion"] = sentence
+    # 공고문 표·문장에 "임대보증금" 표기가 없어도, 2차 가공 요약에 "보증금 5,500만원 · 월 62만원" 처럼
+    # 적혀 있으면 그 값을 임대조건으로 쓴다 — 같은 화면에서 요약은 금액을 말하는데 '임대조건'만
+    # '공고문 확인'으로 비던 문제(2026-12-12 sh-314746). 요약에 없으면 아무것도 만들지 않는다.
+    if not out.get("deposit") or not out.get("monthly"):
+        from .sources.base import krw_text
+
+        deposit, rent = normalize.summary_money(program.summary or program.target or "")
+        if not out.get("deposit") and deposit[0]:
+            lo, hi = deposit
+            out["deposit"] = krw_text(lo) if lo == hi else f"{krw_text(lo)} ~ {krw_text(hi)}"
+        if not out.get("monthly") and rent[0]:
+            lo, hi = rent
+            out["monthly"] = (krw_text(lo) if lo == hi else f"{krw_text(lo)} ~ {krw_text(hi)}") + " (월)"
     note = _sentence_with(text, "임대조건")
     if note:
         out["note"] = note
@@ -600,8 +613,10 @@ def apply_refined(program: NormalizedProgram, refined: dict[str, Any]) -> Normal
     # 원문 JS 조각이 요약으로 굳어 있으면 비운다 — 화면 카드·검색 설명에 코드가 실리지 않게
     if normalize.looks_like_script(program.summary):
         program.summary = ""
+    # 앞머리의 상투 안내문("□ LH에서는 마이홈센터…")만 떼고 뒤 문장은 살린다 (2026-12-12)
+    program.summary = normalize.strip_boilerplate_lead(program.summary)
     # 카드 요약이 상투 안내문(“19.9.27일 이후 …”)이면 대상·공고문 첫 유용한 문장으로 바꾼다 (2026-12-04)
-    if normalize.is_boilerplate_summary(program.summary):
+    if not program.summary or normalize.is_boilerplate_summary(program.summary):
         program.summary = (program.target or "").strip()[:140] or normalize.first_useful_sentence(program.attachment_text)
     if not program.target and guide.get("quick", {}).get("who"):
         program.target = guide["quick"]["who"]

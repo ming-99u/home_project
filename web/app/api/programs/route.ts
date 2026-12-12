@@ -1,16 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
 import { listPrograms } from "@/lib/db";
+import { programPageSize } from "@/lib/program-page";
 import { corsHeaders, guardOffsetTraversal } from "@/lib/api-guard";
 import { AGENCIES, normalizeSido } from "@/lib/regions";
 import { CATEGORIES } from "@/lib/constants";
 
+/**
+ * 공개 목록 API — `limit`(또는 pageSize)·`offset` 으로 나눠 읽는다.
+ *
+ * 2026-12-12: 예전에는 `pageSize` 만 받고 상한이 30건이라, `?limit=100` 으로 불러도 30건만 왔고
+ * 총계(total)도 없어 에이전트가 "전체 38건 중 30건"을 전부로 읽었다. 이제 `limit` 을 받아 최대 200건까지
+ * 돌려주고, 응답에 `total`·`limit`·`offset` 을 함께 넣는다.
+ */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const cat = searchParams.get("cat") || "전체";
   const q = searchParams.get("q") || "";
   const region = searchParams.get("region") || "";
   const sort = searchParams.get("sort") || "deadline";
-  const pageSize = Math.min(parseInt(searchParams.get("pageSize") || "30", 10) || 30, 100);
+  const requested = searchParams.get("limit") ?? searchParams.get("pageSize");
+  const pageSize = programPageSize(requested);
   const offset = searchParams.get("offset") || "";
   const agencyRaw = (searchParams.get("agency") || "").toUpperCase();
 
@@ -42,11 +51,15 @@ export async function GET(req: NextRequest) {
       sort,
       pageSize,
       offset,
+      withTotal: true,
     });
 
-    return NextResponse.json(data, {
-      headers: { ...corsHeaders(req), "Cache-Control": "s-maxage=300, stale-while-revalidate" },
-    });
+    return NextResponse.json(
+      { ...data, total: data.total ?? 0, limit: data.limit ?? pageSize, hasMore: Boolean(data.offset) },
+      {
+        headers: { ...corsHeaders(req), "Cache-Control": "s-maxage=300, stale-while-revalidate" },
+      }
+    );
   } catch (err) {
     console.error("[api/programs]", err);
     const message = err instanceof Error ? err.message : String(err);
