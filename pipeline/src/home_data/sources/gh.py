@@ -206,6 +206,9 @@ def _schedule(text: str) -> dict[str, str]:
     for pattern, key in patterns:
         match = re.search(pattern, text)
         if match:
+            # 다른 일정 라벨이 값으로 들어온 줄(`서류제출대상자 발표일 : …`)은 일정이 아니다 (2026-12-12)
+            if normalize.looks_like_schedule_label(match.group(1)):
+                continue
             # 날짜가 없는 값(표 머리글 다음 줄의 다른 라벨)은 일정이 아니다 (2026-12-07)
             value = normalize.schedule_value(match.group(1))
             if value:

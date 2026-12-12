@@ -359,6 +359,88 @@ class ScheduleValueTests(unittest.TestCase):
         self.assertFalse(normalize.plausible_year(9999))
 
 
+class ScheduleCellTests(unittest.TestCase):
+    """공급일정 표 한 칸 (2026-12-12 — lh:…1156 의 접수 기간이 서류제출대상자 발표일로 나갔다)."""
+
+    def test_empty_cell_does_not_take_next_label(self):
+        text = "공급일정\n접수기간 :\n서류제출대상자 발표일 : 2026.12.18\n서류접수기간 : 2026.12.21 ~ 2026.12.23"
+        self.assertEqual(normalize.schedule_cell(text, "접수기간", blocked_before=("서류",)), "")
+        self.assertEqual(normalize.schedule_cell(text, "서류제출대상자 발표일"), "2026.12.18")
+
+    def test_blocked_prefix_is_skipped(self):
+        text = "서류접수기간 : 2026.12.04 ~ 2026.12.09"
+        self.assertEqual(normalize.schedule_cell(text, "접수기간", blocked_before=("서류",)), "")
+        self.assertEqual(normalize.schedule_cell(text, "서류접수기간"), "2026.12.04 ~ 2026.12.09")
+
+    def test_same_line_value(self):
+        self.assertEqual(
+            normalize.schedule_cell("공급일정\n접수기간 : 2026.12.14 ~ 2026.12.16\n당첨자발표일 : 2027.04.14", "접수기간"),
+            "2026.12.14 ~ 2026.12.16",
+        )
+
+    def test_date_on_next_line(self):
+        self.assertEqual(
+            normalize.schedule_cell("공급일정\n접수기간 :\n2026.12.14 ~ 2026.12.16\n당첨자발표일 : 2027.04.14", "접수기간"),
+            "2026.12.14 ~ 2026.12.16",
+        )
+
+
+class RecruitPeriodTableTests(unittest.TestCase):
+    """공고문 모집일정 표에서 접수 구간 (2026-12-12 — 연도 없는 표라 parse_period 가 못 읽었다)."""
+
+    # lh:…1156 공고문(HWPX) 1. 공급개요 표 그대로
+    STRIP = (
+        "입주자 모집 공고 | ⇨ | 신청접수 (PC,모바일) | ⇨ | 서류심사 대상자 발표 | ⇨ | 서류제출 (온라인) | ⇨ | 자격검증 "
+        "| ⇨ | 예비입주자 순번 발표 | ⇨ | 계약체결 (순번 | ⇨ | 입주\n"
+        "12.3.(목) | 12.14(월) ~ 12.16(수) | 12.18(금) | 12.21(월) ~ 12.23(수) | 12.24(목) ~ 4.13(화) | 4.14(수) "
+        "| 별도 안내 | 계약일부터 60일 이내"
+    )
+
+    def test_two_row_strip(self):
+        self.assertEqual(
+            normalize.recruit_period_from_table(self.STRIP, reference="2026-12-16"),
+            ("2026-12-14", "2026-12-16"),
+        )
+
+    def test_single_row(self):
+        text = "공급단계 | 일정 | 내용\n청약신청 | 12.14(월) 10:00 ~ 12.16(수) 16:00 | • 인터넷 접수"
+        self.assertEqual(
+            normalize.recruit_period_from_table(text, reference="2026-12-16"),
+            ("2026-12-14", "2026-12-16"),
+        )
+
+    def test_year_in_cell(self):
+        text = "단지명 | 신청접수 | 비고\n하남풍산3 | 2026.12.15.(화) 10:00 ~16:00 | 1순위"
+        self.assertEqual(
+            normalize.recruit_period_from_table(text, reference="2026-12-16"),
+            ("2026-12-15", "2026-12-15"),
+        )
+
+    def test_year_rolls_over(self):
+        text = "공급단계 | 일정\n청약신청 | 1.5(월) ~ 1.9(금)"
+        self.assertEqual(
+            normalize.recruit_period_from_table(text, reference="2026-12-30"),
+            ("2027-01-05", "2027-01-09"),
+        )
+
+    def test_document_period_is_not_apply(self):
+        text = "구분 | 일정\n서류제출 | 12.21(월) ~ 12.23(수)"
+        self.assertEqual(normalize.recruit_period_from_table(text, reference="2026-12-16"), (None, None))
+
+    def test_no_table(self):
+        self.assertEqual(normalize.recruit_period_from_table("접수기간 : 2026.12.14 ~ 12.16", reference="2026-12-16"), (None, None))
+
+    def test_aligned_period(self):
+        # 표에서 다른 일정을 집어 온 접수 기간은 접수 시작·마감으로 고친다 (lh:…1156)
+        self.assertEqual(normalize.aligned_period("2026.12.18", "2026-12-14", "2026-12-16"), "2026.12.14 ~ 2026.12.16")
+        self.assertEqual(
+            normalize.aligned_period("2026. 12. 14.(월) 10:00 ~ 12. 16.(수) 16:00", "2026-12-14", "2026-12-16"),
+            "2026. 12. 14.(월) 10:00 ~ 12. 16.(수) 16:00",
+            "같은 날이면 공고문 표기를 그대로 둔다",
+        )
+        self.assertEqual(normalize.aligned_period("2026.12.18", None, "2026-12-16"), "2026.12.18", "한쪽이 없으면 그대로")
+
+
 class SanitizeTests(unittest.TestCase):
     """\x00·제어문자 제거 (2026-12-08) — DB insert 실패(errors 1)의 원인을 수집 단계에서 없앤다."""
 

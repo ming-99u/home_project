@@ -133,6 +133,48 @@ class GhDetailTest(unittest.TestCase):
         self.assertIn("selectFileDown.do", html)
 
 
+class LhScheduleCellTest(unittest.TestCase):
+    """공급일정 표 — 다른 일정 칸을 접수로 읽지 않는다 (2026-12-12 lh:…1156).
+
+    LH청약플러스는 접수기간 칸이 비어 있으면 다음 줄에 다른 일정이 붙는다.
+    라이브에서는 그 날짜(서류제출대상자 발표일 12.18)가 모집 일정 표의
+    `접수 기간 2026.12.18` 로 나가, 같은 화면의 `접수 마감 2026-12-16`·
+    한눈에 보기의 `접수 12.14~16` 과 어긋났다.
+    """
+
+    # [서울지역본부] 26년 4차 신혼·신생아 매입임대Ⅰ — 라이브 화면에서 그대로 떤 공급일정
+    EMPTY_APPLY = "공급일정\n접수기간 :\n서류제출대상자 발표일 : 2026.12.18\n서류접수기간 : 2026.12.21 ~ 2026.12.23\n당첨자발표일 : 2027.04.14\n임대기간"
+
+    def test_empty_apply_cell_is_not_next_line(self):
+        schedule = lh._schedule(self.EMPTY_APPLY)
+        self.assertNotIn("접수", schedule, "비어 있는 접수기간 칸에 서류제출대상자 발표일을 넣지 않는다")
+        self.assertEqual(schedule.get("서류제출대상자발표"), "2026.12.18")
+        self.assertEqual(schedule.get("서류제출"), "2026.12.21 ~ 2026.12.23")
+        self.assertEqual(schedule.get("당첨자발표"), "2027.04.14")
+
+    def test_apply_cell_on_same_line_is_kept(self):
+        text = (
+            "공급일정\n접수기간 : 2026.12.14 ~ 2026.12.16\n\n"
+            "서류제출대상자 발표일 : 2026.12.18\n서류접수기간 : 2026.12.21 ~ 2026.12.23\n"
+            "당첨자발표일 : 2027.04.14\n계약기간 : ~"
+        )
+        schedule = lh._schedule(text)
+        self.assertEqual(schedule.get("접수"), "2026.12.14 ~ 2026.12.16")
+        self.assertEqual(schedule.get("서류제출대상자발표"), "2026.12.18")
+        self.assertNotIn("계약", schedule, "`계약기간 : ~` 은 일정이 아니다")
+
+    def test_document_period_is_not_apply_period(self):
+        """서류접수기간만 있는 공고 — 접수로 읽으면 이미 마감된 공고가 '신청 가능'으로 보인다."""
+        schedule = lh._schedule("공급일정\n서류접수기간 : 2026.12.04 ~ 2026.12.09\n당첨자발표일 : 2027.01.10")
+        self.assertNotIn("접수", schedule)
+        self.assertEqual(schedule.get("서류제출"), "2026.12.04 ~ 2026.12.09")
+
+    def test_date_on_next_line_still_read(self):
+        """칸은 비었어도 다음 줄이 날짜로 시작하면 그 날짜가 값이다."""
+        schedule = lh._schedule("공급일정\n접수기간 :\n2026.12.14 ~ 2026.12.16\n당첨자발표일 : 2027.04.14")
+        self.assertEqual(schedule.get("접수"), "2026.12.14 ~ 2026.12.16")
+
+
 class SourceListFilterTest(unittest.TestCase):
     """게시판에 같이 올라온 비주거 공고(상가 분양·개찰결과)는 목록에서 거른다."""
 

@@ -736,7 +736,16 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
             {post.해설?.quick && <GuideQuick quick={post.해설.quick} color={color} fallbackAmount={amountFallback} />}
 
             {/* 공공임대는 보증금·자격·일정이 가장 먼저 궁금하다 — 요약 바로 아래에 둔다 */}
-            <RentalFacts guide={post.해설} color={color} agency={post.공사} complex={post.단지} referenceDate={referenceDate} />
+            {/* 접수 시작·마감(apply_start·apply_end)을 넘겨 표의 접수 기간을 날짜 원본에 맞춘다 (2026-12-12) */}
+            <RentalFacts
+              guide={post.해설}
+              color={color}
+              agency={post.공사}
+              complex={post.단지}
+              referenceDate={referenceDate}
+              applyStart={post.신청시작일}
+              applyEnd={post.신청마감일}
+            />
 
             {/* 주택형별 표 — 공고문 PDF 를 열지 않아도 보증금·월세가 보이게 (2026-12-04) */}
             {post.해설?.units?.length || post.해설?.location ? (

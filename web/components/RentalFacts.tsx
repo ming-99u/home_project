@@ -9,7 +9,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ProgramGuide } from "@/lib/program-guide";
 import { isPastMoveIn, tidyAmountText } from "@/lib/display-format";
-import { hasScheduleDate, tidyScheduleValue } from "@/lib/schedule-facts";
+import { alignScheduleRows, hasScheduleDate, tidyScheduleValue } from "@/lib/schedule-facts";
 
 const SCHEDULE_LABEL: Record<string, string> = {
   접수: "접수 기간",
@@ -33,6 +33,8 @@ export default function RentalFacts({
   agency,
   complex,
   referenceDate,
+  applyStart,
+  applyEnd,
 }: {
   guide: ProgramGuide | null | undefined;
   color?: string;
@@ -41,6 +43,10 @@ export default function RentalFacts({
   complex?: string;
   /** 공고 기준일(접수 마감·확인일) — 옛 입주예정일을 걸러내는 기준 연도 */
   referenceDate?: string | null;
+  /** 접수 시작일(home_programs.apply_start) — 표의 접수 기간을 이 날짜에 맞춘다 (2026-12-12) */
+  applyStart?: string | null;
+  /** 접수 마감일(home_programs.apply_end) */
+  applyEnd?: string | null;
 }) {
   if (!guide) return null;
   const { rent, qualification, schedule } = guide;
@@ -50,14 +56,20 @@ export default function RentalFacts({
   // 날짜 없이 라벨만 남은 행도 숨긴다 — "당첨자 발표"만 두 줄 보이면 일정을 확인한 것처럼 보인다(2026-12-07)
   // 값 앞의 표 머리글(`당첨자발표일 : `)과 자리표시 날짜(`9999.01.01`)도 여기서 걷어 낸다(2026-12-08)
   const scheduleRows = schedule
-    ? Object.entries(schedule)
-        .map(([key, value]) => [key, tidyScheduleValue(String(value ?? ""))] as const)
-        .filter(
-          ([key, value]) =>
-            !!value &&
-            hasScheduleDate(String(value)) &&
-            !(key === "입주예정" && isPastMoveIn(String(value), referenceDate))
-        )
+    ? alignScheduleRows(
+        Object.entries(schedule)
+          .map(([key, value]) => [key, tidyScheduleValue(String(value ?? ""))] as const)
+          .filter(
+            ([key, value]) =>
+              !!value &&
+              hasScheduleDate(String(value)) &&
+              !(key === "입주예정" && isPastMoveIn(String(value), referenceDate))
+          ),
+        applyStart,
+        applyEnd,
+        // 접수 시작일이 DB 에 없을 때 쓰는 대체값 — 한눈에 보기 '언제'(2026-12-12)
+        guide.quick?.when,
+      )
     : [];
   if (!hasRent && !hasQual && scheduleRows.length === 0) return null;
   // 금액이 비어도 자리와 안내를 남긴다 — '한눈에 보기'에서 얼마가 통째로 빠지던 문제

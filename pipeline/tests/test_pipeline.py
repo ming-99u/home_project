@@ -223,6 +223,52 @@ class RowTest(unittest.TestCase):
         self.assertEqual(row["status"], "expired", "이미 끝난 접수는 공개 상태로 두지 않는다")
 
 
+class RefreshPeriodTests(unittest.TestCase):
+    """공고문 모집일정 표로 비어 있는 접수 시작일을 채운다 (2026-12-12 lh:…1156).
+
+    LH 목록은 마감일만 주어 접수 시작일이 비었고, 그 바람에 모집 일정 표의 접수 기간에
+    다른 칸(서류제출대상자 발표일)이 들어가 마감일과 어긋났다.
+    """
+
+    NOTICE = (
+        "■ 모집일정\n"
+        "입주자 모집 공고 | ⇨ | 신청접수 (PC,모바일) | ⇨ | 서류심사 대상자 발표 | ⇨ | 서류제출 (온라인) | ⇨ | 자격검증 "
+        "| ⇨ | 예비입주자 순번 발표 | ⇨ | 계약체결 (순번 | ⇨ | 입주\n"
+        "12.3.(목) | 12.14(월) ~ 12.16(수) | 12.18(금) | 12.21(월) ~ 12.23(수) | 12.24(목) ~ 4.13(화) | 4.14(수) "
+        "| 별도 안내 | 계약일부터 60일 이내"
+    )
+
+    def test_fills_missing_start(self):
+        fresh = program(
+            source="lh",
+            source_id="2015122300021156",
+            apply_start=None,
+            apply_end="2026-12-16",
+            deadline="2026-12-16",
+            posted_at="2026-12-04",
+            attachment_text=self.NOTICE,
+        )
+        pipeline._refresh_period(fresh)
+        self.assertEqual(fresh.apply_start, "2026-12-14")
+        self.assertEqual(fresh.apply_end, "2026-12-16", "이미 읽은 마감일은 그대로 둔다")
+
+    def test_keeps_read_values(self):
+        fresh = program(
+            source="lh",
+            source_id="2015122300021201",
+            apply_start="2026-12-15",
+            apply_end="2026-12-16",
+            attachment_text=self.NOTICE,
+        )
+        pipeline._refresh_period(fresh)
+        self.assertEqual((fresh.apply_start, fresh.apply_end), ("2026-12-15", "2026-12-16"))
+
+    def test_other_sources_untouched(self):
+        fresh = program(source="sh", apply_start=None, apply_end="2026-12-09", attachment_text=self.NOTICE)
+        pipeline._refresh_period(fresh)
+        self.assertIsNone(fresh.apply_start)
+
+
 class RefineRowsTest(unittest.TestCase):
     def test_refine_rows_adds_guide(self):
         rows = [pipeline.program_to_row(program())]
