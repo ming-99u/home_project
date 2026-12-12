@@ -281,8 +281,12 @@ def schedule_facts(program: NormalizedProgram) -> dict[str, str]:
     # 이 가공을 다시 거치므로 다음 반영에서 같이 고쳐진다 (2026-12-08).
     raw = {k: normalize.schedule_value(v) for k, v in (program.extra.get("schedule") or {}).items()}
     out.update({k: v for k, v in raw.items() if v})
-    if program.apply_start and program.apply_end and "접수" not in out:
-        out["접수"] = f"{program.apply_start} ~ {program.apply_end}"
+    if program.apply_start and program.apply_end:
+        # 표의 접수 기간이 접수 시작·마감과 다른 날을 가리키면(다른 일정 칸을 집어 온 경우) 그 구간을 쓴다 (2026-12-12)
+        span = f"{program.apply_start} ~ {program.apply_end}"
+        aligned = normalize.aligned_period(out.get("접수") or span, program.apply_start, program.apply_end)
+        if aligned:
+            out["접수"] = aligned
     if program.deadline:
         out["마감"] = program.deadline
     supply = program.extra.get("supply") or {}

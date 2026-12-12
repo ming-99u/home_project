@@ -335,6 +335,7 @@ def collect(
                 program.attachment_meta = meta
                 if rule_text:
                     _refresh_money(program)
+                    _refresh_period(program)
             if log:
                 log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(full_text):,}자")
             refined = refine.refine_program(program)
@@ -381,8 +382,30 @@ def _label_rounds(programs: list[NormalizedProgram]) -> None:
             item.name = f"{item.name} ({month:02d}.{date:02d} 공고)"
 
 
+def _refresh_period(program: NormalizedProgram) -> None:
+    """첨부 공고문의 모집일정 표에서 비어 있는 접수 시작일을 채운다 (2026-12-12 lh:…1156).
+
+    LH 목록은 마감일만 주고, 공고문의 모집일정은 연도 없이 표로 적혀 있어 `parse_period` 가
+    읽지 못한다 → 접수 시작일이 비어 달력·JSON-LD 에서 빠지고, 모집 일정 표의 접수 기간에는
+    다른 칸(서류제출대상자 발표일)이 들어가 마감일과 어긋났다.
+    이미 읽은 값은 건드리지 않는다 — 표의 하루짜리 줄(1순위 신청일)보다 목록·본문 값이 낫다.
+    """
+    if program.source != "lh" or not program.attachment_text:
+        return
+    if program.apply_start and program.apply_end:
+        return
+    start, end = normalize.recruit_period_from_table(
+        program.attachment_text,
+        reference=program.apply_end or program.deadline or program.posted_at,
+    )
+    if start and not program.apply_start:
+        program.apply_start = start
+    if end and not program.apply_end:
+        program.apply_end = end
+        program.deadline = program.deadline or end
+
+
 def _refresh_money(program: NormalizedProgram) -> None:
-    """첨부 본문에서 금액을 다시 뽑는다 — 화면 요약보다 공고문이 정확하다."""
     from .sources.base import fill_amount
 
     deposit, rent = normalize.rent_money(program.attachment_text)

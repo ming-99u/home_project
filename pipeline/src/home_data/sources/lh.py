@@ -310,18 +310,30 @@ def _supply(text: str) -> dict[str, str]:
 
 
 def _schedule(text: str) -> dict[str, str]:
+    """공급일정 표 — 칸 이름과 값이 같은 줄에 있는 것만 읽는다.
+
+    2026-12-12: `접수기간` 칸이 비어 있는 공고(서울 4차 신혼·신생아·청년 매입임대)에서
+    다음 줄의 `서류제출대상자 발표일 : 2026.12.18` 이 접수 기간으로 들어가, 같은 화면의
+    `접수 마감 2026-12-16`·한눈에 보기의 접수 12.14~16 과 어긋났다. `normalize.schedule_cell` 이
+    줄을 넘지 않고, `서류` 뒤의 `접수기간`(서류 제출 기간)도 접수로 읽지 않는다.
+    """
     out: dict[str, str] = {}
     patterns = (
-        ("접수기간", "접수"), ("서류접수기간", "서류제출"), ("서류제출기간", "서류제출"),
-        ("당첨자발표일", "당첨자발표"), ("계약기간", "계약"),
+        (("접수기간",), "접수", ("서류",)),
+        (("서류제출대상자 발표일", "서류제출대상자발표일", "서류심사대상자 발표일", "서류심사대상자 발표"), "서류제출대상자발표", ()),
+        (("서류접수기간", "서류제출기간"), "서류제출", ()),
+        (("당첨자발표일",), "당첨자발표", ()),
+        (("계약기간",), "계약", ()),
     )
-    for label, key in patterns:
-        match = re.search(re.escape(label) + r"\s*[:：]\s*([^\n]{0,60})", text)
-        if match and key not in out:
-            # 날짜가 없는 값(다음 줄 라벨)은 일정이 아니다 (2026-12-07)
-            value = normalize.schedule_value(match.group(1))
+    for labels, key, blocked in patterns:
+        if key in out:
+            continue
+        for label in labels:
+            value = normalize.schedule_cell(text, label, blocked_before=blocked)
+            # 날짜가 없는 값(다음 줄 라벨·`~`)은 일정이 아니다 (2026-12-07)
             if value and value != "~":
                 out[key] = value
+                break
     return out
 
 

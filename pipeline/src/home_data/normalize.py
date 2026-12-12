@@ -380,6 +380,74 @@ def schedule_value(value: object) -> str:
     return text
 
 
+# 값이 아니라 **다른 일정 라벨이 붙은 줄** — `서류제출대상자 발표일 : 2026.12.18`
+_SCHEDULE_ROW_LABEL = re.compile(r"^[가-힣A-Za-z][가-힣A-Za-z·/\s]{1,18}\s*[:：]")
+
+
+def looks_like_schedule_label(value: object) -> bool:
+    """값이 아니라 표의 다른 칸 이름인가 — `서류제출대상자 발표일 : 2026.12.18`.
+
+    일정 칸이 비어 있는 표를 정규식으로 읽다 보면 다음 줄의 다른 일정이 값으로 들어온다.
+    `schedule_value` 는 라벨을 떼고 남는 날짜를 쓰므로, 이런 줄은 떼기 전에 걸러야 한다.
+    """
+    return bool(_SCHEDULE_ROW_LABEL.match(clean(value)))
+
+
+def schedule_cell(text: object, label: str, *, blocked_before: tuple[str, ...] = ()) -> str:
+    r"""공급일정 표 한 칸의 값 — **같은 줄**에 적힌 값만 쓴다.
+
+    2026-12-12 (lh:…1156·1157·1160·1163·1186·1154): LH청약플러스 공급일정은 접수기간 칸이
+    비어 있으면 다음 줄에 다른 일정이 붙는다.
+
+        접수기간 :
+        서류제출대상자 발표일 : 2026.12.18
+        서류접수기간 : 2026.12.21 ~ 2026.12.23
+
+    `라벨\s*[:：]\s*([^\n]{0,60})` 의 `\s*` 는 줄바꿈도 먹어서, 그 날짜가 모집 일정 표의
+    **접수 기간 2026.12.18** 로 나갔다(같은 화면의 `접수 마감 2026-12-16` 과 어긋남).
+    값이 다음 줄에 있어도 그 줄이 **날짜로 시작할 때만** 쓴다 — 라벨로 시작하면 다른 칸이다.
+
+    blocked_before: 이 말 바로 뒤에 붙은 라벨은 보지 않는다(`서류`+`접수기간` = 서류 제출 기간).
+    """
+    body = str(text or "")
+    if not body:
+        return ""
+    for match in re.finditer(re.escape(label) + r"[ \t]*[:：][ \t]*([^\n]{0,60})", body):
+        head = body[max(0, match.start() - 6) : match.start()].rstrip()
+        if any(head.endswith(word) for word in blocked_before):
+            continue
+        value = match.group(1).strip()
+        if not value:
+            # 칸이 비었을 때만 다음 줄을 본다 — 날짜로 시작하는 줄이면 그게 값이다
+            following = body[match.end() :].split("\n")
+            value = following[1].strip() if len(following) > 1 else ""
+            if not value or not _DATE_TOKEN.match(value):
+                return ""
+        if looks_like_schedule_label(value):
+            return ""
+        return schedule_value(value)
+    return ""
+
+
+def aligned_period(value: object, start: object, end: object) -> str:
+    """일정 표에서 읽은 접수 기간을 접수 시작·마감(apply_start·apply_end)과 맞춘다.
+
+    2026-12-12: 표의 접수 기간이 `2026.12.18`(서류제출대상자 발표일)로 잘못 잡힌 글이
+    접수 마감 `2026-12-16` 과 나란히 나갔다. 접수 시작·마감은 첨부 공고문에서 읽은 값이라
+    표 값이 그 두 날짜를 하나도 담고 있지 않으면 표 대신 그 구간을 쓴다.
+    두 값이 같은 날짜를 가리키면(요일·시각이 붙은 표기 등) 표 값을 그대로 둔다.
+    """
+    text = clean(value)
+    start_iso = ymd(start)
+    end_iso = ymd(end)
+    if not start_iso or not end_iso:
+        return text
+    days = set(all_dates(text))
+    if start_iso in days or end_iso in days:
+        return text
+    return f"{start_iso.replace('-', '.')} ~ {end_iso.replace('-', '.')}"
+
+
 def all_dates(value: object) -> list[str]:
     if not value:
         return []
@@ -420,6 +488,102 @@ def parse_deadline(text: object) -> str | None:
     if not match:
         return None
     return ymd(match.group(1) or match.group(2) or "")
+
+
+# 공고문 표에서 신청 접수를 가리키는 칸 — `청약신청 | 12.14(월) 10:00 ~ …`, `신청접수 (PC,모바일)`
+_APPLY_CELL = re.compile(r"^(?:청약\s*신청|신청\s*접수|인터넷\s*신청|온라인\s*신청|인터넷\s*접수)")
+_TABLE_ARROW = ("⇨", "→", "⇒", "➡", "▶")
+# `12.14(월) 10:00 ~ 12.16(수) 16:00` · `2026.12.15.(화) 10:00 ~16:00` · `12.14 ~ 12.16`
+_SHORT_RANGE = re.compile(
+    r"(?:(20\d{2})\s*[.년]\s*)?(\d{1,2})\s*[.월]\s*(\d{1,2})\s*일?\s*\.?\s*(?:\([^)]{0,8}\))?\s*"
+    r"(?:\d{1,2}\s*:\s*\d{2}\s*)?[~∼\-–]\s*"
+    r"(?:(20\d{2})\s*[.년]\s*)?(\d{1,2})\s*[.월]\s*(\d{1,2})"
+)
+_SHORT_DAY = re.compile(r"(?:(20\d{2})\s*[.년]\s*)?(\d{1,2})\s*[.월]\s*(\d{1,2})\s*일?")
+
+
+def _near_day(year: int | None, month: int, day: int, reference: dt.date | None) -> dt.date | None:
+    """연도가 생략된 `12.14` 를 공고 흐름에서 가장 가까운 해로 읽는다."""
+    if year:
+        try:
+            return dt.date(year, month, day)
+        except ValueError:
+            return None
+    if reference is None:
+        return None
+    picks: list[dt.date] = []
+    for candidate in (reference.year - 1, reference.year, reference.year + 1):
+        try:
+            picks.append(dt.date(candidate, month, day))
+        except ValueError:
+            continue
+    return min(picks, key=lambda value: abs((value - reference).days)) if picks else None
+
+
+def recruit_period_from_table(text: object, *, reference: object = None) -> tuple[str | None, str | None]:
+    """공고문의 모집일정 표에서 신청 접수 구간을 읽는다 — 연도가 없는 표기 대응.
+
+    2026-12-12 (lh:…1156·1157·1160·1163): 공고문은 일정을 연도 없이 가로 표로 적는다.
+
+        입주자 모집 공고 | ⇨ | 신청접수 (PC,모바일) | ⇨ | 서류심사 대상자 발표 | …
+        12.3.(목) | 12.14(월) ~ 12.16(수) | 12.18(금) | …
+
+        공급단계 | 일정 | 내용
+        청약신청 | 12.14(월) 10:00 ~ 12.16(수) 16:00 | • …
+
+    라벨과 날짜가 다른 줄에 있거나 연도가 없어 `parse_period` 가 읽지 못했고, 접수 시작일이
+    비어 달력·JSON-LD·접수 기간에서 빠졌다(포트폴 목록은 마감일만 준다). 연도는 `reference`
+    (마감일·게시일)에서 가장 가까운 해로 잡는다.
+    """
+    body = str(text or "")
+    if "|" not in body:
+        return None, None
+    ref = ymd(reference or "")
+    ref_date = dt.date.fromisoformat(ref) if ref else None
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
+        cells = [cell.strip() for cell in line.split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
+        if len(cells) < 2:
+            continue
+        for position, cell in enumerate(cells):
+            if not _APPLY_CELL.match(cell):
+                continue
+            # 1) 같은 줄 다음 칸에 날짜가 있는 표 (청약신청 | 12.14(월) … )
+            for value in cells[position + 1 : position + 3]:
+                found = _period_in_cell(value, ref_date)
+                if found:
+                    return found
+            # 2) 머리글 줄 아래 날짜 줄이 따로 있는 표 — 칸 수가 같을 때만 칸을 맞춘다
+            if index + 1 >= len(lines):
+                continue
+            below = [cell.strip() for cell in lines[index + 1].split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
+            if len(below) == len(cells):
+                found = _period_in_cell(below[position], ref_date)
+                if found:
+                    return found
+    return None, None
+
+
+def _period_in_cell(value: object, reference: dt.date | None) -> tuple[str, str] | None:
+    """표 한 칸의 날짜 — 구간이면 (시작, 끝), 하루만 적혔으면 시작=끝."""
+    cell = clean(value)
+    if not cell:
+        return None
+    match = _SHORT_RANGE.search(cell)
+    if match:
+        start = _near_day(int(match.group(1)) if match.group(1) else None, int(match.group(2)), int(match.group(3)), reference)
+        end_year = int(match.group(4)) if match.group(4) else None
+        end = _near_day(end_year, int(match.group(5)), int(match.group(6)), reference)
+        if start and end and not end_year and end < start:
+            end = _near_day(start.year + 1, int(match.group(5)), int(match.group(6)), None)
+        if start and end:
+            return start.isoformat(), end.isoformat()
+    single = _SHORT_DAY.search(cell)
+    if single:
+        day = _near_day(int(single.group(1)) if single.group(1) else None, int(single.group(2)), int(single.group(3)), reference)
+        if day:
+            return day.isoformat(), day.isoformat()
+    return None
 
 
 def recruit_status(start: str | None, end: str | None, today: dt.date | None = None) -> str:

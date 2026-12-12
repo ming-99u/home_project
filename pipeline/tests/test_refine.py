@@ -187,6 +187,38 @@ class ScheduleTest(unittest.TestCase):
         self.assertEqual(schedule["당첨자발표"], "2027.03.31")
         self.assertEqual(schedule["마감"], "2026-12-15")
 
+    def test_apply_period_wins_when_schedule_is_another_date(self):
+        """표에서 다른 일정 칸을 집어 온 접수 기간은 접수 시작·마감으로 고친다 (2026-12-12 lh:…1156).
+
+        라이브에서는 모집 일정 표의 `접수 기간 2026.12.18`(서류제출대상자 발표일)이
+        같은 화면의 `접수 마감 2026-12-16`·한눈에 보기의 `접수 12.14~16` 과 어긋났다.
+        """
+        p = program(
+            extra={
+                "schedule": {
+                    "접수": "2026.12.18",
+                    "서류제출대상자발표": "2026.12.18",
+                    "서류제출": "2026.12.21 ~ 2026.12.23",
+                }
+            }
+        )
+        guide = refine.refine_program(p)["guide"]
+        self.assertEqual(guide["schedule"]["접수"], "2026.12.14 ~ 2026.12.15")
+        self.assertEqual(guide["schedule"]["서류제출대상자발표"], "2026.12.18")
+        self.assertEqual(guide["quick"]["when"], "2026.12.14 ~ 2026.12.15")
+
+    def test_same_day_keeps_notice_wording(self):
+        """같은 날을 가리키면 공고문 표기(요일·시각)를 잃지 않는다."""
+        p = program(extra={"schedule": {"접수": "2026. 12. 14.(월) 10:00 ~ 12. 15.(화) 16:00"}})
+        schedule = refine.refine_program(p)["guide"]["schedule"]
+        self.assertEqual(schedule["접수"], "2026. 12. 14.(월) 10:00 ~ 12. 15.(화) 16:00")
+
+    def test_missing_dates_are_not_overwritten(self):
+        """접수 시작·마감을 못 읽은 공고는 표 값을 그대로 둔다."""
+        p = program(apply_start=None, apply_end=None, deadline=None, extra={"schedule": {"접수": "2026.12.18"}})
+        schedule = refine.refine_program(p)["guide"]["schedule"]
+        self.assertEqual(schedule["접수"], "2026.12.18")
+
 
 class PitfallTest(unittest.TestCase):
     def test_top3_with_evidence(self):

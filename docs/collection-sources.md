@@ -25,6 +25,7 @@ PYTHONPATH=src python tools/verify_sources.py --source gh --limit 2
 - 목록 공고명 링크는 `data-id1(panId)`, `data-id2(ccrCnntSysDsCd)`, `data-id3(uppAisTpCd)`, `data-id4(aisTpCd)` 를 씁니다. 첨부 목록 POST 는 **`X-Requested-With: XMLHttpRequest` 헤더가 없으면 오류 페이지**를 돌려줍니다.
 - 같은 IP의 반복 요청을 잠시 막습니다("반복된 요청으로 차단되었습니다"). 어댑터는 요청 간 2초를 두고, 막히면 20·40·60초 쉬었다 다시 보냅니다. 하루 50건 수집이면 3~5분 걸립니다.
 - 공고데이터 API 활용신청은 공공데이터포털에서 자동승인입니다(개발계정 1일 10,000회). `DATA_GO_KR_API_KEY` 를 넣어 두면 `--source lh_api` 로 목록 교차 확인이 가능합니다(본문은 여전히 청약플러스 화면에서).
+- 공급일정 표의 **접수기간 칸은 비어 있는 공고가 있습니다**(2026-12-12 서울 4차 신혼·신생아·청년 매입임대). 바로 아랫줄이 `서류제출대상자 발표일 : 2026.12.18` 이라 줄을 넘겨 읽으면 그 날짜가 접수 기간으로 나갔습니다. 그래서 일정은 칸 이름과 값이 **같은 줄**에 있을 때만 읽고(`normalize.schedule_cell`), 접수 기간이 접수 시작·마감(`apply_start`·`apply_end`)과 다른 날을 가리키면 그 구간을 씁니다(`refine.schedule_facts` · 화면 `lib/schedule-facts.ts`).
 
 ## 2. SH — 서울주택도시개발공사
 
