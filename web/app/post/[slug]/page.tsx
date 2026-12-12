@@ -13,7 +13,7 @@ import BackButton from "@/components/BackButton";
 import { countReviewsByProgram } from "@/lib/community";
 import { PUBLIC_REVALIDATE } from "@/lib/supabase";
 import DetailPrograms, { DetailChanges } from "@/components/DetailRelated";
-import { findPostBySlug, findProgramForDetail, isExpired, listSitemapPrograms, listTopRelated } from "@/lib/db";
+import { findPostBySlug, findProgramForDetail, isExpired, listDetailSlugs, listTopRelated, programGroupHead } from "@/lib/db";
 import { normalizeSido } from "@/lib/regions";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { SITE_NAME, SITE_URL, categoryPageByCategory, metaDescription, plainText } from "@/lib/site";
@@ -64,7 +64,7 @@ export const revalidate = false;
  */
 export async function generateStaticParams() {
   // 빌드 때 DB 를 못 읽어도 배포는 되어야 한다 — 그때는 지금처럼 첫 요청이 그린다
-  const rows = await listSitemapPrograms().catch(() => []);
+  const rows = await listDetailSlugs().catch(() => []);
   return rows.filter((p) => !!p.slug).slice(0, 400).map((p) => ({ slug: p.slug }));
 }
 
@@ -261,6 +261,10 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
   const { data, source } = result;
   const description = postDescription(data);
   const pageUrl = `${SITE_URL}/post/${encodeURIComponent(data.슬러그)}`;
+  // 같은 공고가 두 글로 들어온 경우(목록은 한 장으로 합친다) 대표 글을 canonical 로 — 서치콘솔 '중복' 경고(2026-12-12).
+  // 내려간 글(마감·정정대체)은 noindex 라 묶음을 따지지 않는다.
+  const head = source === "program" && !data.마감 && !data.정정대체 ? await programGroupHead(data.슬러그) : null;
+  const canonicalUrl = head ? `${SITE_URL}/post/${encodeURIComponent(head)}` : pageUrl;
   // 레이아웃 template 이 "| 공공임대모아" 를 붙인다. 규칙은 lib/seo.ts
   const baseTitle = source === "program" ? programTitle(data.제목, data.확인일, data.지원유형) : data.제목;
   // 마감·정정으로 내려간 글은 제목에도 표시한다 — 검색 결과에서 지난 공고를 새 공고로 오해하지 않게
@@ -279,7 +283,7 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
       images: [{ url: `${SITE_URL}/og-default.png`, width: 1200, height: 630, alt: data.제목 }],
     },
     twitter: { card: "summary_large_image", title, description },
-    alternates: { canonical: pageUrl },
+    alternates: { canonical: canonicalUrl },
     // 마감·정정으로 내려간 글 — 링크로는 열리지만 검색 결과에 지난 공고를 남기지 않는다 (유예 30일 뒤엔 404)
     ...((data.마감 || data.정정대체) && { robots: { index: false, follow: true } }),
   };

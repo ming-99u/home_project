@@ -160,3 +160,21 @@ export function collapseAmendments<T extends AmendableProgram>(input: T[]): T[] 
   }
   return out;
 }
+
+/**
+ * 글마다 그 묶음의 대표 글 id — 목록에 한 장만 남는 그 글(collapseAmendments 와 같은 규칙·같은 순서 기준).
+ *
+ * 2026-12-12 서치콘솔: 목록은 같은 공고를 한 장으로 합치지만, 사이트맵·상세 canonical 은 묶음을 몰라
+ * 같은 제목의 글 두 개(`sh-314619`·`sh-314244` 옥류서원)가 각각 색인 대상이었다 → "중복 페이지" 경고.
+ * 사이트맵은 대표만 넣고, 대표가 아닌 글의 상세는 canonical 을 대표로 둔다.
+ */
+export function groupHeads<T extends AmendableProgram>(input: T[]): Map<string, string> {
+  const heads = new Map<string, string>();
+  for (const head of collapseAmendments(input)) heads.set(groupKey(head), head.id);
+  const out = new Map<string, string>();
+  for (const record of withSiteFallback(input)) {
+    const head = heads.get(groupKey(record));
+    if (head) out.set(record.id, head);
+  }
+  return out;
+}
