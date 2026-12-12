@@ -44,13 +44,30 @@ const CACHEABLE: RegExp[] = [
   /^\/contact$/,
   /^\/privacy$/,
   /^\/terms$/,
-  /^\/sitemap\.xml$/,
-  /^\/rss\.xml$/,
-  /^\/llms\.txt$/,
+];
+
+/**
+ * 파일로 내려가는 공개 목록 — HTML 이 아니라서 예전에는 엣지에 담기지 않았다(매 요청 Worker → R2).
+ * 크롤러가 하루에도 여러 번 받아 가는 주소라, 화면 HTML 과 같은 하루 TTL 로 담는다.
+ */
+const CACHEABLE_FILES: RegExp[] = [/^\/sitemap\.xml$/, /^\/rss\.xml$/, /^\/llms\.txt$/];
+
+/**
+ * 엣지에 담아도 되는 공개 읽기 API — 로그인·개인 조건이 없는 JSON 만.
+ * 목록·통계·상세·상세 하단(관련 공고)이 여기 든다. `/api/auth/*`·`/api/community/*`·`/api/account`·
+ * `/api/bookmarks` 처럼 세션이 걸린 것은 **절대 넣지 않는다**(아래 cacheKind 참고).
+ */
+const CACHEABLE_APIS: RegExp[] = [
+  /^\/api\/programs$/,
+  /^\/api\/stats$/,
+  /^\/api\/post$/,
+  /^\/api\/post\/related$/,
 ];
 
 /** 하루 — 데이터는 수집·재배포 때만 바뀐다 */
 const EDGE_TTL_SECONDS = 86_400;
+/** 공개 API — 화면이 방문자에게 보여 주는 값이라 화면 캐시와 같은 하루를 쓴다 */
+const EDGE_API_TTL_SECONDS = 86_400;
 
 /**
  * 계산기 두 화면 — 주소에 조건이 실려 오면 그 조건으로 계산한 요약을 서버 HTML 에 넣는다.
@@ -104,12 +121,30 @@ async function withCalcSummary(request: Request, response: Response): Promise<Re
 
 let buildId: string | null = null;
 
-function isCacheable(request: Request): boolean {
-  if (request.method !== "GET") return false;
-  const url = new URL(request.url);
-  // 개인·운영 경로는 어떤 경우에도 캐시하지 않는다
-  if (/^\/(api|admin|auth|mypage|me)(\/|$)/.test(url.pathname)) return false;
-  return CACHEABLE.some((pattern) => pattern.test(url.pathname));
+/**
+ * 이 요청을 엣지에 담아도 되는가 — 담을 수 있으면 어떤 종류인지.
+ *
+ *   html : 공개 화면(쿠키·조건과 무관한 정적 HTML)
+ *   file : sitemap.xml · rss.xml · llms.txt — 크롤러가 자주 받는 공개 파일
+ *   api  : 공개 읽기 JSON(목록·통계·상세·관련 공고). 주소의 조건마다 응답이 달라 키에 조건을 넣는다
+ *   null : 캐시하지 않음(개인·운영 경로, 그 밖의 API·화면)
+ */
+type CacheKind = "html" | "file" | "api" | null;
+
+function cacheKind(request: Request): CacheKind {
+  if (request.method !== "GET") return null;
+  let path: string;
+  try {
+    path = new URL(request.url).pathname;
+  } catch {
+    return null;
+  }
+  // 개인·운영 경로는 어떤 경우에도 캐시하지 않는다 — 아래 공개 읽기 API 허용 목록만 예외다
+  if (/^\/(api|admin|auth|mypage|me)(\/|$)/.test(path)) {
+    return CACHEABLE_APIS.some((pattern) => pattern.test(path)) ? "api" : null;
+  }
+  if (CACHEABLE_FILES.some((pattern) => pattern.test(path))) return "file";
+  return CACHEABLE.some((pattern) => pattern.test(path)) ? "html" : null;
 }
 
 function withHeader(response: Response, name: string, value: string): Response {
@@ -120,13 +155,23 @@ function withHeader(response: Response, name: string, value: string): Response {
 
 const edgeCacheWorker = {
   async fetch(request: Request, env: unknown, ctx: ExecutionContext): Promise<Response> {
-    if (!isCacheable(request)) {
+    const kind = cacheKind(request);
+    if (!kind) {
       return openNextWorker.fetch(request, env, ctx);
     }
 
     const cache = caches.default;
     const url = new URL(request.url);
-    const key = new Request(`${url.origin}${url.pathname}?__edge=${buildId ?? "0"}`, { method: "GET" });
+    // 키 — 화면·파일은 주소로만(조건이 붙어도 같은 HTML), API 는 조건과 출처까지 넣는다.
+    //   API 응답은 출처별 CORS 헤더가 붙고 조건(?cat=·?slug=)마다 답이 다르므로,
+    //   키에 둘을 넣어야 다른 조건·다른 출처가 남의 응답을 받지 않는다.
+    const keyUrl = new URL(`${url.origin}${url.pathname}`);
+    keyUrl.searchParams.set("__edge", buildId ?? "0");
+    if (kind === "api") {
+      for (const [name, value] of url.searchParams) keyUrl.searchParams.append(name, value);
+      keyUrl.searchParams.set("__origin", request.headers.get("Origin") ?? "");
+    }
+    const key = new Request(keyUrl.toString(), { method: "GET" });
 
     if (buildId) {
       const hit = await cache.match(key);
@@ -138,12 +183,23 @@ const edgeCacheWorker = {
     if (deployed) buildId = deployed;
 
     const type = response.headers.get("content-type") ?? "";
-    const cacheable = response.status === 200 && type.includes("text/html") && !response.headers.has("set-cookie");
+    const noStore = (response.headers.get("cache-control") ?? "").includes("no-store");
+    const typeOk =
+      kind === "html"
+        ? type.includes("text/html")
+        : kind === "file"
+          ? type.includes("xml") || type.includes("text/plain")
+          : type.includes("application/json");
+    const cacheable = response.status === 200 && typeOk && !noStore && !response.headers.has("set-cookie");
     if (!cacheable) return response;
 
+    const ttl = kind === "api" ? EDGE_API_TTL_SECONDS : EDGE_TTL_SECONDS;
     const stored = new Response(response.body, response);
-    stored.headers.set("Cache-Control", `public, max-age=0, s-maxage=${EDGE_TTL_SECONDS}, stale-while-revalidate=${EDGE_TTL_SECONDS}`);
+    stored.headers.set("Cache-Control", `public, max-age=0, s-maxage=${ttl}, stale-while-revalidate=${ttl}`);
     stored.headers.delete("set-cookie");
+    // API 는 출처를 이미 키에 넣었다 — Vary: Origin 이 남으면 Cache API 가 헤더로 한 번 더 갈라
+    // 담아 둔 항목을 못 찾는다(그러면 캐시가 늘 빈 채로 끝난다)
+    if (kind === "api") stored.headers.delete("vary");
     // 캐시에는 요약 없는 기본 HTML 을 넣고, 조건이 실린 주소는 매 요청 엣지에서 문단을 채운다
     ctx.waitUntil(cache.put(key, stored.clone()));
     return withHeader(await withCalcSummary(request, stored), "x-edge-cache", "MISS");

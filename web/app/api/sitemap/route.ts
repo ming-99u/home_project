@@ -106,7 +106,9 @@ ${[...staticPages, ...detailPages]
   return new NextResponse(xml, {
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, max-age=0, s-maxage=900, stale-while-revalidate=86400",
+      // 2026-12-12 (전송량 절감) — 목록은 재배포(매일 수집 뒤)에서만 바뀐다. 15분(s-maxage=900)은
+      // 크롤러가 같은 사이트맵을 하루에도 여러 번 다시 만들어 받게 했다(매번 DB 조회). 하루로 올린다.
+      "Cache-Control": "public, max-age=0, s-maxage=86400, stale-while-revalidate=86400",
     },
   });
 }

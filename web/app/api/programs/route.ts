@@ -57,7 +57,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       { ...data, total: data.total ?? 0, limit: data.limit ?? pageSize, hasMore: Boolean(data.offset) },
       {
-        headers: { ...corsHeaders(req), "Cache-Control": "s-maxage=300, stale-while-revalidate" },
+        headers: { ...corsHeaders(req), "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" },
       }
     );
   } catch (err) {
