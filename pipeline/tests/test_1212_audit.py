@@ -152,6 +152,52 @@ class SocialHousingTest(unittest.TestCase):
         self.assertEqual(saved["rent_min"], 100_000)
 
 
+class ReconcileMoneyTest(unittest.TestCase):
+    """매일 도는 규칙 경로도 요약의 금액으로 빈 임대조건 칸을 채운다 (sh:314746)."""
+
+    def test_unchanged_row_gets_money_from_its_summary(self):
+        state = {
+            "id": "sh:314746",
+            "content_hash": "h1",
+            "summary": "서울 강서구 화곡동 사회주택의 입주자를 모집합니다. 보증금 5,500만원에 월 62만원입니다.",
+            "deposit_min": None,
+            "deposit_max": None,
+            "rent_min": None,
+            "rent_max": None,
+            "amount": "",
+        }
+        db = _FakeDb([dict(state, status="published")])
+        counts = {"patched": 0}
+        pipeline._reconcile_money(db, {"id": "sh:314746"}, state, counts)
+        saved = db.rows["sh:314746"]
+        self.assertEqual((saved["deposit_min"], saved["deposit_max"]), (55_000_000, 55_000_000))
+        self.assertEqual((saved["rent_min"], saved["rent_max"]), (620_000, 620_000))
+        self.assertEqual(saved["amount"], "보증금 5,500만원 · 월 62만원")
+        self.assertEqual(counts["patched"], 1)
+
+    def test_money_is_not_overwritten_and_not_invented(self):
+        filled = {
+            "id": "sh:1",
+            "content_hash": "h1",
+            "summary": "보증금 5,500만원에 월 62만원입니다.",
+            "deposit_min": 10_000_000,
+            "deposit_max": 10_000_000,
+            "rent_min": 100_000,
+            "rent_max": 100_000,
+            "amount": "보증금 1,000만원 · 월 10만원",
+        }
+        db = _FakeDb([dict(filled, status="published")])
+        counts = {"patched": 0}
+        pipeline._reconcile_money(db, {"id": "sh:1"}, filled, counts)
+        self.assertEqual(db.rows["sh:1"]["deposit_min"], 10_000_000)
+        self.assertEqual(counts["patched"], 0)
+
+        empty = {**filled, "id": "sh:2", "summary": "보증금 없이 월세만 있는 공고입니다.", "deposit_min": None, "rent_min": None, "amount": ""}
+        db2 = _FakeDb([dict(empty, status="published")])
+        pipeline._reconcile_money(db2, {"id": "sh:2"}, empty, {"patched": 0})
+        self.assertIsNone(db2.rows["sh:2"]["deposit_min"], "요약에 금액이 없으면 아무것도 만들지 않는다")
+
+
 class HwpPdfPreferenceTest(unittest.TestCase):
     """gh-864 — 같은 이름의 hwp·pdf 가 있으면 글꼴이 깨진 hwp 대신 pdf 를 읽는다."""
 

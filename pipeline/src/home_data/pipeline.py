@@ -708,6 +708,44 @@ def _reconcile_open_state(
         counts["patched"] = counts.get("patched", 0) + 1
 
 
+def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], counts: dict[str, int]) -> None:
+    """저장된 요약에만 금액이 있고 구조화 칸이 빈 글을 채운다.
+
+    2026-12-12 점검(sh:314746 — 유니버설하우징 화곡 사회주택): 상세 '임대조건'은 "공고문 확인"인데
+    바로 위 요약은 "보증금 5,500만원에 월 62만원"이라고 적혀 있었다. AI 가공이 요약을 쓸 때
+    금액을 구조화 칸에 넣게 했지만(ai_refine._money_fields), 그 전에 이미 가공된 글은
+    다음 수집이 훑을 때 이 함수가 채운다 — **비어 있는 칸만** 채우고 공고문에 없는 값을 지어내지 않는다.
+    """
+    if not state:
+        return
+    stored_hash = str(state.get("content_hash") or "")
+    if not stored_hash:
+        return
+    if state.get("deposit_min") and state.get("rent_min"):
+        return
+    deposit, rent = normalize.summary_money(str(state.get("summary") or row.get("summary") or ""))
+    fields: dict[str, Any] = {}
+    if deposit[0] and not state.get("deposit_min"):
+        fields["deposit_min"] = deposit[0]
+        fields["deposit_max"] = deposit[1] or deposit[0]
+    if rent[0] and not state.get("rent_min"):
+        fields["rent_min"] = rent[0]
+        fields["rent_max"] = rent[1] or rent[0]
+    if not fields:
+        return
+    if not str(state.get("amount") or "").strip():
+        from .sources.base import fill_amount
+
+        amount = fill_amount(
+            (fields.get("deposit_min") or state.get("deposit_min") or 0, fields.get("deposit_max") or 0),
+            (fields.get("rent_min") or state.get("rent_min") or 0, fields.get("rent_max") or 0),
+        )
+        if amount:
+            fields["amount"] = amount
+    if db.patch_program(str(row.get("id") or ""), fields, content_hash=stored_hash):
+        counts["patched"] = counts.get("patched", 0) + 1
+
+
 def apply_rows(
     rows: Iterable[dict[str, Any]],
     db: Supabase | None,
@@ -778,6 +816,8 @@ def apply_rows(
         else:
             # 해시가 그대로여 'unchanged' 로 빠진 글도 마감일·마감 상태는 맞춘다(옥류서원 사례)
             _reconcile_open_state(db, row, state or {}, counts)
+            # 요약에만 금액이 있는 글은 구조화 칸(임대조건)도 맞춘다 — 화면이 '공고문 확인'으로 비지 않게(2026-12-12)
+            _reconcile_money(db, row, state or {}, counts)
         refined = refined_payload(row)
         if keep_ai:
             # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.
