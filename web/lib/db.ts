@@ -556,15 +556,21 @@ type RelatedRow = ProgramRow & { apply_end?: string | null; deadline?: string | 
 /**
  * 유사 공고 후보 — 지금 신청 가능한 글을 마감 가까운 순으로 넉넉히(120) 읽는다.
  * 마감일이 지난 글은 쿼리에서 한 번(이중 방어), 점수 계산에서 한 번 더 거른다(lib/related.ts).
+ *
+ * 2026-12-12 (전송량 절감) — 예전에는 `.neq("slug", 지금 글)` 로 글마다 다른 SQL 을 던졌다.
+ * 공개 읽기는 Next Data Cache 에 다음 배포까지 담기는데(lib/supabase.ts PUBLIC_REVALIDATE),
+ * **SQL 문자열이 다르면 서로 다른 항목**이라 상세 36쪽이 배포마다 후보 36벌(약 100KB)을
+ * 각각 다시 받아 왔다. 지금 글 빼기는 이미 점수식이 하므로(lib/related.ts excludeSlug)
+ * 쿼리에서 빼고, 모든 상세가 같은 SQL 한 벌을 나눠 쓴다 — 배포 1회당 DB 읽기가 1회로 줄어든다.
+ * (화면 결과는 같다: 고른 뒤에 지금 글이 빠진다.)
  */
-async function relatedPool(excludeSlug: string, limit = 120): Promise<RelatedRow[]> {
+async function relatedPool(limit = 120): Promise<RelatedRow[]> {
   const { data, error } = await publicDb()
     .from("home_programs")
     .select(RELATED_COLUMNS)
     .in("status", VISIBLE_STATUS)
     .in("category", DB_CATEGORY_VALUES)
     .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
-    .neq("slug", excludeSlug)
     .order("apply_end", { ascending: true, nullsFirst: false })
     .order("created_at", { ascending: false })
     .limit(limit);
@@ -609,7 +615,7 @@ function relatedQueryOf(args: RelatedArgs) {
  */
 export async function listDetailRelated(args: RelatedArgs): Promise<{ same: ProgramRecord[]; related: ProgramRecord[] }> {
   const limit = args.limit ?? 4;
-  const rows = await relatedPool(args.slug);
+  const rows = await relatedPool();
   const query = relatedQueryOf(args);
   const ranked = rankRelated(rows, query);
   const sameRows = ranked.filter((item) => sameRegion(item.row, query)).slice(0, limit).map((item) => item.row);
@@ -627,7 +633,7 @@ export async function listDetailRelated(args: RelatedArgs): Promise<{ same: Prog
  * 마감 글은 드물게 열리므로 조회 한 번(120행)과 점수 계산이 붙어도 부담이 작다.
  */
 export async function listTopRelated(args: RelatedArgs): Promise<ProgramRecord[]> {
-  const rows = await relatedPool(args.slug);
+  const rows = await relatedPool();
   const picked = rankRelated(rows, relatedQueryOf(args)).slice(0, args.limit ?? 3).map((item) => item.row);
   return withReviewCounts(picked.map(toProgramRecord));
 }
