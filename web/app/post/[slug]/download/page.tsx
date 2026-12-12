@@ -32,7 +32,7 @@ import { notFound } from "next/navigation";
 import AdGate from "@/components/AdGate";
 import TrustBox from "@/components/TrustBox";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
-import { findProgramForDetail, isExpired, listSitemapPrograms, listOpenProgramsByCategory } from "@/lib/db";
+import { findProgramForDetail, isExpired, listDetailSlugs, listOpenProgramsByCategory } from "@/lib/db";
 import { kstDate } from "@/lib/deadline";
 import { resolveDetailBlocks } from "@/lib/detail-blocks";
 import { pickForm } from "@/lib/form-download";
@@ -57,7 +57,7 @@ export const revalidate = false;
  * (예전과 같은 응답), 배포 뒤 새로 들어온 글은 요청 때 그려진다. 빌드 때 DB 를 못 읽으면 미리 그리기를 건너뛴다.
  */
 export async function generateStaticParams() {
-  const rows = await listSitemapPrograms().catch(() => []);
+  const rows = await listDetailSlugs().catch(() => []);
   return rows.filter((row) => !!row.slug).slice(0, 400).map((row) => ({ slug: row.slug }));
 }
 

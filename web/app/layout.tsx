@@ -28,7 +28,9 @@ export const metadata: Metadata = {
   description: SITE_DESCRIPTION,
   keywords: ["공공임대", "행복주택", "국민임대", "영구임대", "매입임대", "전세임대", "장기전세", "LH 공고", "SH 공고", "GH 공고"],
   applicationName: SITE_NAME,
-  alternates: { canonical: "/", types: { "application/rss+xml": [{ url: "/rss.xml", title: "공공임대모아 새 소식" }] } },
+  // canonical 은 여기 두지 않는다 — 레이아웃 값은 자기 canonical 이 없는 모든 하위 페이지(404 포함)로 내려가
+  // 그 페이지들이 "홈을 가리키는 대체 페이지"로 색인에서 빠졌다(2026-12-12 서치콘솔). 홈은 app/page.tsx 가 정한다.
+  alternates: { types: { "application/rss+xml": [{ url: "/rss.xml", title: "공공임대모아 새 소식" }] } },
   openGraph: {
     type: "website",
     locale: "ko_KR",

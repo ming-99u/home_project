@@ -6,7 +6,7 @@
  * 그 간극을 이 파일의 매퍼가 흡수합니다. UI를 영문 키로 정리하면 매퍼만 걷어내면 됩니다.
  */
 import { cardSummary } from "./card-summary";
-import { collapseAmendments } from "./amendments";
+import { collapseAmendments, groupHeads, supersededBy } from "./amendments";
 import { db, publicDb, sanitizeSearchTerm, PUBLIC_REVALIDATE } from "./supabase";
 import { countReviewsByProgram } from "./community";
 import { countFieldTips } from "./reviews";
@@ -938,33 +938,110 @@ export async function latestProgramCheckedAt(): Promise<string | null> {
   return kstDate((data as { collected_at: string | null } | null)?.collected_at ?? null);
 }
 
-/** 사이트맵용 — 공개 중인 지원사업 slug·갱신일 */
-export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: string | null }[]> {
-  // 2026-11-25: 캐시 없는 db() → publicDb(). 사이트맵 라우트 자체가 15분 ISR 캐시(revalidate)라
-  // 낡은 판 문제는 라우트가 막고, 행을 매번 실시간으로 읽을 필요가 없어졌다.
-  // (11-11 에 며칠 전 판이 나간 것은 Vercel CDN 이 s-maxage 판을 계속 돌려준 탓이었다)
-  const { data, error } = await dropEnterpriseOnly(
-    publicDb()
-      .from("home_programs")
-      .select("slug,collected_at,source_updated_at,created_at,apply_end,deadline")
-      .in("status", VISIBLE_STATUS)
-      .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
-  )
-    .not("slug", "is", null)
-    .limit(5000);
-  if (error) throw new Error(`사이트맵 home_programs 조회 실패: ${error.message}`);
-  type SitemapRow = {
-    slug: string;
-    collected_at: string | null;
-    source_updated_at: string | null;
-    created_at: string | null;
-    apply_end: string | null;
-    deadline: string | null;
+/** 사이트맵·묶음 대표 계산에 쓰는 행 — 공개 중이고 아직 마감 전인 글 */
+type OpenGroupRow = {
+  slug: string;
+  name: string | null;
+  region: string | null;
+  district: string | null;
+  complex_name: string | null;
+  provider_name: string | null;
+  extra: unknown;
+  collected_at: string | null;
+  source_updated_at: string | null;
+  created_at: string | null;
+  apply_end: string | null;
+  deadline: string | null;
+};
+
+let openGroupCache: { at: number; rows: Promise<OpenGroupRow[]> } | null = null;
+const OPEN_GROUP_TTL_MS = 10 * 60 * 1000;
+
+/**
+ * 공개 중·마감 전 글 전체 — 목록 기본 순서(마감 가까운 순, 같으면 최신)로.
+ * 배포 때 상세 페이지 수백 개가 같은 값을 쓰므로 한 번 읽어 10분 둔다(실패하면 다음 호출이 다시 읽는다).
+ */
+async function listOpenGroupRows(): Promise<OpenGroupRow[]> {
+  const now = Date.now();
+  if (openGroupCache && now - openGroupCache.at < OPEN_GROUP_TTL_MS) return openGroupCache.rows;
+  const rows = (async () => {
+    // 2026-11-25: 캐시 없는 db() → publicDb(). 사이트맵 라우트 자체가 배포 때 한 번 만들어진다.
+    const { data, error } = await dropEnterpriseOnly(
+      publicDb()
+        .from("home_programs")
+        .select(
+          "slug,name,region,district,complex_name,provider_name,extra,collected_at,source_updated_at,created_at,apply_end,deadline"
+        )
+        .in("status", VISIBLE_STATUS)
+        .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
+    )
+      .not("slug", "is", null)
+      .order("apply_end", { ascending: true, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .limit(5000);
+    if (error) throw new Error(`사이트맵 home_programs 조회 실패: ${error.message}`);
+    // 마감 문구에만 날짜가 있는 공고도 날짜로 한 번 더 거른다(2026-12-07) — 목록·llms 와 같은 기준
+    return ((data ?? []) as OpenGroupRow[]).filter((r) => !isPastEnd(r.apply_end, r.deadline));
+  })();
+  openGroupCache = { at: now, rows };
+  rows.catch(() => {
+    if (openGroupCache?.rows === rows) openGroupCache = null;
+  });
+  return rows;
+}
+
+/** 묶음 대표 계산용 레코드 — 목록(toProgramRecord)과 같은 칸 이름, id 는 slug */
+function groupRecord(r: OpenGroupRow) {
+  return {
+    id: r.slug,
+    fields: {
+      사업명: r.name ?? "",
+      시도: r.region ?? undefined,
+      시군구: r.district ?? undefined,
+      단지: r.complex_name ?? undefined,
+      공사: r.provider_name ?? undefined,
+    },
   };
-  // 마감 문구에만 날짜가 있는 공고도 날짜로 한 번 더 거른다(2026-12-07) — 목록·llms 와 같은 기준
-  return ((data ?? []) as SitemapRow[])
-    .filter((r) => !isPastEnd(r.apply_end, r.deadline))
+}
+
+/**
+ * 사이트맵용 — 공개 중인 지원사업 slug·갱신일.
+ *
+ * 2026-12-12 서치콘솔 정리: 상세가 noindex 이거나 다른 글을 canonical 로 가리키는 글은 넣지 않는다.
+ *  · 정정공고로 대체된 글(extra.superseded_by) — 상세가 noindex 다. 지금은 파이프라인이 status 를 내려
+ *    여기 오지 않지만, 상태와 표시가 어긋나도 사이트맵이 noindex 글을 색인 요청하지 않게 한 번 더 막는다.
+ *  · 같은 공고 묶음(lib/amendments)의 대표가 아닌 글 — 목록처럼 한 장만 넣는다(옥류서원 `sh-314619`·`sh-314244`).
+ */
+export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: string | null }[]> {
+  const rows = (await listOpenGroupRows()).filter((r) => !supersededBy(r.extra));
+  const heads = groupHeads(rows.map(groupRecord));
+  return rows
+    .filter((r) => (heads.get(r.slug) ?? r.slug) === r.slug)
     .map((r) => ({ slug: r.slug, lastmod: r.collected_at || r.source_updated_at || r.created_at || null }));
+}
+
+/**
+ * 배포 때 미리 그릴 상세 slug — 공개 중·마감 전 글 전부(묶음 대표가 아닌 글도 주소로는 열리니 미리 그린다).
+ * 사이트맵(listSitemapPrograms)은 여기서 noindex·대표 아님을 뺀 부분집합이다.
+ */
+export async function listDetailSlugs(): Promise<{ slug: string }[]> {
+  return (await listOpenGroupRows()).map((r) => ({ slug: r.slug }));
+}
+
+/**
+ * 같은 공고 묶음의 대표 글 slug — 상세 canonical 용. 대표이거나 묶음을 모르면 null.
+ * 조회가 실패해도 상세는 자기 주소를 canonical 로 두면 되므로 null 로 넘긴다.
+ */
+export async function programGroupHead(slug: string): Promise<string | null> {
+  try {
+    const rows = (await listOpenGroupRows()).filter((r) => !supersededBy(r.extra));
+    if (!rows.some((r) => r.slug === slug)) return null;
+    const head = groupHeads(rows.map(groupRecord)).get(slug);
+    return head && head !== slug ? head : null;
+  } catch (err) {
+    console.error("[programGroupHead] 묶음 조회 실패:", err);
+    return null;
+  }
 }
 
 export async function listPublishedPosts(
