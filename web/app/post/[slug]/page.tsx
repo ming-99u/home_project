@@ -39,7 +39,8 @@ import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/a
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
 import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
 import { calculatorHref, mergeTerms, rentalLine, termsFromGuideRent, type RentalTerms } from "@/lib/rental-terms";
-import { tidyAmountText } from "@/lib/display-format";
+import { stripLeadingBoilerplateHtml, tidyAmountText } from "@/lib/display-format";
+import { stripBoilerplateLead } from "@/lib/card-summary";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
 import PitfallsBlock from "@/components/PitfallsBlock";
@@ -196,7 +197,8 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         제목: program.name ?? "",
         슬러그: program.slug ?? slug,
         카테고리: program.category ?? "",
-        요약: program.summary ?? undefined,
+        // 앞머리의 상투 안내문("□ LH에서는 마이홈센터…")만 떼고 뒤 문장은 살린다 — 카드 요약·리드·메타설명·JSON-LD (2026-12-12)
+        요약: stripBoilerplateLead(program.summary) || undefined,
         지원금액: program.amount ?? undefined,
         지원대상: program.target ?? undefined,
         신청방법: program.apply_method ?? undefined,
@@ -460,8 +462,11 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   const dday = dl.days === null ? null : dl.dday;
   const deadline = dday ? `${dl.text} · ${dl.dday}` : dl.text;
   // 본문 속 맨글자 주소(gwwell.kr/…, 네이버 단축 주소)는 눌리게
-  const [bodyA, bodyB] = post.가공본문 && post.본문_HTML ? splitRefinedHtml(post.본문_HTML, !!post.문의).map(linkifyHtml) as [string, string] : ["", ""];
-  const legacyHtml = !post.가공본문 && post.본문_HTML ? linkifyHtml(post.본문_HTML) : null;
+  // 본문 첫 문단이 상투 안내문("□ LH에서는 마이홈센터…")이면 걷어 내고 보여 준다 (2026-12-12)
+  const [bodyA, bodyB] = post.가공본문 && post.본문_HTML
+    ? (splitRefinedHtml(post.본문_HTML, !!post.문의).map((part) => linkifyHtml(stripLeadingBoilerplateHtml(part))) as [string, string])
+    : ["", ""];
+  const legacyHtml = !post.가공본문 && post.본문_HTML ? linkifyHtml(stripLeadingBoilerplateHtml(post.본문_HTML)) : null;
 
   // 신청 버튼 — 방문 전용인데 "공식 사이트에서 신청하기" 라고 쓰면 눌러도 공고문만 나온다
   // 마감된 글은 신청 페이지 대신 공고 원문으로 보낸다 (신청 페이지는 이미 닫혔거나 오류 화면이다)

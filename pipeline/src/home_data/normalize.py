@@ -563,6 +563,10 @@ _BOILERPLATE_SUMMARY = re.compile(
     r"\[?\s*예비입주자\s*발표\s*및\s*계약\s*안내\s*\]?(?:를)?\s*참조|"
     # 단지 서비스 안내 — "본 단지는 … MyMy서비스 적용 단지입니다"(2026-12-10 김제하동)
     r"MyMy\s*서비스|적용\s*단지입니다|"
+    # LH 매입임대 상세 첫머리 — "□ LH에서는 마이홈센터(☏1600-1004, 내선번호 2번→3번)를 통해 …
+    #   상담을 실시하고 있습니다." 카드 요약·본문 도입부가 모든 공고에서 이 문장으로 시작했다(2026-12-12 점검).
+    #   위의 '상담을 실시하고 있(?:으나|으며)'는 "…있습니다"를 놓쳐 이 문장을 걸러 내지 못했다.
+    r"마이홈센터|상담을\s*실시하고\s*있|"
     r"청약\s*신청은\s*인터넷|모집공고문을\s*반드시\s*숙지|"
     # LH 상세 템플릿 문장 — 모든 공고에 같게 붙는다
     r"인터넷청약신청\s*가능\s*여부는\s*공고문을\s*확인|현장신청만\s*가능한\s*경우)"
@@ -619,6 +623,70 @@ def first_useful_sentence(text: object, limit: int = 140) -> str:
         if not is_boilerplate_summary(sentence):
             return sentence[:limit]
     return ""
+
+
+# 문장 경계 — 요약·본문 앞머리의 상투 안내문만 떼어 낼 때 쓴다
+_SENTENCE_BOUNDARY = re.compile(r"(?<=[.다요음임함])\s+")
+
+
+def strip_boilerplate_lead(text: object, *, limit: int = 3) -> str:
+    """**앞머리**에 붙은 상투 안내문 문장만 걷어 낸 나머지.
+
+    왜 (2026-12-12 이용자 점검)
+      LH 매입임대 상세는 본문 첫 문장이 거의 늘
+      "□ LH에서는 마이홈센터(☏1600-1004, 내선번호 2번→3번)를 통해 모집공고의 내용과 관련하여 자세한
+       안내가 이루어질 수 있도록 상담을 실시하고 있습니다." 이고, 2차 가공이 그 문장을 요약 앞에 붙여
+      카드·리드가 모든 공고에서 같은 말로 시작했다(lh:…1156·1157·1160).
+
+    is_boilerplate_summary 는 요약 **전체**를 버릴지 정하는 함수라, 뒤에 쓸 만한 문장이 남아 있어도
+    통째로 대상 칸으로 바꿔 버린다. 여기서는 앞에서부터 상투 문장만 떼고 **뒤 문장은 그대로** 둔다 —
+    새 사실을 만들지 않고, 원문에 있는 문장만 남긴다.
+    """
+    body = clean(text)
+    if not body:
+        return ""
+    parts = [part for part in _SENTENCE_BOUNDARY.split(body) if part]
+    cut = 0
+    while cut < len(parts) and cut < limit and is_boilerplate_summary(parts[cut]):
+        cut += 1
+    return " ".join(parts[cut:]).strip()
+
+
+def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """요약문에 적힌 보증금·월세 — "보증금 5,500만원에 월 62만원으로 시세의 80% 수준".
+
+    왜 (2026-12-12 점검 sh-314746)
+      공고 본문·첨부에 "임대보증금" 표기가 없고 2차 가공 요약에만 "보증금 5,500만원 · 월 62만원"이 있으면
+      상세 '임대조건'이 '공고문 확인'으로 비었다. 공고문 표를 못 읽은 글도 요약에 적힌 숫자는 사실이므로
+      그 값으로 빈 칸만 채운다 — 요약에 없으면 아무것도 만들지 않는다.
+    """
+    body = clean(text)
+    if not body:
+        return (None, None), (None, None)
+
+    def find(pattern: str, lo: int, hi: int) -> tuple[int | None, int | None]:
+        values = [
+            value
+            for match in re.finditer(pattern, body)
+            for value in (won(group) for group in match.groups() if group)
+            if value is not None and lo <= value <= hi
+        ]
+        if not values:
+            return None, None
+        return min(values), max(values)
+
+    # "보증금 5,500만원" · "보증금 100만원~200만원" 둘 다 읽는다
+    deposit = find(
+        r"(?:임대)?\s*보증금\s*(?:은|는|이|가)?\s*([\d,]+\s*(?:억\s*)?[\d,]*\s*만?\s*원)(?:\s*[~∼\-–]\s*([\d,]+\s*만?\s*원))?",
+        100_000,
+        900_000_000,
+    )
+    rent = find(
+        r"(?:매월|월\s*임대료|월세|월)\s*(?:은|는|이|가)?\s*([\d,]+\s*만?\s*원)(?:\s*[~∼\-–]\s*([\d,]+\s*만?\s*원))?",
+        10_000,
+        3_000_000,
+    )
+    return deposit, rent
 
 
 def card_summary(*, amount: str = "", target: str = "", end: str | None = None, fallback: str = "") -> str:

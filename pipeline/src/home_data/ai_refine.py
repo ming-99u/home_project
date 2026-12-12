@@ -19,7 +19,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
-from . import indexnow, pipeline, quality, refine, source
+from . import indexnow, normalize, pipeline, quality, refine, source
 from .pipeline import AI, PENDING_STATUS, SKIPPED_STATUS
 
 QUEUE_SCHEMA = "home-data/refine-queue@2"  # @2: attachment_text → source·source_parts, receipts 필수
@@ -203,6 +203,39 @@ def receipt_problems(item: dict[str, Any], row: dict[str, Any]) -> list[str]:
     return [f"원문을 끝까지 읽지 않음 (확인표 {matched}/{len(expected)})"]
 
 
+def _money_fields(row: dict[str, Any], summary: str) -> dict[str, Any]:
+    """AI 가 쓴 요약문의 보증금·월세 → home_programs 의 빈 구조화 칸.
+
+    2026-12-12 점검(sh-314746): 요약은 "보증금 5,500만원에 월 62만원"이라고 하는데
+    상세 '임대조건'은 "공고문 확인", 카드·JSON-LD 금액도 비어 있었다. 공고문 표를 읽지 못한 글도
+    요약에 적힌 숫자는 공고문에서 읽은 사실이므로, **비어 있는 칸만** 그 값으로 채운다.
+    """
+    deposit, rent = normalize.summary_money(summary)
+    fields: dict[str, Any] = {}
+    if deposit[0] and not row.get("deposit_min"):
+        fields["deposit_min"] = deposit[0]
+        fields["deposit_max"] = deposit[1] or deposit[0]
+    if rent[0] and not row.get("rent_min"):
+        fields["rent_min"] = rent[0]
+        fields["rent_max"] = rent[1] or rent[0]
+    if fields and not str(row.get("amount") or "").strip():
+        from .sources.base import fill_amount
+
+        # 비어 있던 칸에 넣은 값이 바로 `fields` 에 있으니, 있으면 그것을, 없으면 DB 값을 쓴다
+        deposit_range = (
+            fields.get("deposit_min") or row.get("deposit_min") or 0,
+            fields.get("deposit_max") or row.get("deposit_max") or 0,
+        )
+        rent_range = (
+            fields.get("rent_min") or row.get("rent_min") or 0,
+            fields.get("rent_max") or row.get("rent_max") or 0,
+        )
+        amount = fill_amount(deposit_range, rent_range)
+        if amount:
+            fields["amount"] = amount
+    return fields
+
+
 def build_guide(item: dict[str, Any], row: dict[str, Any], *, now: dt.datetime | None = None) -> tuple[dict[str, Any], list[str]]:
     """AI 가 쓴 칸을 초안 위에 얹고 공개 검사를 돌린다 → (guide, 문제 목록). guide 에는 pitfalls 가 같이 들어 있다."""
     written = item.get("guide")
@@ -264,9 +297,12 @@ def apply(db: Any, payload: dict[str, Any], *, dry_run: bool = False, now: dt.da
                 report["stale" if result == "stale" else "missing"].append(program_id)
                 continue
             fields: dict[str, Any] = {}
-            summary = str(item.get("summary") or "").strip()
+            summary = normalize.strip_boilerplate_lead(str(item.get("summary") or "").strip())
             if summary:
                 fields["summary"] = summary[:300]
+                # 요약에 적힌 보증금·월세로 비어 있는 구조화 칸을 채운다 — 요약만 금액을 말하고
+                # 상세 '임대조건'·카드·JSON-LD 는 '공고문 확인'으로 비던 문제(2026-12-12 sh-314746)
+                fields.update(_money_fields(row, summary))
             if row.get("status") == PENDING_STATUS:
                 fields["status"] = "published"
             if fields and not db.patch_program(program_id, fields, content_hash=str(row["content_hash"])):

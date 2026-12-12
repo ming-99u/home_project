@@ -5,7 +5,6 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import { Card } from "@astryxdesign/core/Card";
 import { Banner } from "@astryxdesign/core/Banner";
-import { Button } from "@astryxdesign/core/Button";
 import { TextInput } from "@astryxdesign/core/TextInput";
 import { Badge } from "@astryxdesign/core/Badge";
 import { Selector } from "@astryxdesign/core/Selector";
@@ -51,14 +50,7 @@ export default function EligibilityClient({
   const base100 = incomeLimit(hh, 100, rules);
 
   return (
-    <div className="mx-auto max-w-2xl px-4 py-10">
-      <Button variant="ghost" size="sm" href="/calculator" label="← 계산기 목록" className="mb-4" />
-      <Heading level={1}>소득·자산 자격 체크기</Heading>
-      <Text as="p" color="secondary" className="mt-2">
-        {rules.asOf} · 가구원수와 소득·자산·자동차를 넣으면 신청할 수 있는 공공임대 유형을 알려 드려요.
-        공고마다 세부 기준이 다르니 마지막에는 공고문으로 확인하세요.
-      </Text>
-
+    <div className="mx-auto max-w-2xl px-4 pb-10">
       <Card elevation="low" className="mt-6 p-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Selector

@@ -99,6 +99,59 @@ def _document_key(name: str) -> str:
     return re.sub(r"\s+", "", (name or "").rsplit(".", 1)[0]).lower()
 
 
+# 글꼴이 깨진 HWP — 사용자 정의 영역(PUA)·치환 문자만 남는다
+_BROKEN_CHARS = re.compile("[\ue000-\uf8ff\ufffd]")
+# 배포용 HWP 를 잘못 읽으면 공고 제목 한 줄(160자 안팎)만 나온다 — PDF 로 다시 볼 기준
+POOR_TEXT_CHARS = 400
+
+
+def text_is_poor(text: str) -> bool:
+    """글꼴이 깨졌거나 너무 적게 뽑힌 본문인지 — 같은 문서의 PDF 로 보완할지 정한다.
+
+    왜 (2026-12-12 점검 gh-864)
+      GH 공고는 같은 이름의 hwp·pdf 를 같이 올리고, 파이프라인은 먼저 읽힌 hwp 가 **한 글자라도**
+      나오면 pdf 를 건너뛰었다. '배포용 HWP'는 글꼴이 없으면 일부(160자)만 뽑혀도 ok 로 통과해,
+      보증금·월세 칸이 빈 채 공개됐다. 같은 문서의 PDF 를 읽을 수 있으면 그쪽이 원본이다.
+    """
+    body = (text or "").strip()
+    if not body:
+        return True
+    if len(_BROKEN_CHARS.findall(body)) / len(body) > 0.02:
+        return True
+    # 공고문이라면 이보다는 많다 — 제목·안내 한 줄만 뽑힌 배포용 HWP
+    return len(re.findall(r"[가-힣0-9]", body)) < 120
+
+
+def _text_score(text: str) -> int:
+    """읽을 만한 글자 수 — 한글·영숫자를 세고 깨진 글자는 감점한다."""
+    body = text or ""
+    readable = len(re.findall(r"[가-힣0-9A-Za-z]", body))
+    return readable - 20 * len(_BROKEN_CHARS.findall(body))
+
+
+def _clearly_better(candidate: str, current: str) -> bool:
+    """다른 형식이 **확실히** 더 잘 읽혔는지 — 비슷하면 먼저 읽힌 파일을 그대로 둔다.
+
+    조금 나은 정도로 갈아타면 매일 수집이 형식을 오가며 본문·해시가 흔들린다(upsert 가 'changed' 로 본다).
+    """
+    score, base = _text_score(candidate), _text_score(current)
+    return score >= max(base + 200, base * 2)
+
+
+def _sibling_document(item: Attachment, ordered: list[Attachment]) -> Attachment | None:
+    """이름이 같고 확장자만 다른 첨부 — 보완용 **PDF 를 먼저** 본다."""
+    key = _document_key(item.name)
+    siblings = [
+        other
+        for other in ordered
+        if other.name != item.name and _document_key(other.name) == key and is_supported_attachment(other.name)
+    ]
+    if not siblings:
+        return None
+    siblings.sort(key=lambda other: 0 if other.name.lower().endswith(".pdf") else 1)
+    return siblings[0]
+
+
 def read_attachments(
     items: list[Attachment], *, timeout: float = 40, referer: str | None = None
 ) -> tuple[str, list[dict[str, Any]], str]:
@@ -114,7 +167,16 @@ def read_attachments(
     meta: list[dict[str, Any]] = []
     stored: set[str] = set()
     total = 0
-    for index, item in enumerate(pick_text_attachments(items)):
+    ordered = pick_text_attachments(items)
+    # 같은 문서의 다른 형식으로 미리 읽어 둔 결과 — 다음 차례에 또 내려받지 않고 그대로 쓴다
+    prefetched: dict[str, tuple[attachments.Downloaded, attachments.Extraction]] = {}
+    # 글꼴이 깨진 hwp 대신 쓴 pdf — 다음 차례에서 건너뛴다
+    tried: set[str] = set()
+    # 한 번 비교한 문서 — 반대 방향으로 또 내려받지 않는다
+    compared: set[str] = set()
+    for index, item in enumerate(ordered):
+        if item.name in tried:
+            continue
         key = _document_key(item.name)
         store = key not in stored and len(meta) < MAX_FILES
         if store and total >= MAX_ATTACHMENT_CHARS:
@@ -124,14 +186,50 @@ def read_attachments(
             continue
         record: dict[str, Any] = {"name": item.name, "url": item.url, "full": True}
         try:
-            downloaded = attachments.fetch_attachment(item.url, timeout=timeout, referer=referer)
-            extraction = attachments.extract_text(downloaded.name or item.name, downloaded.data)
+            if item.name in prefetched:
+                downloaded, extraction = prefetched.pop(item.name)
+            else:
+                downloaded = attachments.fetch_attachment(item.url, timeout=timeout, referer=referer)
+                extraction = attachments.extract_text(downloaded.name or item.name, downloaded.data)
             record.update(extraction.to_meta())
             record["method"] = extraction.method
             if extraction.warnings:
                 record["warnings"] = extraction.warnings[:3]
             if extraction.truncated:
                 record["truncated"] = True
+            # 글꼴이 깨진 배포용 HWP — 같은 문서의 PDF 가 있으면 그쪽으로 읽는다(2026-12-12)
+            if extraction.ok and text_is_poor(extraction.text) and key not in compared:
+                compared.add(key)
+                sibling = _sibling_document(item, ordered)
+                if sibling is not None and sibling.name not in tried:
+                    try:
+                        if sibling.name in prefetched:
+                            other, other_extraction = prefetched[sibling.name]
+                        else:
+                            other = attachments.fetch_attachment(sibling.url, timeout=timeout, referer=referer)
+                            other_extraction = attachments.extract_text(other.name or sibling.name, other.data)
+                            prefetched[sibling.name] = (other, other_extraction)
+                    except attachments.AttachmentError as error:
+                        record.setdefault("warnings", []).append(
+                            f"같은 문서의 다른 형식({sibling.name})을 받지 못했습니다: {str(error)[:80]}"
+                        )
+                        other_extraction = None
+                    if (
+                        other_extraction is not None
+                        and other_extraction.ok
+                        and _clearly_better(other_extraction.text, extraction.text)
+                    ):
+                        record["replaced_by"] = sibling.name
+                        record.setdefault("warnings", []).append(
+                            f"{item.name} 글자가 부실해 같은 문서의 {sibling.name} 로 읽었습니다."
+                        )
+                        downloaded, extraction = other, other_extraction
+                        prefetched.pop(sibling.name, None)
+                        tried.add(sibling.name)
+                        record.update(extraction.to_meta())
+                        record["method"] = extraction.method
+                        if extraction.truncated:
+                            record["truncated"] = True
             if extraction.ok:
                 title = downloaded.name or item.name
                 text = extraction.text

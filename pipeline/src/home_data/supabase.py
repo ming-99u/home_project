@@ -214,6 +214,8 @@ class Supabase:
     # ── AI 2차 가공(ai_refine) ────────────────────────────
     STATE_SELECT = (
         "id,slug,status,views,apply_end,deadline,content_hash,attachment_hash,attachment_meta,summary,"
+        # 임대조건·금액은 요약에만 적혀 있을 때 구조화 칸을 채우는 데 쓴다(2026-12-12 sh:314746)
+        "deposit_min,deposit_max,rent_min,rent_max,amount,"
         "refined_by:guide->>refined_by,ai_content_hash:guide->>content_hash,ai_attachment_hash:guide->>attachment_hash"
     )
 
