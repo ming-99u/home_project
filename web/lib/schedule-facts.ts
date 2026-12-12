@@ -128,7 +128,7 @@ export function alignScheduleRows(
   const endDay = isoDay(applyEnd);
   if (!bounds) {
     const keep = ([key, value]: readonly [string, string]): boolean =>
-      key !== "접수" || !endDay || !FULL_DATE_TEST.test(value) || mentionsDay(value, endDay);
+      key !== "접수" || !endDay || !allDaysAfter(value, endDay);
     return rows.filter(keep).map(([key, value]) => [key, value]);
   }
   const range = `${bounds.start.replace(/-/g, ".")} ~ ${bounds.end.replace(/-/g, ".")}`;
@@ -151,8 +151,19 @@ function applyBounds(
   return fromWhen ? { start: fromWhen[0], end: fromWhen[1] } : null;
 }
 
-/** 값에 연도가 붙은 날짜가 있는가 — 확실히 다른 날짜일 때만 행을 걸러내기 위한 기준 */
-const FULL_DATE_TEST = /\d{4}\s*[.\-/년]\s*\d{1,2}/;
+/** 값에 연도가 붙은 날짜 — `2026.12.18`·`2026-12-18`·`2026년 12월 18일` */
+const FULL_DATE_ALL = /(\d{4})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})/g;
+
+/**
+ * 값의 날짜가 **모두** 마감일 뒤인가 — 다른 일정 칸(뒤에 오는 일정)을 집어 온 값의 모양이다.
+ * 일정이 마감보다 앞서는 표기(공고문이 더 짧은 접수 기간을 적은 경우)는 건드리지 않는다.
+ */
+function allDaysAfter(value: string, endDay: string): boolean {
+  const days = [...value.matchAll(FULL_DATE_ALL)]
+    .map((match) => isoFrom(match[1], match[2], match[3]))
+    .filter(Boolean);
+  return days.length > 0 && days.every((day) => day > endDay);
+}
 
 /** 한눈에 보기 '언제'의 날짜 구간 — `2026. 12. 14.(월) 10:00 ~ 12. 16.(수) 16:00` */
 const WHEN_RANGE =
