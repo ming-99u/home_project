@@ -191,6 +191,11 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     // 확인일 = 마지막으로 다시 본 때 — 2차 가공 반영(refined_at)과 수집(collected_at) 중 늦은 쪽
     const latestCheckedAt = laterIso(program.refined_at, program.collected_at);
     const guide = parseGuide(program.guide);
+    // 요약 한 값만 정리해 화면(리드·카드)·메타설명·JSON-LD 가 같은 문장을 쓰게 한다 (2026-12-12).
+    // 메타설명만 원본 summary 를 쓰면 <meta name="description">·og·twitter·JSON-LD 에
+    // "□ LH에서는 마이홈센터… 상담을 실시하고 있습니다." 안내문이 그대로 남는다
+    // (lh:…1156·1157·1160). 요약이 안내문뿐이라 정리 후 빈 값이 되는 경우에는 메타설명도 비운다.
+    const cleanSummary = stripBoilerplateLead(program.summary) || undefined;
     return {
       data: {
         id: program.id,
@@ -198,7 +203,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         슬러그: program.slug ?? slug,
         카테고리: program.category ?? "",
         // 앞머리의 상투 안내문("□ LH에서는 마이홈센터…")만 떼고 뒤 문장은 살린다 — 카드 요약·리드·메타설명·JSON-LD (2026-12-12)
-        요약: stripBoilerplateLead(program.summary) || undefined,
+        요약: cleanSummary,
         지원금액: program.amount ?? undefined,
         지원대상: program.target ?? undefined,
         신청방법: program.apply_method ?? undefined,
@@ -210,7 +215,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         신청방식: applyMode(program.apply_method),
         시도: program.region ?? undefined,
         시군구: program.district ?? undefined,
-        메타설명: program.summary ?? undefined,
+        메타설명: cleanSummary,
         본문_HTML: program.content_html
           ? refined ? program.content_html : extractBodyContent(program.content_html)
           : null,
