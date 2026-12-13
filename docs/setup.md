@@ -128,7 +128,7 @@ GitHub App 권한 때문에 `.github/workflows/*.yml` 로 바로 push 하면 403
 
 ## 7. 매일 자동 수집
 
-`daily-collect.yml` 은 매일 06:30 KST(21:30 UTC)에 돕니다. 한 번 손으로 돌려 확인하세요:
+`daily-collect.yml` 은 매일 06:15 KST(21:15 UTC)에 돕니다. 한 번 손으로 돌려 확인하세요:
 **Actions → 매일 공공임대 수집 → Run workflow** (`limit=3` 으로 먼저).
 
 반영(`apply-refined`)이 하는 일:
