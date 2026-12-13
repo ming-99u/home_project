@@ -14,7 +14,9 @@ export default function NotOfficialNotice() {
   return (
     <div className="not-official-notice" role="note">
       <p>
-        <span aria-hidden="true">ⓘ</span> 공공임대모아는 <strong>공사 공식 사이트가 아닌</strong> 민간 정보 서비스예요. 접수·자격 확인은 해당 공사에서 하세요.{" "}
+        <span aria-hidden="true">ⓘ</span> 공공임대모아는 <strong>공사 공식 사이트가 아닌</strong> 민간 정보 서비스예요.{" "}
+        {/* `접수·자격` 은 한 덩어리로 둔다 — 좁은 폭에서 구분점(·) 뒤가 줄바꿈돼 구분점만 남았다(2026-12-13) */}
+        <span className="whitespace-nowrap">접수·자격 확인은</span> 해당 공사에서 하세요.{" "}
         <Link href="/about">자세히</Link>
       </p>
     </div>

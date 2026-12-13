@@ -41,9 +41,10 @@ export default async function OpenProgramsPage() {
   const soon = records.filter((r) => r.dday !== null && r.dday >= 0 && r.dday <= 7);
   const open = records.filter((r) => r.dday !== null && r.dday > 7);
   const always = records.filter((r) => r.dday === null);
-  // '지금 신청'은 기간이 확인된 글만 센다 — 마감일이 없어 일정 확인이 필요한 글을 총계에 넣으면
-  // "지금 신청할 수 있는 38건" 안내와 실제가 달라진다(2026-12-09: 그 38건 중 3건이 일정 확인·기업 글).
-  const total = soon.length + open.length;
+  // 2026-12-13: '지금 신청'을 마감일이 확인된 글만 세어 35 로 보여 주고, 같은 화면의 홈·API 는 38/37/36
+  //  이었다. 이제 `/open` 도 **목록 전체(정정공고 병합 후)** 를 총수로 쓰고, 일정 확인 글은 그 안에
+  //  포함된다는 것을 괄호로 밝힌다 — 네 숫자가 한 기준으로 맞는다.
+  const total = records.length;
   // 얇은 목록이면 광고·색인을 거둔다 (다른 목록 화면과 같은 규칙)
   const thin = isThinListing(total);
   // 대상 계층 칩 — 제목·지원대상 낱말로 센다 (lib/audience.ts)
@@ -93,7 +94,8 @@ export default async function OpenProgramsPage() {
           지금 신청할 수 있는 공고 <strong>{total}</strong>건 · 마감임박 <strong className="text-[var(--danger)]">{soon.length}</strong>건
           {always.length > 0 && (
             <>
-              {" · "}일정 확인 <strong>{always.length}</strong>건 <span className="text-[var(--text-subtle)]">(아래 &lsquo;상시·기간 확인&rsquo;)</span>
+              {" · "}일정 확인 <strong>{always.length}</strong>건 포함{" "}
+              <span className="text-[var(--text-subtle)]">(아래 &lsquo;상시·기간 확인&rsquo;)</span>
             </>
           )}
         </Text>

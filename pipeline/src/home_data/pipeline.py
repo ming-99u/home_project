@@ -290,8 +290,14 @@ def collect(
         except Exception as error:  # noqa: BLE001 — 소스 하나가 죽어도 전체는 계속
             source_reports[code] = {"ok": False, "error": f"{type(error).__name__}: {error}"}
             if log:
+                for note in getattr(source, "notes", []):
+                    log(f"[{code}] {note}")
                 log(f"[{code}] 목록 실패: {error}")
             continue
+        # 소스가 알아낸 사정(차단 페이지·0행·리다이렉트)을 그대로 남긴다 — "목록 0건"만 남기지 않는다
+        if log:
+            for note in getattr(source, "notes", []):
+                log(f"[{code}] {note}")
         before = len(rows)
         if skip_closed:
             # 목록에 마감일이 있으면 상세·첨부를 받기 전에 거른다 — 자리(limit)도 쓰지 않게 먼저 뺀다

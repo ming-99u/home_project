@@ -66,13 +66,15 @@ class ShListTest(unittest.TestCase):
     def test_parses_row(self):
         from home_data import http
 
-        original = http.get_text
+        # 2026-12-13: 목록은 상태·최종 주소까지 받는 get_text_checked 를 쓴다(차단 페이지를 0건으로
+        # 삼키지 않게). 테스트도 같은 자리를 바꿔 끼운다.
+        original = http.get_text_checked
         html = fixture("sh_list.html")
-        http.get_text = lambda *a, **k: html  # type: ignore[assignment]
+        http.get_text_checked = lambda url, *a, **k: (200, url, html)  # type: ignore[assignment]
         try:
             entries = sh.ShSource().list()
         finally:
-            http.get_text = original  # type: ignore[assignment]
+            http.get_text_checked = original  # type: ignore[assignment]
         self.assertEqual(len(entries), 1)
         entry = entries[0]
         self.assertEqual(entry.source_id, "314144")
@@ -100,13 +102,13 @@ class GhListTest(unittest.TestCase):
     def test_parses_row(self):
         from home_data import http
 
-        original = http.get_text
+        original = http.get_text_checked
         html = fixture("gh_list.html")
-        http.get_text = lambda *a, **k: html  # type: ignore[assignment]
+        http.get_text_checked = lambda url, *a, **k: (200, url, html)  # type: ignore[assignment]
         try:
             entries = gh.GhSource().list()
         finally:
-            http.get_text = original  # type: ignore[assignment]
+            http.get_text_checked = original  # type: ignore[assignment]
         self.assertEqual(len(entries), 1)
         entry = entries[0]
         self.assertEqual(entry.source_id, "844")
@@ -337,6 +339,71 @@ class LhRegionTest(unittest.TestCase):
     def test_named_region_is_untouched(self):
         detail = lh.Detail(supply={"소재지": "서울특별시 종로구 옥인동"})
         self.assertEqual(lh._region(self.entry("서울특별시", "옥류서원"), detail), ("서울", ""))
+
+
+class SourceFailureNoteTest(unittest.TestCase):
+    """게시판이 막혔을 때 "목록 0건" 만 남기지 않는다 (2026-12-13).
+
+    2026-12-13 러너 로그는 `[sh] 목록 0건`·`[gh] 목록 실패: URLError` 뿐이라, 307 로 차단 페이지에
+    보내진 것인지·503 인지·그냥 빈 게시판인지 알 수 없었다. 소스가 사정을 notes 에 남기고
+    파이프라인이 `[sh] …` 로 찍는다(pipeline.collect).
+    """
+
+    def test_sh_records_block_page_redirect(self):
+        from home_data import http
+
+        original = http.get_text_checked
+        html = "<html><body>접근이 차단되었습니다</body></html>"
+        http.get_text_checked = lambda url, *a, **k: (200, "https://www.i-sh.co.kr/error/error.html", html)  # type: ignore[assignment]
+        try:
+            source = sh.ShSource()
+            entries = source.list()
+        finally:
+            http.get_text_checked = original  # type: ignore[assignment]
+        self.assertEqual(entries, [])
+        self.assertTrue(source.notes, "실패 사유가 남아야 한다")
+        self.assertIn("차단 페이지", " ".join(source.notes))
+
+    def test_sh_records_http_error(self):
+        from home_data import http
+
+        original = http.get_text_checked
+        http.get_text_checked = lambda url, *a, **k: (_ for _ in ()).throw(http.ApiError("HTTP 503 — x"))  # type: ignore[assignment]
+        try:
+            source = sh.ShSource()
+            self.assertEqual(source.list(), [])
+        finally:
+            http.get_text_checked = original  # type: ignore[assignment]
+        self.assertIn("503", " ".join(source.notes))
+
+    def test_gh_records_redirect_and_error(self):
+        from home_data import http
+
+        original = http.get_text_checked
+        html = fixture("gh_list.html")
+        http.get_text_checked = lambda url, *a, **k: (307, "https://apply.gh.or.kr/error.html", html)  # type: ignore[assignment]
+        try:
+            source = gh.GhSource()
+            source.list()
+        finally:
+            http.get_text_checked = original  # type: ignore[assignment]
+        self.assertIn("error.html", " ".join(source.notes))
+
+        http.get_text_checked = lambda url, *a, **k: (_ for _ in ()).throw(http.ApiError("요청이 실패했습니다(URLError)"))  # type: ignore[assignment]
+        try:
+            source = gh.GhSource()
+            with self.assertRaises(http.ApiError):
+                source.list()
+        finally:
+            http.get_text_checked = original  # type: ignore[assignment]
+        self.assertIn("URLError", " ".join(source.notes))
+
+    def test_pipeline_logs_notes(self):
+        """파이프라인이 notes 를 `[code] …` 로 찍는다 — 소스가 말한 사정을 로그에서 읽을 수 있게."""
+        import pathlib
+
+        text = pathlib.Path(__file__).resolve().parents[1].joinpath("src/home_data/pipeline.py").read_text()
+        self.assertIn('getattr(source, "notes", [])', text)
 
 
 if __name__ == "__main__":

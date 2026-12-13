@@ -72,14 +72,44 @@ class ShSource:
 
     def __init__(self, *, timeout: float = 40) -> None:
         self.timeout = timeout
+        # 게시판이 첫 응답에 심는 세션 쿠키(JEUSSID·WMONID 등)를 들고 다시 부른다 — 한 번 막힌
+        # 게시판이 쿠키를 받은 뒤에는 정상 목록을 주는 경우가 있다(2026-12-13)
+        self._opener, self._jar = http.cookie_opener()
+        # 수집 중 알아낸 사정 — 파이프라인이 `[{code}] …` 로 찍는다("목록 0건"만 남기지 않는다)
+        self.notes: list[str] = []
+
+    def _board_html(self, board: str, path: str) -> str:
+        """게시판 목록 HTML — 차단 페이지로 보내지면 쿠키를 들고 한 번 더 시도하고, 실패는 사유와 함께 남긴다."""
+        url = BASE + path
+        headers = {"Referer": BASE + "/main/index.do"}
+        last = "응답 없음"
+        for _ in range(2):
+            try:
+                status, final, html = http.get_text_checked(
+                    url, timeout=self.timeout, retries=0, headers=headers, opener=self._opener
+                )
+            except http.ApiError as error:
+                last = str(error)
+                continue
+            final_path = urllib.parse.urlsplit(final).path
+            if final_path != urllib.parse.urlsplit(url).path:
+                # 307 → /error/error.html. 본문을 목록으로 읽으면 "0건"이 되므로 사유를 남긴다
+                last = f"HTTP {status} → {final} (차단 페이지로 보내짐)"
+                continue
+            if not _TR.search(html):
+                last = f"HTTP {status} · 행 없음 (본문 {len(html):,}자)"
+                continue
+            return html
+        self.notes.append(f"{board} 목록 실패 — {last}")
+        return ""
 
     # ── 목록 ────────────────────────────────────────────────
     def list(self, *, size: int = 50) -> list[ListEntry]:
         entries: dict[str, ListEntry] = {}
+        self.notes = []
         for board, path in BOARDS:
-            try:
-                html = http.get_text(BASE + path, timeout=self.timeout)
-            except http.ApiError:
+            html = self._board_html(board, path)
+            if not html:
                 continue
             for row in _TR.findall(html):
                 match = _DETAIL.search(row)
