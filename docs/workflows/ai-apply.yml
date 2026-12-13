@@ -76,8 +76,9 @@ jobs:
 
       # 반영이 끝나면 다음 묶음을 바로 내보낸다 — 대기열이 곧 리필 계획이다.
       # 반영된 글은 DB 표시(refined_by·해시)로 대기열에서 빠지므로, 언제 멈춰도 다음 실행이 이어서 한다.
+      # 반영에 실패한 건이 있어도 다음 묶음은 내보낸다(edu·biz 와 같다) — 실패한 결과 파일은 비우지 않고 다음 실행이 다시 본다.
       - name: 다음 AI 가공 묶음 내보내기 (pipeline/queue 브랜치)
-        if: steps.apply.outcome == 'success'
+        if: always() && steps.fetch.outputs.items != '0'
         working-directory: pipeline
         env:
           PYTHONPATH: src

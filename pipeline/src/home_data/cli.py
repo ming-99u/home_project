@@ -43,7 +43,7 @@
 
 환경변수
   SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY   — DB 반영에만 쓴다
-  DATA_GO_KR_API_KEY                          — 공공데이터포털 분양임대공고문 API(교차 확인용)
+  DATA_GO_KR_API_KEY                          — (지금은 쓰지 않음) 공공데이터포털 API 교차 확인용 자리, 코드는 아직 없다
   INDEXNOW_KEY · INDEXNOW_SITE_URL            — 검색엔진 알림(기본값 있음, 보통 비워 둔다)
 """
 

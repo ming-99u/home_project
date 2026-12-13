@@ -257,7 +257,7 @@ def build_guide(item: dict[str, Any], row: dict[str, Any], *, now: dt.datetime |
 
 # ── 반영·공개 ───────────────────────────────────────────────
 def apply(db: Any, payload: dict[str, Any], *, dry_run: bool = False, now: dt.datetime | None = None) -> dict[str, Any]:
-    """AI 가 쓴 결과를 반영한다. 건마다 DB 를 다시 읽어, 원문 지문이 그대로인 글만 쓴다(먼저 쓴 쪽이 이긴다)."""
+    """AI 가 쓴 결과를 반영한다. 건마다 DB 를 다시 읽어, 원문 지문이 그대로인 글만 쓴다(같은 원문에 두 번 쓰면 나중 것이 남는다)."""
     items = [item for item in payload.get("items") or [] if isinstance(item, dict)]
     skips = [item for item in payload.get("skipped") or [] if isinstance(item, dict)]
     ids = [str(item.get("id") or "") for item in items + skips if item.get("id")]

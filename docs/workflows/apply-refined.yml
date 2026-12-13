@@ -8,6 +8,10 @@ on:
         description: "refine.yml 실행 번호 (비우면 최근 성공 실행)"
         default: ""
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   apply:
     runs-on: ubuntu-latest
@@ -22,13 +26,29 @@ jobs:
           python-version: "3.12"
       - run: pip install pypdf olefile
 
+      # run-id 를 비우면 download-artifact 는 "이 실행"에서 찾다가 실패한다 — 비었을 때는 refine.yml 의
+      # 최근 성공 실행 번호를 직접 찾는다(설명에 적힌 대로).
+      - name: 가져올 refine.yml 실행 정하기
+        id: run
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIVEN: ${{ github.event.inputs.run_id }}
+        run: |
+          if [ -n "$GIVEN" ]; then RUN="$GIVEN"; else
+            RUN="$(gh run list -R "$GITHUB_REPOSITORY" --workflow refine.yml --status success --limit 1 --json databaseId -q '.[0].databaseId')"
+          fi
+          if [ -z "$RUN" ]; then echo "::error::refine.yml 의 성공한 실행이 없습니다 — 먼저 refine.yml 을 돌리세요."; exit 1; fi
+          echo "refine.yml 실행 $RUN 의 결과를 씁니다"
+          echo "id=$RUN" >> "$GITHUB_OUTPUT"
+
       - name: refined.json 내려받기
         uses: actions/download-artifact@v4
         with:
           name: home-refined
           path: pipeline/data
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          run-id: ${{ github.event.inputs.run_id || '' }}
+          run-id: ${{ steps.run.outputs.id }}
 
       - name: 반영
         env:
