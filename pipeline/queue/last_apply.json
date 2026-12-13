@@ -1,6 +1,6 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-13T22:50:21+00:00",
+  "applied_at": "2026-12-13T22:58:28+00:00",
   "dry_run": false,
   "counts": {
     "applied": 1,
@@ -12,7 +12,7 @@
     "errors": 0
   },
   "applied": [
-    "gh:811"
+    "lh:2015122300021135"
   ],
   "published": [],
   "stale": [],
