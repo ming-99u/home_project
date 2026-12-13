@@ -68,6 +68,8 @@ jobs:
             --out data/programs.json
 
       - name: 첨부 하나도 못 읽었으면 알린다 (사이트 구조 변경 신호)
+        # no_text=1 로 돌리면 일부러 첨부를 안 읽으므로 이 검사는 건너뛴다(예전에는 늘 실패했다)
+        if: ${{ github.event.inputs.no_text != '1' }}
         env:
           PYTHONPATH: src
         run: |
@@ -106,6 +108,8 @@ jobs:
       # AI 2차 가공 대기열 — 새 글은 여기까지 비공개(pending)다. 피클(tools/queue/queue.sh)이나
       # Claude(MCP refine_next)가 해설을 쓰면 ai-apply.yml / refine_save 가 검사해 공개한다 (docs/ai-refine.md)
       - name: AI 2차 가공 대기열 내보내기 (pipeline/queue 브랜치)
+        # 앞 단계(수집·반영)가 실패한 날에도 이미 쌓인 대기 글은 내보낸다 — 안 그러면 AI 가공이 하루 멈춘다
+        if: ${{ !cancelled() }}
         env:
           PYTHONPATH: src
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -142,6 +146,7 @@ jobs:
           python -m home_data reviews-apply --in data/reviews.json || true
 
       - name: 스냅샷 보관
+        if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: home-collect-${{ github.run_id }}

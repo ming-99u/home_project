@@ -78,7 +78,7 @@ ai-apply.yml (dispatch · 09:30 안전망)             ◀─ queue.sh push / MC
   `pitfalls` 는 `guide` 안에 써서 보내면 `pitfalls` 컬럼으로, `documents` 는 `checklist_docs` 컬럼으로도 들어간다.
 - **검사**: `quality.check` — 상단 요약(`quick`) 3칸 이상(규칙 가공·화면과 같은 기준), 칸별 개수·길이(화면 `parseGuide` 와 같은 값),
   HTML·마크다운·표 조각(`|`)·코드 조각 금지(규칙 가공이 걸러 내는 것과 같다). 못 미치면 `rejected` 에 이유가 남고 글은 비공개로 남는다.
-- **충돌 방지**: 건마다 반영 직전에 DB 를 다시 읽어 `content_hash` 가 그대로일 때만 쓴다. 피클과 Claude 가 같은 글을 써도 먼저 쓴 쪽이 남고,
+- **충돌 방지**: 건마다 반영 직전에 DB 를 다시 읽어 `content_hash` 가 그대로일 때만 쓴다. 원문이 그대로면 나중에 쓴 쪽이 덮어쓴다(같은 묶음을 피클과 Claude 가 함께 맡지 않는다),
   그사이 원문이 바뀐 글은 `stale` 로 건너뛴다.
 - **규칙 가공(refine.py)의 자리**: AI 가 읽는 초안(`items[].draft`)이다. 규칙 경로(`apply-refined`)는 글을 공개로 올리지 못하고,
   AI 가 쓴 해설(`guide.refined_by == "ai"`)을 덮어쓰지 않는다(확인 시각 `refined_at` 과 금액·첨부 같은 기계 값만 갱신한다).
@@ -134,6 +134,6 @@ tools/queue/queue.sh result    # 반영·반려·건너뜀 — 반영 뒤 다음
 cd pipeline
 PYTHONPATH=src python -m home_data ai-export --limit 5 --out /tmp/q.json     # 키 필요
 PYTHONPATH=src python -m home_data source-refill --dry-run                   # 키 필요 — 다시 채울 글만 본다
-PYTHONPATH=src python -m home_data ai-apply --in refined_ready.json --dry-run
+PYTHONPATH=src python -m home_data ai-apply --in refined_ready.json --dry-run   # 키 필요 — DB 를 읽어 검사만, 쓰지 않는다
 PYTHONPATH=src python -m unittest tests.test_ai_refine
 ```

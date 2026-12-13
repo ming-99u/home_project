@@ -192,6 +192,13 @@ class RowTest(unittest.TestCase):
             self.assertIn(key, payload)
         self.assertEqual(payload["id"], "gh:844")
 
+    def test_upsert_payload_keeps_db_attachment_meta_when_text_was_not_read(self):
+        """--no-text 수집(refine.yml)이 DB 의 원문 전문 상태(attachment_meta)를 빈 목록으로 덮지 않는다."""
+        row = {**pipeline.program_to_row(program()), "attachment_text": "", "attachment_meta": []}
+        self.assertNotIn("attachment_meta", pipeline.upsert_payload(row))
+        read = {**row, "attachment_text": "공고문", "attachment_meta": [{"name": "a.pdf", "chars": 3}]}
+        self.assertEqual(pipeline.upsert_payload(read)["attachment_meta"], [{"name": "a.pdf", "chars": 3}])
+
     def test_roundtrip_row_to_program(self):
         row = pipeline.program_to_row(program())
         back = pipeline.row_to_program(row)

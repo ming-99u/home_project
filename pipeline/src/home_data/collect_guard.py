@@ -6,18 +6,9 @@
   워크플로 파일은 앱 권한(Workflows) 문제로 여기서 고치지 않는다. 그래서 수집 이력은
   `data/collect-state.json` 한 파일로 남긴다(`--state` 로 자리를 바꿀 수 있다).
 
-한 가지 알아 둘 것 — 공공임대모아의 워크플로에는 아직 `actions/cache` 가 없다.
-  그래서 이 상태 파일은 **같은 작업 폴더에서 다시 도는 실행**(데스크톱·로컬, 같은 러너 안의 재실행)에서만
-  이어진다. GitHub Actions 실행 사이에도 이어지게 하려면 워크플로에 이 폴더를 보존하는 스텝 한 줄이
-  필요하다(워크플로는 사용자가 고친다 — 아래 '보존' 참고). 상태가 없으면 그냥 수집한다(막는 쪽으로 실패하지 않는다).
-
-보존(워크플로에 넣을 스텝 — 사용자 몫):
-    - uses: actions/cache@v4
-      with:
-        path: pipeline/data/collect-state.json
-        key: home-collect-state-${{ github.run_id }}
-        restore-keys: |
-          home-collect-state-
+Actions 실행 사이에 잇기
+  daily-collect.yml 의 `actions/cache` 스텝이 이 파일(`pipeline/data/collect-state.json`)을 실행마다 보존한다.
+  상태가 없으면 그냥 수집한다(막는 쪽으로 실패하지 않는다).
 
 지키는 것
   1) 저장 시각은 UTC 로 적으므로 **KST 날짜**로 비교한다 (06:30 KST = 21:30 UTC 전날)

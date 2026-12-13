@@ -14,7 +14,7 @@
 
 공공데이터포털의 분양임대공고문 API(15058530)는 목록(유형·지역·상태·상세URL)만 준다 —
 첨부가 없어 본문을 뽑을 수 없다. 그래서 실제 수집은 청약플러스 화면을 쓰고,
-API 는 `--source lh_api` 로 목록 교차 확인용으로만 둔다(config.DATA_GO_KR_API_KEY).
+공공데이터포털 API 교차 확인(`lh_api`)은 계획만 있고 아직 구현되지 않았다.
 """
 
 from __future__ import annotations

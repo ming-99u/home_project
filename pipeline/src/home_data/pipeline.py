@@ -618,7 +618,7 @@ def upsert_payload(row: dict[str, Any]) -> dict[str, Any]:
     #   홈 유형 칩·배지·유형 페이지 숫자가 서로 어긋난다 (2026-12-05: 4건 남음).
     raw_category = str(row.get("category") or "")
     category = normalize.canonical_category(raw_category) or raw_category
-    return {
+    payload = {
         "id": row.get("id") or "",
         "slug": row.get("slug") or slug_for(str(row.get("source") or ""), str(row.get("source_id") or "")),
         "source": row.get("source") or "",
@@ -658,6 +658,11 @@ def upsert_payload(row: dict[str, Any]) -> dict[str, Any]:
         "source_updated_at": row.get("source_updated_at") or "",
         "registered_at": row.get("registered_at") or "",
     }
+    # 첨부를 읽지 않은 수집(--no-text, refine.yml)은 attachment_meta 가 빈 목록이다. 그대로 보내면
+    # DB 함수가 빈 배열로 덮어써 원문 전문 상태(full·tries)가 지워진다 — 이때는 칸을 싣지 않아 DB 값을 둔다.
+    if not payload["attachment_text"] and not payload["attachment_meta"]:
+        del payload["attachment_meta"]
+    return payload
 
 
 def refined_payload(row: dict[str, Any]) -> dict[str, Any]:
