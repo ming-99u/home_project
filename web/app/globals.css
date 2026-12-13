@@ -642,7 +642,9 @@ ins.adsbygoogle[data-ad-status="unfilled"] { display: none !important; }
 .hero-week dd { font-size: 20px; font-weight: 750; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .hero-week dd.is-soon { color: var(--danger); }
 .hero-week a { display: block; font-size: 14px; font-weight: 600; }
-.hero-week .week-link { padding: 12px 0; margin-top: 2px; color: var(--accent-dark); text-decoration: underline; text-underline-offset: 3px; }
+.hero-week .week-link { padding: 12px 0; margin-top: 2px; color: var(--accent-dark); text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }
+/* 넓은 화면은 긴 라벨, 좁은 화면은 짧은 라벨 — '보기'만 남으면 무엇을 보는지 사라진다(2026-12-13) */
+.hero-week .week-link-short { display: none; }
 .hero-week .week-me { margin-top: 8px; color: var(--text-muted); text-decoration: underline; text-underline-offset: 3px; }
 @media (max-width: 767px) {
   /* 휴대폰: 검색창 아래 한 줄짜리 띠로 */
@@ -652,7 +654,8 @@ ins.adsbygoogle[data-ad-status="unfilled"] { display: none !important; }
   .hero-week dl div { border: 0; padding: 0; gap: 5px; }
   .hero-week dd { font-size: 15px; }
   .hero-week .week-link { margin: -12px 0 -12px auto; }
-  .hero-week .week-link span { display: none; } /* "보기"만 — 띠가 한 줄에 들어가게 */
+  .hero-week .week-link-long { display: none; }
+  .hero-week .week-link-short { display: inline; } /* "공고 전체 보기" — 한 줄에 들어가면서 뜻이 남는다 */
   .hero-week { gap: 4px 10px; }
 }
 @media (max-width: 767px) {

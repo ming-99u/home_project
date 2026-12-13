@@ -182,7 +182,7 @@ export default function HomeClient({ initial }: { initial?: HomeInitial }) {
             <div><dt>7일 안에 마감</dt><dd className={initial.week.closing ? "is-soon" : undefined}>{initial.week.closing}건</dd></div>
           </dl>
         ) : <p>새로 올라온 공고와 접수 마감이 가까운 공고를 모아 봤어요.</p>}
-        <Link href="/open" className="week-link"><span>지금 신청 가능한 공고 </span>보기</Link>
+        <Link href="/open" className="week-link"><span className="week-link-long">지금 신청 가능한 공고 </span><span className="week-link-short">공고 전체 </span>보기</Link>
       </aside>
     </section>
 

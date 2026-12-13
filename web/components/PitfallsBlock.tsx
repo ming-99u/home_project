@@ -16,7 +16,7 @@ export default function PitfallsBlock({
   color,
 }: {
   pitfalls: Pitfall[];
-  source: "db" | "guide" | "none";
+  source: "db" | "guide" | "mixed" | "none";
   color: string;
 }) {
   if (!pitfalls.length) return null;
@@ -27,7 +27,11 @@ export default function PitfallsBlock({
         자주 막히는 함정 · 탈락 사유 TOP {pitfalls.length}
       </Heading>
       <p className="mb-3 text-[13px] text-[var(--text-subtle)]">
-        {source === "db" ? "공고 조건을 잘못 읽어 떨어지는 경우를 먼저 모았어요." : "공고 원문에서 확인한, 놓치면 지원받기 어려운 조건이에요."}
+        {source === "db"
+          ? "공고 조건을 잘못 읽어 떨어지는 경우를 먼저 모았어요."
+          : source === "mixed"
+            ? "공고 조건을 잘못 읽어 떨어지는 경우와, 원문에서 확인한 조건을 함께 모았어요."
+            : "공고 원문에서 확인한, 놓치면 지원받기 어려운 조건이에요."}
       </p>
       <ol className="space-y-2.5">
         {pitfalls.map((p, i) => (

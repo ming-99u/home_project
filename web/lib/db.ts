@@ -294,27 +294,6 @@ export async function listPrograms(params: ListProgramsParams): Promise<ProgramP
     }
     return dropEnterpriseOnly(q);
   };
-  // 같은 조건의 전체 건수 — 에이전트가 30건에서 멈추지 않게 API 가 함께 돌려준다(2026-12-12).
-  // 화면은 이 값을 쓰지 않으므로 withTotal 일 때만 센다(품질 쿼리 한 번이 더 드는 일).
-  // 지역을 고른 목록은 그 지역 + 전국 공통을 합쳐 한 장으로 넘기므로, 총계도 둘을 더한다.
-  const totalCount = async (): Promise<number> => {
-    const countFor = async (regionMode: "none" | "sido" | "common"): Promise<number> => {
-      let q = publicDb().from("home_programs").select("id", { count: "exact", head: true }).in("status", VISIBLE_STATUS);
-      q = q.or(`apply_end.gte.${today},apply_end.is.null`);
-      q = q.in("category", params.cat ? categoryDbValues(params.cat) : DB_CATEGORY_VALUES);
-      if (params.agency) q = q.eq("provider_name", params.agency);
-      for (const term of searchTerms(params.q)) {
-        q = q.or(SEARCH_FIELDS.map((f) => `${f}.ilike.%${term}%`).join(","));
-      }
-      if (regionMode === "sido" && params.region) q = q.in("region", sidoAliases(params.region));
-      if (regionMode === "common") q = q.eq("region", "전국");
-      const { count, error } = await dropEnterpriseOnly(q);
-      if (error) throw new Error(`home_programs 건수 조회 실패: ${error.message}`);
-      return count ?? 0;
-    };
-    if (params.region && params.includeCommon) return (await countFor("sido")) + (await countFor("common"));
-    return countFor(params.region ? "sido" : "none");
-  };
   // 정렬 — 기본은 마감임박순(2026-12-03 통일): 마감일 오름차순, 마감 없는(상시) 건은 뒤, 같은 날은 최신.
   //        최신순=등록일, 인기순=조회수(views, home_programs 에 있는 컬럼).
   const ordered = <Q extends { order: (c: string, o: { ascending: boolean; nullsFirst?: boolean }) => Q }>(q: Q): Q => {
@@ -373,11 +352,38 @@ export async function listPrograms(params: ListProgramsParams): Promise<ProgramP
   };
   if (hasNext) result.offset = String(from + pageSize);
   // 총계는 API 만 — 에이전트가 30건에서 멈추지 않게(2026-12-12). 화면은 이 쿼리를 하지 않는다.
+  //
+  // 2026-12-13: 총계를 `head:true` count 로 따로 세고 있었는데, 그 값은 ① 마감일이 지난 글을 넣고
+  //  ② 정정공고를 병합하지 않아 records·홈·/open 과 달랐다(같은 날 38 / 37 / 36 / 35). 에이전트는
+  //  어느 숫자를 인용해도 틀리는 샘이다. 그래서 총계를 **records 와 같은 기준**(마감 지난 글 제외 +
+  //  정정공고 병합)으로 섬다. 한 장에 다 들어왔으면 다시 묻지 않고, 아니면 전량을 한 번 받아 센다
+  //  (공개 글은 수십 건 — 한 장 상한 200 안이다).
   if (params.withTotal) {
-    result.total = await totalCount();
+    result.total =
+      from === 0 && !hasNext
+        ? result.records.length
+        : (await listPrograms({ ...params, pageSize: MAX_PROGRAM_PAGE_SIZE, offset: "0", withTotal: false })).records.length;
     result.limit = pageSize;
   }
   return result;
+}
+
+/**
+ * 공개 목록의 **한 기준** — 마감 지난 글 제외 + 정정공고 병합 (2026-12-13).
+ *
+ * 홈 히어로·`/api/stats`·`/api/programs` 의 `total`·`/open` 이 모두 이 수를 쓴다. 예전에는
+ * stats RPC 가 마감 지난 글까지 세고 정정공고도 병합하지 않아, 같은 날 같은 사이트에서
+ * 38 / 37 / 36 / 35 네 숫자가 동시에 보였다. 목록을 만드는 함수(listPrograms)를 그대로 쓰므로
+ * 화면과 숫자가 갈릴 수 없다.
+ *
+ * 공개 글은 수십 건이라 한 장(상한 200)에 다 들어온다 — 넘어서면 환경이 늘어난 것이니
+ * `program-page` 의 상한과 같이 올려야 한다.
+ */
+export async function listOpenCandidates(
+  params: Omit<ListProgramsParams, "pageSize" | "offset" | "withTotal"> = {},
+): Promise<ProgramRecord[]> {
+  const page = await listPrograms({ ...params, pageSize: MAX_PROGRAM_PAGE_SIZE, offset: "0" });
+  return page.records;
 }
 
 /**

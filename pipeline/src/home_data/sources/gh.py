@@ -56,10 +56,20 @@ class GhSource:
 
     def __init__(self, *, timeout: float = 40) -> None:
         self.timeout = timeout
+        # 수집 중 알아낸 사정 — 파이프라인이 `[gh] …` 로 찍는다(2026-12-13). 러너에서 503·307 로
+        # 막히면 로그에 "목록 실패: URLError" 만 남아 원인을 알 수 없었다.
+        self.notes: list[str] = []
 
     # ── 목록 ────────────────────────────────────────────────
     def list(self, *, size: int = 50) -> list[ListEntry]:
-        html = http.get_text(BASE + LIST_PATH, timeout=self.timeout)
+        self.notes = []
+        try:
+            status, final, html = http.get_text_checked(BASE + LIST_PATH, timeout=self.timeout, retries=1)
+        except http.ApiError as error:
+            self.notes.append(f"목록 요청 실패 — {error}")
+            raise
+        if urllib.parse.urlsplit(final).path != LIST_PATH:
+            self.notes.append(f"목록이 {final} 로 보내짐 (HTTP {status})")
         entries: list[ListEntry] = []
         for row in _TR.findall(html):
             link = _LINK.search(row)

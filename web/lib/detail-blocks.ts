@@ -47,10 +47,10 @@ export interface CalcNextStep {
 }
 
 export interface DetailBlocks {
-  /** 자주 막히는 함정 · 탈락 사유 (최대 3) */
+  /** 자주 막히는 함정 · 탈락 사유 (최대 5) */
   pitfalls: Pitfall[];
   /** pitfalls 를 어디서 가져왔는지 — 화면 문구(출처 안내)에 쓴다 */
-  pitfallsSource: "db" | "guide" | "none";
+  pitfallsSource: "db" | "guide" | "mixed" | "none";
   /** 전년 대비 바뀐 기준 (최대 5) */
   yearChanges: YearChange[];
   /** 내 조건 자가진단 문항 (최대 6) */
@@ -63,6 +63,8 @@ export interface DetailBlocks {
 }
 
 const LIMITS = { pitfalls: 3, yearChanges: 5, selfChecks: 6, docs: 12 };
+/** 화면에 보여 줄 함정 수 — db(pitfalls) + guide(mistakes) 를 합친 뒤의 상한 (2026-12-13) */
+const PITFALLS_SHOWN = 5;
 
 /** 태그·엔티티를 걷어내고 한 줄로. 길면 자른다 (문장이 끊기면 … 를 붙인다) */
 function line(raw: unknown, max: number): string {
@@ -100,6 +102,29 @@ export function parsePitfalls(raw: unknown, limit = LIMITS.pitfalls): Pitfall[] 
     return detail ? { title: detail.slice(0, 80), detail: "" } : null;
   });
   return out.filter((p): p is Pitfall => !!p).slice(0, limit);
+}
+
+/**
+ * 함정 두 목록 합치기 — 제목이 같은 것만 빼고 db 를 앞에 둔다 (2026-12-13).
+ *
+ * AI 가 `pitfalls` 를 쓰면 화면은 그것만 그려, 원문에서 뽑아 둔 `guide.mistakes` 가 저장돼 있어도
+ * 보이지 않았다(오늘 재작성 4건 모두 해당). 제목은 띄어쓰기·문장부호를 떼고 비교하고, 한쪽이 다른
+ * 쪽을 포함하면 같은 안내로 본다(예: "무주택 요건" / "무주택세대구성원 요건").
+ */
+export function mergePitfalls(primary: Pitfall[], secondary: Pitfall[], limit = PITFALLS_SHOWN): Pitfall[] {
+  const key = (text: string) => text.replace(/[\s·ㆍ.,!?'"()[\]{}]/g, "").slice(0, 24);
+  const seen: string[] = [];
+  const out: Pitfall[] = [];
+  for (const item of [...primary, ...secondary]) {
+    const k = key(item.title);
+    if (!k) continue;
+    const duplicate = seen.some((other) => other === k || other.includes(k) || k.includes(other));
+    if (duplicate) continue;
+    seen.push(k);
+    out.push(item);
+    if (out.length >= limit) break;
+  }
+  return out;
 }
 
 // ── 전년 대비 바뀐 기준 ──────────────────────────────────────
@@ -362,9 +387,20 @@ export function resolveDetailBlocks(row: DetailSource, guide?: GuideLike | null)
   const guidePitfalls = parsePitfalls(guide?.pitfalls).length
     ? parsePitfalls(guide?.pitfalls)
     : parsePitfalls(guide?.mistakes, 5);
-  const pitfalls = dbPitfalls.length > 0 ? dbPitfalls : guidePitfalls;
+  // 2026-12-13: 예전에는 `dbPitfalls.length > 0 ? dbPitfalls : guidePitfalls` 라 한쪽만 그렸다.
+  // AI 가 pitfalls 를 쓰면 원문에서 뽑은 guide.mistakes(최대 5)가 저장돼 있어도 화면에서 사라져
+  // 최대 두 개 안내가 없어졌다. 두 목록을 제목 유사도로 합쳐 중복만 빼고 최대 5개 보여 준다.
+  const pitfalls = mergePitfalls(dbPitfalls, guidePitfalls, PITFALLS_SHOWN);
+  // db 만으로 차는 칸 수 — guide 가 실제로 한 칸이라도 보태면 mixed
+  const dbShown = mergePitfalls(dbPitfalls, [], PITFALLS_SHOWN).length;
   const pitfallsSource: DetailBlocks["pitfallsSource"] =
-    dbPitfalls.length > 0 ? "db" : pitfalls.length > 0 ? "guide" : "none";
+    dbPitfalls.length === 0
+      ? pitfalls.length > 0
+        ? "guide"
+        : "none"
+      : pitfalls.length > dbShown
+        ? "mixed"
+        : "db";
 
   const yearChanges = parseYearChanges(row.year_changes).length
     ? parseYearChanges(row.year_changes)
