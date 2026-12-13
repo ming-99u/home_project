@@ -54,15 +54,16 @@ AI 는 피클(대기열 JSON)이든 Claude(MCP)든 **같은 함수 두 개**를 
 ## 흐름
 
 ```
-daily-collect.yml (06:30 KST)                         피클 또는 Claude
+daily-collect.yml (06:15 KST)                         피클 또는 Claude
   collect(원문 전문) → 규칙 가공(초안) → DB 반영
      새 글은 status='pending' (화면에 안 나옴)
   source-refill (옛 글 원문 10건 다시 채우기)
   ai-export → pipeline/queue 브랜치                ─▶ queue.sh pull / MCP refine_next (+ refine_source)
      pending_refine.json (글·규칙·초안·원문 조각)         조각을 끝까지 읽고 rules·spec 대로 해설 작성
-ai-apply.yml (dispatch · 09:30 안전망)             ◀─ queue.sh push / MCP refine_save (receipts 포함)
+ai-apply.yml (dispatch · 09:20 안전망)             ◀─ queue.sh push / MCP refine_save (receipts 포함)
   ai_refine.apply: 확인표·검사 → 반영 → status='published'
   last_apply.json (결과) → ai-export (다음 묶음)
+  공개·갱신분이 1건 이상이면 cloudflare-deploy.yml 호출 → 화면·사이트맵 다시 만든다(404 캐시도 지운다)
 ```
 
 - **상태**: `pending`(AI 대기, 비공개) → `published`. AI 가 올리지 않기로 한 글은 `skipped`(비공개, 원문이 바뀌면 다시 `pending`).

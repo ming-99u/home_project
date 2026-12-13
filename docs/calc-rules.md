@@ -48,7 +48,7 @@ PYTHONPATH=src python -m home_data rules --merge     # DB 에 있는 값 위에 
 ```
 
 - `SUPABASE_URL` · `SUPABASE_SERVICE_ROLE_KEY` 가 필요하다(없으면 `--dry-run` 만).
-- **매일 자동** — 06:30 `daily-collect.yml` 의 DB 반영(`apply-refined`)이 끝날 때 `rules` 를 같은 실행에서 한 번 더 돌려
+- **매일 자동** — 06:15 `daily-collect.yml` 의 DB 반영(`apply-refined`)이 끝날 때 `rules` 를 같은 실행에서 한 번 더 돌려
   저장소 파일과 DB 를 맞춘다. 그래서 파일만 PR 로 고쳐 머지하면 다음 수집 때 DB 에 들어간다.
   (표가 없거나 파일이 깨졌으면 그 줄만 `계산기 기준값은 건너뜀` 으로 남기고 수집은 그대로 끝난다.
    `apply-refined ... --no-rules` 로 끌 수 있다.)
