@@ -124,18 +124,50 @@ def _first_match(text: str, pattern: str, *, limit: int = 160) -> str:
 
 # ── 원문에서 값 뽑기 ──────────────────────────────────────
 
+def _conversion_with_rate(text: str) -> str:
+    """전환이율(%)이 적힌 문구 — 표 머리글과 안내가 한 줄에 붙어 있어도 이율 문장만 고른다.
+
+    HWPX 는 표 한 행을 `임대보증금 월임대료 상호전환 * … | ① … - (증액 전환이율) 연 6% …` 처럼
+    한 줄로 풀어 놓아, 줄이나 칸을 통째로 고르면 '월임대료의 최대 60%' 같은 다른 비율이 섞인다.
+    그래서 '전환이율 … %' 구절만 잘라 낸다(2026-12-14 lh:…1105).
+    """
+    phrase = re.compile(r"\(?[^()|\-]{0,10}전환이율\)?\s*연?\s*\d{1,2}(?:\.\d+)?\s*%")
+    for line in _lines(text):
+        if "전환" not in line or "%" not in line:
+            continue
+        match = phrase.search(line)
+        if match:
+            return _clean(match.group(0))[:60]
+    return ""
+
+
+def _single_deposit(text: str) -> str:
+    """공고문 한 줄에 적힌 '임대보증금 …원' — 예시·전환 설명의 금액은 버린다.
+
+    표를 못 읽은 공고(장기전세 등)를 위해 한 줄짜리 표기를 살리되, "☞ (예시) 임대보증금을
+    300만원 낮출 경우 …" 같은 **전환 예시**는 임대조건이 아니다(2026-12-14 매입임대 3건).
+    """
+    pattern = re.compile(
+        r"임대\s*보증금\s*[:：]?\s*(\d[\d,]*\s*(?:억\s*)?[\d,]*\s*만?\s*원)"
+    )
+    for match in pattern.finditer(text):
+        head = text[max(0, match.start() - 40) : match.start()]
+        tail = text[match.end() : match.end() + 16]
+        if normalize.is_example_amount(head, tail):
+            continue
+        return _safe(match.group(1), limit=40)
+    return ""
+
+
 def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
     """임대보증금·월임대료 범위와 전환 조건."""
     out: dict[str, str] = {}
     # 화면 값이 비었을 때만 — 공고문에 한 줄로 적힌 '임대보증금 …원'을 보탠다 (범위·표 값은 건드리지 않는다)
     if not (program.deposit_min and program.deposit_max):
-        # 뒤에 '단위'·'전환'이 붙은 금액은 임대조건이 아니라 전환 안내 문장이다 —
-        # "임대보증금 100만원 단위로 전환 가능"을 보증금으로 읽어 카드에 '보증금 100만원'이 나가던 문제(2026-12-10 영암남풍)
-        single = _first_match(
-            text,
-            r"임대\s*보증금\s*[:：]?\s*(\d[\d,]*\s*(?:억\s*)?[\d,]*\s*만?\s*원)(?!\s*\S{0,4}\s*단위)",
-            limit=40,
-        )
+        # 뒤에 '단위'·'전환'·'낮출 경우'가 붙거나 앞에 '(예시)'·'☞'가 붙은 금액은 임대조건이 아니라
+        # 전환 설명이다 — "임대보증금 100만원 단위로 전환 가능"(2026-12-10 영암남풍),
+        # "☞ (예시) 임대보증금을 300만원 낮출 경우 월임대료 8,750원 증가"(2026-12-14 매입임대 1105·1156·1157)
+        single = _single_deposit(text)
         if single:
             out["deposit"] = _clean(single)
     if program.deposit_min and program.deposit_max:
@@ -148,7 +180,13 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
 
         lo, hi = krw_text(program.rent_min), krw_text(program.rent_max)
         out["monthly"] = (lo if lo == hi else f"{lo} ~ {hi}") + " (월)"
-    sentence = _sentence_with(text, "전환", "이율")
+    # 전환 문장 — 가능하면 이율(%)이 적힌 줄을 고른다. `상호전환 * 계약시점에 전환이율 변동될 수 있음`
+    # 같은 표 머리글만 보여 주면 상세의 계산기 링크에 넘길 이율을 읽을 수 없다(2026-12-14).
+    sentence = _conversion_with_rate(text)
+    if not sentence:
+        sentence = _sentence_with(text, "전환", "이율", "%")
+    if not sentence:
+        sentence = _sentence_with(text, "전환", "이율")
     if not sentence:
         sentence = _sentence_with(text, "전환보증금")
     if sentence:

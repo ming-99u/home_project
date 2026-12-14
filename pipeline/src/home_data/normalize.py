@@ -14,6 +14,7 @@ import datetime as dt
 import html
 import re
 from collections.abc import Iterable
+from typing import Any
 
 CATEGORIES = ("행복주택", "국민임대", "영구임대", "매입·전세임대", "장기전세·안심주택", "신혼희망타운")
 
@@ -536,32 +537,115 @@ def recruit_period_from_table(text: object, *, reference: object = None) -> tupl
     (마감일·게시일)에서 가장 가까운 해로 잡는다.
     """
     body = str(text or "")
-    if "|" not in body:
-        return None, None
     ref = ymd(reference or "")
     ref_date = dt.date.fromisoformat(ref) if ref else None
     lines = body.splitlines()
-    for index, line in enumerate(lines):
-        cells = [cell.strip() for cell in line.split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
-        if len(cells) < 2:
+    if "|" in body:
+        for index, line in enumerate(lines):
+            cells = [cell.strip() for cell in line.split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
+            if len(cells) < 2:
+                continue
+            for position, cell in enumerate(cells):
+                if not _APPLY_CELL.match(cell):
+                    continue
+                # 1) 같은 줄 다음 칸에 날짜가 있는 표 (청약신청 | 12.14(월) … )
+                for value in cells[position + 1 : position + 3]:
+                    found = _period_in_cell(value, ref_date)
+                    if found:
+                        return found
+                # 2) 머리글 줄 아래 날짜 줄이 따로 있는 표 — 칸 수가 같을 때만 칸을 맞춘다
+                if index + 1 >= len(lines):
+                    continue
+                below = [cell.strip() for cell in lines[index + 1].split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
+                if len(below) == len(cells):
+                    found = _period_in_cell(below[position], ref_date)
+                    if found:
+                        return found
+    # 3) 순위별 접수 표 — "1순위 2026.12.21(월)~12.22(화) 주민등록지 행정복지센터" (2026-12-14 lh:…1105)
+    #    연도까지 적힌 1순위 줄은 표 칸 이름(청약신청)이 없어도 읽는다.
+    found = _rank_apply_period(body, ref_date)
+    if found:
+        return found
+    # 4) 세로로 풀린 모집일정 — "신청접수" 머리글 아래 날짜 줄 (2026-12-14 lh:…1156·1157)
+    return _flow_apply_period(lines, ref_date) or (None, None)
+
+
+# `1순위 2026.12.21(월)~12.22(화)` — 순위별 접수 표의 1순위 구간
+_RANK_APPLY = re.compile(
+    r"1\s*순위[^0-9\n]{0,20}?"
+    r"((?:20\d{2})\s*[.년]\s*\d{1,2}\s*[.월]\s*\d{1,2}\s*일?\.?\s*(?:\([^)]{0,8}\))?\s*"
+    r"[~∼\-–]\s*"
+    r"(?:(?:20\d{2})\s*[.년]\s*)?\d{1,2}\s*[.월]\s*\d{1,2})"
+)
+
+
+def _rank_apply_period(body: str, reference: dt.date | None) -> tuple[str, str] | None:
+    """순위별 접수 표의 1순위 구간 — 신청 접수표일 때만(서류접수 표는 뺀다)."""
+    for match in _RANK_APPLY.finditer(body):
+        head = body[max(0, match.start() - 40) : match.start()]
+        if "접수" not in head:
             continue
-        for position, cell in enumerate(cells):
-            if not _APPLY_CELL.match(cell):
-                continue
-            # 1) 같은 줄 다음 칸에 날짜가 있는 표 (청약신청 | 12.14(월) … )
-            for value in cells[position + 1 : position + 3]:
-                found = _period_in_cell(value, ref_date)
-                if found:
-                    return found
-            # 2) 머리글 줄 아래 날짜 줄이 따로 있는 표 — 칸 수가 같을 때만 칸을 맞춘다
-            if index + 1 >= len(lines):
-                continue
-            below = [cell.strip() for cell in lines[index + 1].split("|") if cell.strip() and cell.strip() not in _TABLE_ARROW]
-            if len(below) == len(cells):
-                found = _period_in_cell(below[position], ref_date)
-                if found:
-                    return found
-    return None, None
+        if _PERIOD_NOT_APPLY.search(head):  # '서류접수' 표
+            continue
+        found = _period_in_cell(match.group(1), reference)
+        if found:
+            return found
+    return None
+
+
+def _flow_apply_period(lines: list[str], reference: dt.date | None) -> tuple[str, str] | None:
+    """세로로 풀린 모집일정 표의 신청접수 구간.
+
+    PDF 글자 추출이 표를 세로로 풀면 머리글(`신청접수`)과 날짜가 줄마다 따로 나온다:
+
+        신청접수 / (PC,모바일) / ⇨ / 서류심사 … / 12.3.(목) / 12.14(월) / ~ / 12.16(수) / 12.18(금) …
+
+    날짜 묶음의 **두 번째**가 신청접수 기간이다(첫 묶음은 모집공고 게시일). 마감일을 알면
+    그 날짜에서 끝나는 묶음을 고른다 — 표가 한 칸씩 밀려도 마감일로 맞출 수 있다.
+    """
+    label = next(
+        (i for i, line in enumerate(lines) if _APPLY_CELL.match(clean(line)) or clean(line).startswith("신청접수")),
+        -1,
+    )
+    if label < 0:
+        return None
+    tokens: list[Any] = []
+    for line in lines[label + 1 : label + 90]:
+        text = clean(line)
+        if not text:
+            continue
+        if text in ("~", "∼", "-", "–", "→"):
+            tokens.append("~")
+            continue
+        found = _period_in_cell(text, reference)
+        if found:
+            tokens.append((dt.date.fromisoformat(found[0]), dt.date.fromisoformat(found[1])))
+            continue
+        # 날짜가 아닌 글자가 나오면 날짜 묶음이 끝난 것 — 다음 표·문장의 날짜를 이어 붙이지 않는다
+        if tokens:
+            break
+    groups: list[tuple[dt.date, dt.date]] = []
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        if isinstance(token, tuple):
+            if index + 2 < len(tokens) and tokens[index + 1] == "~" and isinstance(tokens[index + 2], tuple):
+                groups.append((token[0], tokens[index + 2][1]))
+                index += 3
+            else:
+                groups.append(token)
+                index += 1
+        else:
+            index += 1
+    if len(groups) < 2:
+        return None
+    for group in groups[1:]:
+        if reference and group[1] == reference:
+            return group[0].isoformat(), group[1].isoformat()
+    second = groups[1]
+    if reference and second[0] > reference:
+        return None
+    return second[0].isoformat(), second[1].isoformat()
 
 
 def _period_in_cell(value: object, reference: dt.date | None) -> tuple[str, str] | None:
@@ -832,6 +916,9 @@ def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[in
         values = [
             value
             for match in re.finditer(pattern, body)
+            # 요약이 예시문을 그대로 옮긴 경우 — "보증금 300만원을 월 1만원으로 전환" 의 두 숫자를
+            #   임대조건으로 쓰면 매입임대 3건처럼 없는 금액이 화면·계산기 프리필로 나간다(2026-12-14)
+            if not is_example_amount(body[max(0, match.start() - 40) : match.start()], body[match.end() : match.end() + 16])
             for value in (won(group) for group in match.groups() if group)
             if value is not None and lo <= value <= hi
         ]
@@ -1096,11 +1183,29 @@ def deposit_only_table(text: str) -> tuple[int | None, int | None]:
 
 # 금액 뒤에 붙으면 그 금액은 임대조건이 아니라 전환·예시 설명이다 — 범위에 넣으면
 # "보증금 100만원~300만원 · 월 1만원"처럼 공고문에 없는 값이 카드에 나갔다(2026-12-11).
-_AMOUNT_EXAMPLE_TAIL = ("단위", "추가", "감소", "예시", "전환")
+_AMOUNT_EXAMPLE_TAIL = (
+    "단위", "추가", "감소", "증가", "예시", "전환", "낮출", "낮추", "올릴", "올리", "증액", "감액",
+)
+# 금액 **앞**에 붙는 예시 표시 — 매입임대 공고문은 예시를 문장 앞에 두고 뒤에는 '낮출 경우'처럼
+#   감소·추가 같은 말을 쓰지 않는다: "☞ (예시) 임대보증금을 300만원 낮출 경우 월임대료 8,750원 증가".
+#   뒤쪽 단어만 보던 규칙이 이 문장을 놓쳐 매입임대 3건(1105·1156·1157)의 임대보증금이 300만원으로 나갔다(2026-12-14).
+_AMOUNT_EXAMPLE_HEAD = ("예시", "☞", "예)", "예)", "→", "e.g", "예:", "예 :")
 
 
-def _amount_is_example(tail: str) -> bool:
-    return any(word in tail for word in _AMOUNT_EXAMPLE_TAIL)
+def is_example_amount(head: str, tail: str = "") -> bool:
+    """금액 앞뒤 문맥이 예시·전환 설명이면 True — 임대조건 후보에서 뺀다.
+
+    head : 금액 앞 40자(같은 문장) · tail : 금액 뒤 12~16자
+    """
+    # 앞 문맥은 같은 줄 안에서만 본다 — 바로 위 줄의 예시 표시가 다음 줄 금액을 걸러 버리지 않게
+    head = head.rsplit("\n", 1)[-1]
+    if any(word in tail for word in _AMOUNT_EXAMPLE_TAIL):
+        return True
+    return any(word in head for word in _AMOUNT_EXAMPLE_HEAD)
+
+
+def _amount_is_example(tail: str, head: str = "") -> bool:
+    return is_example_amount(head, tail)
 
 
 def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
@@ -1113,8 +1218,8 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         value
         for label in ("임대보증금", "보증금")
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
-        # "100만원 단위로"·"300만원 추가 납부할 경우" 처럼 금액이 아닌 문장은 건너뛴다
-        if not _amount_is_example(body[match.end(): match.end() + 12])
+        # "100만원 단위로"·"300만원 추가 납부할 경우"·"(예시) … 300만원 낮출 경우" 처럼 금액이 아닌 문장은 건너뛴다
+        if not _amount_is_example(body[match.end(): match.end() + 12], body[max(0, match.start() - 40): match.start()])
         for value in [won(match.group(1))]
         if value is not None and 100_000 <= value <= 900_000_000
     ]
@@ -1122,7 +1227,7 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         value
         for label in ("월임대료", "월 임대료", "임대료")
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
-        if not _amount_is_example(body[match.end(): match.end() + 12])
+        if not _amount_is_example(body[match.end(): match.end() + 12], body[max(0, match.start() - 40): match.start()])
         for value in [won(match.group(1))]
         if value is not None and 10_000 <= value <= 3_000_000
     ]

@@ -66,8 +66,16 @@ export function applyWindow(start?: string | null, end?: string | null): string 
 /**
  * 계산기 딥링크 — 공고의 임대조건을 그대로 담아 연다(PR #13 프리필 파라미터와 같은 이름).
  * 값이 없으면 빈 문자열.
+ *
+ * rate 는 공고문의 전환이율(%) — 넘기지 않으면 계산기 기본값(3.5/7%)으로 계산된다.
+ * 2026-12-14: LH 공고가 6%(증액)·3.5%(감액)인데 상세→계산기 링크가 이율을 싣지 않아
+ * 늘 기본값으로 계산되던 문제를 고쳤다.
  */
-export function calculatorHref(terms: RentalTerms | null | undefined, category?: string | null): string {
+export function calculatorHref(
+  terms: RentalTerms | null | undefined,
+  category?: string | null,
+  rate?: number | null,
+): string {
   if (!terms) return "";
   const deposit = Number(terms.depositMin);
   const monthly = Number(terms.rentMin);
@@ -77,7 +85,33 @@ export function calculatorHref(terms: RentalTerms | null | undefined, category?:
     monthly: String(Math.floor(monthly)),
   });
   if (category) params.set("cat", category);
+  // 계산기는 0 초과 20% 이하만 받는다(lib/calc-params.ts rateParam 과 같은 기준)
+  const percent = Number(rate);
+  if (Number.isFinite(percent) && percent > 0 && percent <= 20) params.set("rate", String(percent));
   return `/calculator/deposit?${params.toString()}`;
+}
+
+/**
+ * 공고문의 전환 이율(%) — 해설(guide.rent.conversion) 문장에서 읽는다.
+ *
+ * 예) "(증액 전환이율) 연 6%" → 6 · "전환시 이율 6%, … 3.5%" → 6 · "(감액 전환이율) 연 3.5%" → 3.5
+ * 증액(월세를 낮추는 쪽)이 적혀 있으면 그 값을 먼저 쓴다 — 계산기 기본 모드(toMonthly)가 그 방향이다.
+ * 이율이 없으면 null (계산기 기본값을 그대로 두고, 값을 지어내지 않는다).
+ */
+export function conversionRate(rent?: { conversion?: string } | null): number | null {
+  const text = String(rent?.conversion ?? "");
+  if (!text) return null;
+  const rateOk = (value: number) => Number.isFinite(value) && value > 0 && value <= 20;
+  const raise = text.match(/증액[^0-9%]{0,12}(\d{1,2}(?:\.\d{1,2})?)\s*%/);
+  if (raise) {
+    const value = Number(raise[1]);
+    if (rateOk(value)) return value;
+  }
+  for (const match of text.matchAll(/(\d{1,2}(?:\.\d{1,2})?)\s*%/g)) {
+    const value = Number(match[1]);
+    if (rateOk(value)) return value;
+  }
+  return null;
 }
 
 // ── 글자로 적힌 금액 → 원 ─────────────────────────────────

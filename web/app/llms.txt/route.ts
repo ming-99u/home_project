@@ -7,6 +7,10 @@ import { applyWindow, rentalLine } from "@/lib/rental-terms";
 // AI 검색(ChatGPT·Claude·Perplexity 등)이 사이트 구조를 빠르게 파악하도록 하는 안내문 (llmstxt.org 형식)
 export const revalidate = false; // 배포 때 만든 안내문을 그대로 (시간 갱신 없음 — docs/isr-cache.md)
 
+// 예시 주소의 한글 값은 퍼센트 인코딩해서 싣는다 — `cat=국민임대` 를 그대로 호출하면 400 + 0바이트가
+// 와서, 이 안내문을 복사한 에이전트가 빈 응답을 받았다(2026-12-14 점검, `?cat=%EA%B5%AD…` 는 200).
+const CAT_EXAMPLE = encodeURIComponent("국민임대");
+
 export async function GET() {
   const [programs, stats] = await Promise.all([
     listProgramsForLlms().catch(() => []),
@@ -44,15 +48,16 @@ export async function GET() {
     "공고문의 전환 이율로 임대보증금을 월임대료로(또는 반대로) 바꿀 때 달라지는 월 임대료를 계산합니다.",
     "계산식: 보증금 → 월세는 `옮긴 금액 × 연이율 ÷ 12`(1만원 단위 반올림), 월세 → 보증금은 `낮출 월세 × 12 ÷ 연이율`.",
     "기본 이율은 3.5%(보증금→월세)·7%(월세→보증금)이고, 2026-11-13 GH 국민임대 공고에서 확인한 값입니다. 공고마다 다르니 공고문의 '임대조건' 표를 확인하세요.",
-    `- 예: ${SITE_URL}/calculator/deposit?deposit=200000000&monthly=150000&move=10000000&rate=3.5&limit=20000000&mode=toMonthly&cat=국민임대`,
+    `- 예: ${SITE_URL}/calculator/deposit?deposit=200000000&monthly=150000&move=10000000&rate=3.5&limit=20000000&mode=toMonthly&cat=${CAT_EXAMPLE}`,
     "- 파라미터: deposit 현재 임대보증금(원) · monthly 현재 월임대료(원) · move 옮길 금액(원) · rate 연 전환 이율(%) · limit 전환 한도(원, 선택) · mode=toMonthly|toDeposit · cat=공급 유형(선택)",
+    "- 주소의 한글 값(cat·region 등)은 퍼센트 인코딩(UTF-8)해서 보내세요. 인코딩하지 않으면 400 으로 빈 응답이 옵니다.",
     "- 참고값: 보증금 1,000만원을 3.5%로 옮기면 월 3만원(연 36만원) 감소, 3,000만원이면 월 9만원 감소. 전환 한도가 있으면 한도까지만 계산하고 '전환 한도 적용'을 표시합니다.",
     "",
     `### 소득·자산 자격 체크기 — ${SITE_URL}/calculator/eligibility`,
     "",
     "가구원수·월평균소득(세전)·총자산·자동차가액으로 행복주택·국민임대·영구임대 중 신청 가능한 유형을 판정합니다.",
     "기준은 2026년 공고문의 전년도 도시근로자 가구원수별 월평균소득표와 유형별 자산·자동차 한도입니다.",
-    `- 예: ${SITE_URL}/calculator/eligibility?household=2&income=4500000&asset=150000000&vehicle=0&cat=국민임대`,
+    `- 예: ${SITE_URL}/calculator/eligibility?household=2&income=4500000&asset=150000000&vehicle=0&cat=${CAT_EXAMPLE}`,
     "- 파라미터: household 가구원수(1~7) · income 월평균소득(원) · asset 총자산(원) · vehicle 자동차가액(원, 없으면 0) · cat=공급 유형(선택)",
     "- 2026년 기준 100% 월평균소득: 1인 3,813,363원 · 2인 5,866,270원 · 3인 8,168,429원 · 4인 8,802,202원 · 5인 9,326,985원 · 6인 9,906,263원 (7인 이상은 6인 기준 + 1인당 579,278원)",
     "- 완화: 행복주택 1인 120%·2인 110%(맞벌이 120%), 국민임대·영구임대 1인 90%·2인 80%",
@@ -82,6 +87,7 @@ export async function GET() {
     "## 공고",
     "",
     `- 전체 공고 JSON: ${SITE_URL}/api/programs?limit=100&offset=0 — 응답의 \`total\` 이 조건에 맞는 전체 건수이고, \`offset\` 을 다음 값으로 넘기면 다음 장입니다. \`limit\`(또는 pageSize)은 최대 200 입니다.`,
+    "- 각 레코드에는 \`detail_url\`(이 사이트 상세 주소)과 \`apply_start\`(접수 시작일, 있는 경우), \`conversion_rate\`(공고문 전환 이율 %, 있는 경우)가 함께 옵니다. 상세의 임대보증금·월임대료는 \`fields.보증금\`·\`fields.월세\`(원)입니다.",
     "",
     ...programs.map((p) => {
       const where = p.region && p.region !== "전국" ? p.region : "전국";

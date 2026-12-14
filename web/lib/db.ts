@@ -135,6 +135,8 @@ export interface ProgramRecord {
     본문HTML?: string;
     발행상태?: string;
   };
+  /** 접수 시작일(YYYY-MM-DD) — 빈 글은 없다. 목록 API 가 `apply_start` 로 그대로 싣는다 (2026-12-14) */
+  applyStart?: string;
   /** 공개된 후기 수 — 회원 후기 + 블로그를 읽고 다시 쓴 현장 후기. 목록 카드의 `후기 N` 배지 (0 이면 배지를 숨긴다) */
   reviewCount?: number;
 }
@@ -189,9 +191,20 @@ function dropEnterpriseOnly<Q extends { not: (column: string, operator: string, 
   return ENTERPRISE_ONLY_TITLE.reduce((q, word) => q.not("name", "ilike", `%${word}%`), query);
 }
 
+/**
+ * 개인이 신청할 수 없는 공고인가 — 목록에서 빼는 것과 같은 기준으로 상세도 색인하지 않는다 (2026-12-14).
+ * 목록·사이트맵·llms 에는 없는데 검색 결과에만 남으면, 눌러도 신청할 수 없는 화면이 노출된다(gh:811).
+ */
+export function isEnterpriseOnlyTitle(name?: string | null): boolean {
+  const text = String(name ?? "");
+  return ENTERPRISE_ONLY_TITLE.some((word) => text.includes(word));
+}
+
 export function toProgramRecord(row: ProgramRow): ProgramRecord {
   return {
     id: row.id,
+    // 접수 시작일은 fields(화면 어댑터) 밖에 둔다 — 화면이 쓰는 한글 칸과 섞지 않고 API 가 이름 그대로 싣는다
+    ...(row.apply_start ? { applyStart: row.apply_start } : {}),
     fields: {
       사업명: row.name ?? "",
       카테고리: row.category ?? "",
@@ -242,7 +255,7 @@ function searchTerms(raw: string | null | undefined): string[] {
 }
 
 const PROGRAM_LIST_COLUMNS =
-  "id,name,category,target,amount,summary,apply_method,deadline,url,slug,region,district,status,provider_name,complex_name,deposit_min,deposit_max,rent_min,rent_max";
+  "id,name,category,target,amount,summary,apply_method,deadline,url,slug,region,district,status,provider_name,complex_name,deposit_min,deposit_max,rent_min,rent_max,apply_start";
 
 // ── home_programs 조회 ───────────────────────────────────────────
 
@@ -423,7 +436,7 @@ export async function findProgramForDetail(slug: string): Promise<ProgramRow | n
 
 // ── 지역 허브·새 소식 허브 (5분 캐시 publicDb) ───────────────────
 
-const HUB_COLUMNS = `${PROGRAM_LIST_COLUMNS},apply_end,apply_start,registered_at,created_at`;
+const HUB_COLUMNS = `${PROGRAM_LIST_COLUMNS},apply_end,registered_at,created_at`;
 type HubRow = ProgramRow & { apply_end?: string | null; created_at?: string | null };
 
 /** 마감이 가까운 순 — 날짜가 있는 사업 먼저, 상시·날짜 없음은 뒤로 */
@@ -823,6 +836,35 @@ export async function listProgramsByIds(ids: string[]): Promise<BookmarkedProgra
   );
 }
 
+/**
+ * 목록 API 용 전환 문장 — 해설(guide)의 `rent.conversion` 만 골라 온다 (2026-12-14).
+ *
+ * `/api/programs` 가 에이전트에게 `conversion_rate`(전환 이율)를 주려면 공고문에서 뽑은 전환 문장이
+ * 필요한데, 목록 쿼리에 무거운 guide 를 늘 싣지 않는다. API 가 부른 id 들만 한 번 더 읽는다
+ * (공개 글은 수십 건 — 한 번의 조회로 끝난다). 실패하면 빈 객체 — 이율은 '없는 경우'로 둔다.
+ */
+export async function listConversionTextsByIds(ids: string[]): Promise<Record<string, string>> {
+  const unique = Array.from(new Set(ids.filter(Boolean))).slice(0, 200);
+  if (!unique.length) return {};
+  try {
+    const { data, error } = await publicDb()
+      .from("home_programs")
+      .select("id,guide")
+      .in("id", unique)
+      .in("status", VISIBLE_STATUS);
+    if (error) return {};
+    const out: Record<string, string> = {};
+    for (const row of (data ?? []) as { id: string; guide: unknown }[]) {
+      const rent = (row.guide as { rent?: { conversion?: unknown } } | null)?.rent;
+      const conversion = typeof rent?.conversion === "string" ? rent.conversion.trim() : "";
+      if (conversion) out[row.id] = conversion;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 /** 지역 페이지의 카테고리별 건수 */
 export async function countProgramsByCategoryInRegion(
   sido: string
@@ -962,6 +1004,8 @@ type OpenGroupRow = {
   collected_at: string | null;
   source_updated_at: string | null;
   created_at: string | null;
+  /** 2차 가공(해설 다시 쓰기) 반영 시각 — 사이트맵 lastmod 의 첫 기준 (2026-12-14) */
+  refined_at?: string | null;
   apply_end: string | null;
   deadline: string | null;
 };
@@ -982,7 +1026,7 @@ async function listOpenGroupRows(): Promise<OpenGroupRow[]> {
       publicDb()
         .from("home_programs")
         .select(
-          "slug,name,region,district,complex_name,provider_name,extra,collected_at,source_updated_at,created_at,apply_end,deadline"
+          "slug,name,region,district,complex_name,provider_name,extra,collected_at,source_updated_at,created_at,refined_at,apply_end,deadline"
         )
         .in("status", VISIBLE_STATUS)
         .or(`apply_end.gte.${kstToday()},apply_end.is.null`)
@@ -1029,7 +1073,13 @@ export async function listSitemapPrograms(): Promise<{ slug: string; lastmod: st
   const heads = groupHeads(rows.map(groupRecord));
   return rows
     .filter((r) => (heads.get(r.slug) ?? r.slug) === r.slug)
-    .map((r) => ({ slug: r.slug, lastmod: r.collected_at || r.source_updated_at || r.created_at || null }));
+    // lastmod — 해설을 다시 쓴 날(refined_at)이 실제 갱신일이다. collected_at 은 원문 지문이 그대로면
+    // 멈춰 있어, 12-10 에 쓰고 12-14 에 다시 쓴 글이 12-10 으로 나갔다(2026-12-14).
+    // 날짜는 KST 로 자른다 — UTC 앞 10자를 쓰면 06~09시 KST 갱신분이 하루 전으로 찍힌다.
+    .map((r) => ({
+      slug: r.slug,
+      lastmod: kstDate(r.refined_at || r.collected_at || r.source_updated_at || r.created_at || null),
+    }));
 }
 
 /**
