@@ -13,7 +13,15 @@ import BackButton from "@/components/BackButton";
 import { countReviewsByProgram } from "@/lib/community";
 import { PUBLIC_REVALIDATE } from "@/lib/supabase";
 import DetailPrograms, { DetailChanges } from "@/components/DetailRelated";
-import { findPostBySlug, findProgramForDetail, isExpired, listDetailSlugs, listTopRelated, programGroupHead } from "@/lib/db";
+import {
+  findPostBySlug,
+  findProgramForDetail,
+  isEnterpriseOnlyTitle,
+  isExpired,
+  listDetailSlugs,
+  listTopRelated,
+  programGroupHead,
+} from "@/lib/db";
 import { normalizeSido } from "@/lib/regions";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { SITE_NAME, SITE_URL, categoryPageByCategory, metaDescription, plainText } from "@/lib/site";
@@ -38,7 +46,14 @@ import { deadlineDisplay, deadlineEnd, kstDate } from "@/lib/deadline";
 import { applyMode, extractApplyUrl, linkifyHtml, type ApplyMode } from "@/lib/apply";
 import { resolveDetailBlocks, type DetailBlocks, type DetailSource } from "@/lib/detail-blocks";
 import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
-import { calculatorHref, mergeTerms, rentalLine, termsFromGuideRent, type RentalTerms } from "@/lib/rental-terms";
+import {
+  calculatorHref,
+  conversionRate,
+  mergeTerms,
+  rentalLine,
+  termsFromGuideRent,
+  type RentalTerms,
+} from "@/lib/rental-terms";
 import { stripLeadingBoilerplateHtml, tidyAmountText } from "@/lib/display-format";
 import { stripBoilerplateLead } from "@/lib/card-summary";
 import DocChecklist from "@/components/DocChecklist";
@@ -290,7 +305,11 @@ export async function generateMetadata({ params }: { params: Promise<{ slug: str
     twitter: { card: "summary_large_image", title, description },
     alternates: { canonical: canonicalUrl },
     // 마감·정정으로 내려간 글 — 링크로는 열리지만 검색 결과에 지난 공고를 남기지 않는다 (유예 30일 뒤엔 404)
-    ...((data.마감 || data.정정대체) && { robots: { index: false, follow: true } }),
+    // 개인이 신청할 수 없는 공고(기업체 기숙사·기업 전용)도 같은 이유로 색인하지 않는다 — 목록·사이트맵·
+    // llms 에서는 이미 빠지는데 검색 결과에만 남아, 눌러도 신청할 수 없는 화면이 노출됐다(gh:811, 2026-12-14)
+    ...((data.마감 || data.정정대체 || isEnterpriseOnlyTitle(data.제목)) && {
+      robots: { index: false, follow: true },
+    }),
   };
 }
 
@@ -317,7 +336,8 @@ function rentalLd(post: PostData): Record<string, unknown> {
   const terms = post.임대조건 ?? {};
   const line = rentalLine(terms);
   if (!line) return {};
-  const calc = calculatorHref(terms, post.카테고리);
+  // 공고문의 전환 이율을 함께 싣는다 — 없으면 계산기 기본값(3.5/7%) 그대로 (2026-12-14)
+  const calc = calculatorHref(terms, post.카테고리, conversionRate(post.해설?.rent));
   const rentMin = Number(terms.rentMin);
   const rentMax = Number(terms.rentMax);
   const depositMin = Number(terms.depositMin);

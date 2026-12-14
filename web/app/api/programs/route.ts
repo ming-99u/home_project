@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
-import { listPrograms } from "@/lib/db";
+import { listConversionTextsByIds, listPrograms } from "@/lib/db";
 import { programPageSize } from "@/lib/program-page";
 import { corsHeaders, guardOffsetTraversal } from "@/lib/api-guard";
 import { AGENCIES, normalizeSido } from "@/lib/regions";
 import { CATEGORIES } from "@/lib/constants";
+import { conversionRate } from "@/lib/rental-terms";
+import { SITE_URL } from "@/lib/site";
 
 /**
  * 공개 목록 API — `limit`(또는 pageSize)·`offset` 으로 나눠 읽는다.
@@ -11,6 +13,10 @@ import { CATEGORIES } from "@/lib/constants";
  * 2026-12-12: 예전에는 `pageSize` 만 받고 상한이 30건이라, `?limit=100` 으로 불러도 30건만 왔고
  * 총계(total)도 없어 에이전트가 "전체 38건 중 30건"을 전부로 읽었다. 이제 `limit` 을 받아 최대 200건까지
  * 돌려주고, 응답에 `total`·`limit`·`offset` 을 함께 넣는다.
+ *
+ * 2026-12-14: 레코드마다 `apply_start`(접수 시작일) · `conversion_rate`(공고문 전환 이율 %, 있는 경우) ·
+ * `detail_url`(이 사이트 상세 주소)을 더한다 — 에이전트가 "언제부터 접수"·"전환 이율로 계산"에
+ * 답할 수 없었다. 기존 소비처(웹·피클 스크립트)가 읽는 `id`·`fields` 는 그대로 두고 **칸만 더한다**.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -54,8 +60,21 @@ export async function GET(req: NextRequest) {
       withTotal: true,
     });
 
+    // 전환 이율은 이 장의 글만 한 번 더 읽어 채운다 (guide 는 목록 쿼리에 싣지 않는다)
+    const conversions = await listConversionTextsByIds(data.records.map((record) => record.id));
+    const records = data.records.map((record) => {
+      const slug = record.fields.슬러그 ?? "";
+      const rate = conversionRate({ conversion: conversions[record.id] });
+      return {
+        ...record,
+        ...(record.applyStart ? { apply_start: record.applyStart } : {}),
+        ...(rate !== null ? { conversion_rate: rate } : {}),
+        ...(slug ? { detail_url: `${SITE_URL}/post/${encodeURIComponent(slug)}` } : {}),
+      };
+    });
+
     return NextResponse.json(
-      { ...data, total: data.total ?? 0, limit: data.limit ?? pageSize, hasMore: Boolean(data.offset) },
+      { ...data, records, total: data.total ?? 0, limit: data.limit ?? pageSize, hasMore: Boolean(data.offset) },
       {
         headers: { ...corsHeaders(req), "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400" },
       }
