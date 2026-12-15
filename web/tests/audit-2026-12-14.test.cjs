@@ -34,8 +34,10 @@ assert.match(llms, /conversionRate/, "새 API 칸을 llms 에서 안내한다");
 // 2026-12-15: apply_start·conversion_rate·detail_url(snake_case)은 applyStart 와 값이 겹쳐 같은 레코드에
 // 두 이름으로 나갔고, 접수 마감일·자격 줄은 없었다 → 공통 스키마(camelCase) 한 벌로 정리한다.
 const api = read("app/api/programs/route.ts");
-assert.match(api, /applyStart: record\.applyStart/, "접수 시작일");
-assert.match(api, /applyEnd: record\.applyEnd/, "접수 마감일");
+// 2026-12-15: applyStart·applyEnd 는 레코드 어댑터(lib/db.toProgramRecord)가 싣는다 — 라우트는 중복해 싣지 않는다
+const dbmap = read("lib/db.ts");
+assert.match(dbmap, /applyStart: row\.apply_start/, "접수 시작일");
+assert.match(dbmap, /applyEnd: row\.apply_end/, "접수 마감일");
 assert.match(api, /qualification/, "지원 대상 한 줄");
 assert.match(api, /conversionRate: rate/, "전환 이율(있는 경우)");
 assert.match(api, /detailUrl: `\$\{SITE_URL\}\/post\/\$\{encodeURIComponent\(slug\)\}`/, "상세 주소");

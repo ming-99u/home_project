@@ -19,11 +19,12 @@ import { SITE_URL } from "@/lib/site";
  * 답할 수 없었다. 기존 소비처(웹·피클 스크립트)가 읽는 `id`·`fields` 는 그대로 두고 **칸만 더한다**.
  *
  * 2026-12-15: 칸 이름을 네 사이트 공통 에이전트 스키마(camelCase)로 맞춘다 — `applyStart`·
- * `applyEnd`·`qualification`(지원 대상 한 줄)·`detailUrl`·`conversionRate`. 12-14 에 더한 snake_case
- * 칸은 `applyStart` 와 값이 겹쳐 같은 레코드에 두 이름으로 나갔고, `applyEnd`·자격은 아예 없어
- * 에이전트가 "언제까지"·"누가 신청할 수 있나"에 답하지 못했다. 이 칸들은 12-14(하루 전)에 더한
- * 것이라 이 이름을 쓰는 호출자는 llms.txt 안내를 따른 에이전트뿐이었다 — 두 이름을 함께 두지 않고
- * 하나로 정리하고, llms.txt 안내도 같이 고친다.
+ * `applyEnd`(레코드 어댑터 lib/db.toProgramRecord 가 싣는다) · `qualification`(지원 대상 한 줄) ·
+ * `detailUrl`·`conversionRate`(이 라우트가 더한다). 12-14 에 더한 snake_case 칸은 `applyStart` 와 값이
+ * 겹쳐 같은 레코드에 두 이름으로 나갔고, `applyEnd`·자격은 아예 없어 에이전트가 "언제까지"·
+ * "누가 신청할 수 있나"에 답하지 못했다. 이 칸들은 12-14(하루 전)에 더한 것이라 이 이름을 쓰는
+ * 호출자는 llms.txt 안내를 따른 에이전트뿐이었다 — 두 이름을 함께 두지 않고 하나로 정리하고,
+ * llms.txt 안내도 같이 고친다.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -77,8 +78,6 @@ export async function GET(req: NextRequest) {
       return {
         ...record,
         ...(rate !== null ? { conversionRate: rate } : {}),
-        ...(record.applyEnd ? { applyEnd: record.applyEnd } : {}),
-        ...(record.applyStart ? { applyStart: record.applyStart } : {}),
         ...(qualification ? { qualification } : {}),
         ...(slug ? { detailUrl: `${SITE_URL}/post/${encodeURIComponent(slug)}` } : {}),
       };
