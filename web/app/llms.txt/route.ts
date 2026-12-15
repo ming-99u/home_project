@@ -87,7 +87,7 @@ export async function GET() {
     "## 공고",
     "",
     `- 전체 공고 JSON: ${SITE_URL}/api/programs?limit=100&offset=0 — 응답의 \`total\` 이 조건에 맞는 전체 건수이고, \`offset\` 을 다음 값으로 넘기면 다음 장입니다. \`limit\`(또는 pageSize)은 최대 200 입니다.`,
-    "- 각 레코드에는 \`detail_url\`(이 사이트 상세 주소)과 \`apply_start\`(접수 시작일, 있는 경우), \`conversion_rate\`(공고문 전환 이율 %, 있는 경우)가 함께 옵니다. 상세의 임대보증금·월임대료는 \`fields.보증금\`·\`fields.월세\`(원)입니다.",
+    "- 각 레코드에는 \`detailUrl\`(이 사이트 상세 주소)과 \`applyStart\`·\`applyEnd\`(접수 시작·마감일, 있는 경우), \`qualification\`(지원 대상 한 줄), \`conversionRate\`(공고문 전환 이율 %, 있는 경우)가 함께 옵니다. 상세의 임대보증금·월임대료는 \`fields.보증금\`·\`fields.월세\`(원)입니다.",
     "",
     ...programs.map((p) => {
       const where = p.region && p.region !== "전국" ? p.region : "전국";

@@ -35,6 +35,7 @@ from .base import (
     fill_amount,
     is_attachment_name,
     is_result_notice,
+    target_labels,
 )
 
 BASE = "https://apply.lh.or.kr"
@@ -206,7 +207,7 @@ class LhSource:
             end = deadline
         deposit, rent = normalize.rent_money(text)
         contact = detail.contact or "LH콜센터 1600-1004"
-        programs_text = _target_text(text)
+        programs_text = _target_text(text, entry.title)
         amount = fill_amount(deposit, rent)
         summary = _summary(text, entry.title) or normalize.card_summary(
             amount=amount, target=programs_text, end=end or deadline
@@ -408,8 +409,10 @@ def _sidos_in_text(text: str, candidates: list[str]) -> set[str]:
     return found
 
 
-DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"
-# 현장 접수만 하는 공고의 접수장소 — 공공임대 현장 접수는 이 세 곳에서 받는다
+# 공고 대상 계층 낱말 — 제목·자격 칸의 표기 순서대로
+TARGET_LABELS = ("대학생", "청년", "신혼부부", "한부모가족", "주거급여수급자", "고령자", "일반", "무주택세대구성원")
+
+DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"# 현장 접수만 하는 공고의 접수장소 — 공공임대 현장 접수는 이 세 곳에서 받는다
 _ONSITE_PLACES = ("행정복지센터", "주민센터", "주민자치센터", "관리사무소", "주거행복지원센터")
 
 
@@ -462,10 +465,19 @@ def _body_slice(text: str) -> str:
     return normalize.clean_lines_text(piece, limit=8000)
 
 
-def _target_text(text: str) -> str:
-    labels = ("대학생", "청년", "신혼부부", "한부모가족", "주거급여수급자", "고령자", "일반", "무주택세대구성원")
-    found = [label for label in labels if label in text[:8000]]
-    return ", ".join(dict.fromkeys(found))
+def _target_text(text: str, title: str = "") -> str:
+    """지원 대상 — 제목이 말한 유형 + 공고문 '입주자격·공급대상' 칸 근처에서만 (2026-12-15).
+
+    예전에는 본문 첫 8000자에 나오는 계층 낱말을 모두 붙였다. 상세 페이지 앞부분의
+    **유형 안내**(청년·신혼·고령자·일반 매입임대)를 그대로 주워, 고령자 매입임대(`1105`)와
+    일반 매입임대(`1086`)에 "청년, 한부모가족, 고령자, 일반, 무주택세대구성원"이 함께 나갔다.
+    """
+    return target_labels(text, labels=TARGET_LABELS, title=title)
+
+
+def target_from_attachment(text: object, title: str = "") -> str:
+    """공고문(첨부)의 자격 칸에서 읽은 대상 — 상세 페이지의 유형 안내로 붙은 값을 바로잡는다."""
+    return _target_text(str(text or ""), title)
 
 
 def _complex_name(title: str) -> str:

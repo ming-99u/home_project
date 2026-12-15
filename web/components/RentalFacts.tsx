@@ -3,12 +3,18 @@
  *
  * 파이프라인(refine.py)이 공고문에서 뽑은 값만 보여 준다. 없는 칸은 그리지 않는다.
  * 임대보증금·월임대료는 공고마다 주택형이 여러 개라 범위로 온다 — 정확한 금액은 공고문 표에 있다.
+ *
+ * 2026-12-15: 금액은 **DB 칸(deposit_min·rent_min)이 먼저**다. 예전에는 해설(guide.rent)의 글자만
+ * 읽어, DB 칸이 NULL 인 매입임대(1105·1156·1157)에 해설에 남은 상호전환 **예시** "300만원 / 1만원"이
+ * 임대조건처럼 나갔다. 넘겨받는 terms 는 DB 칸 + (예시를 걸러 낸) 해설 값을 합친 것이라,
+ * 여기서는 그 숫자만 그린다(lib/rental-terms.ts 의 mergeTerms·termsFromGuideRent).
  */
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ProgramGuide } from "@/lib/program-guide";
 import { isPastMoveIn, tidyAmountText } from "@/lib/display-format";
+import { termsRange, type RentalTerms } from "@/lib/rental-terms";
 import { alignScheduleRows, hasScheduleDate, tidyScheduleValue } from "@/lib/schedule-facts";
 
 const SCHEDULE_LABEL: Record<string, string> = {
@@ -29,6 +35,7 @@ export { hasScheduleDate };
 
 export default function RentalFacts({
   guide,
+  terms,
   color,
   agency,
   complex,
@@ -37,6 +44,8 @@ export default function RentalFacts({
   applyEnd,
 }: {
   guide: ProgramGuide | null | undefined;
+  /** 임대보증금·월임대료 범위(원) — DB 칸 먼저, 없으면 해설 값(예시 제외). lib/rental-terms 의 mergeTerms */
+  terms?: RentalTerms | null;
   color?: string;
   /** 공사 코드 (LH/SH/GH) */
   agency?: string;
@@ -50,7 +59,9 @@ export default function RentalFacts({
 }) {
   if (!guide) return null;
   const { rent, qualification, schedule } = guide;
-  const hasRent = !!(rent && (rent.deposit || rent.monthly || rent.conversion));
+  const depositText = termsRange(terms?.depositMin, terms?.depositMax);
+  const monthlyText = termsRange(terms?.rentMin, terms?.rentMax);
+  const hasRent = !!(depositText || monthlyText || rent?.conversion);
   const hasQual = !!(qualification && (qualification.income || qualification.asset || qualification.vehicle));
   // 옛 예시·사업준공일이 '입주예정'으로 들어온 값은 보여 주지 않는다 (2026-12-04 이용자 체험 보고서)
   // 날짜 없이 라벨만 남은 행도 숨긴다 — "당첨자 발표"만 두 줄 보이면 일정을 확인한 것처럼 보인다(2026-12-07)
@@ -74,8 +85,8 @@ export default function RentalFacts({
   if (!hasRent && !hasQual && scheduleRows.length === 0) return null;
   // 금액이 비어도 자리와 안내를 남긴다 — '한눈에 보기'에서 얼마가 통째로 빠지던 문제
   const rentRows = [
-    { label: "임대보증금", value: rent?.deposit ? tidyAmountText(rent.deposit) : "공고문 확인" },
-    { label: "월임대료", value: rent?.monthly ? tidyAmountText(rent.monthly) : "공고문 확인" },
+    { label: "임대보증금", value: depositText ? tidyAmountText(depositText) : "공고문 확인" },
+    { label: "월임대료", value: monthlyText ? tidyAmountText(monthlyText) : "공고문 확인" },
   ];
 
   return (

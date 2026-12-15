@@ -271,9 +271,25 @@ class RefreshPeriodTests(unittest.TestCase):
         self.assertEqual((fresh.apply_start, fresh.apply_end), ("2026-12-15", "2026-12-16"))
 
     def test_other_sources_untouched(self):
-        fresh = program(source="sh", apply_start=None, apply_end="2026-12-09", attachment_text=self.NOTICE)
+        # 2026-12-15: SH 도 공고문 모집일정을 본다(sh:314674 — 두 자리 연도·모집일정 블록).
+        # 계속 손대지 않는 소스(GH)로 확인한다.
+        fresh = program(source="gh", apply_start=None, apply_end="2026-12-09", attachment_text=self.NOTICE)
         pipeline._refresh_period(fresh)
         self.assertIsNone(fresh.apply_start)
+
+    def test_sh_notice_block_is_read(self):
+        """SH 공고문 — 머리글이 줄마다, 날짜(두 자리 연도)가 한 줄에 풀린 모집일정 (2026-12-15 sh:314674)."""
+        notice = (
+            "Ⅰ. 모집일정\n모집공고\n⇨\n서류접수\n⇨\n자격심사\n⇨\n주택개방\n⇨\n대상자발표\n⇨\n계약체결\n"
+            "26.12.14 26.12.14~26.12.15 26.12.16 ~ 개별안내 개별안내 개별안내\n"
+            "* 상기 일정은 사업진행 일정에 따라 변경될 수 있습니다.\n"
+        )
+        fresh = program(
+            source="sh", source_id="314674", apply_start=None, apply_end=None, deadline=None,
+            posted_at="2026-12-14", attachment_text=notice,
+        )
+        pipeline._refresh_period(fresh)
+        self.assertEqual((fresh.apply_start, fresh.apply_end), ("2026-12-14", "2026-12-15"))
 
 
 class RefineRowsTest(unittest.TestCase):

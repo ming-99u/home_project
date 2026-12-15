@@ -501,6 +501,23 @@ _SHORT_RANGE = re.compile(
     r"(?:(20\d{2})\s*[.년]\s*)?(\d{1,2})\s*[.월]\s*(\d{1,2})"
 )
 _SHORT_DAY = re.compile(r"(?:(20\d{2})\s*[.년]\s*)?(\d{1,2})\s*[.월]\s*(\d{1,2})\s*일?")
+# 연도를 두 자리로 적은 표기 — `26.12.14`, `26.12.14 ~ 26.12.15` (2026-12-15 sh:314674 특화형 매입임대).
+#   네 자리 연도 규칙(`20\d{2}`)은 `12.14`(월.일)를 연도로 오해하지 않으려고 두 자리를 받지 않는다.
+#   그래서 점으로 나눈 숫자가 **셋**인 모양만 이 규칙으로 읽는다(`12.14` 는 둘이라 걸리지 않는다).
+_SHORT_YY_RANGE = re.compile(
+    r"(\d{2})\s*[.]\s*(\d{1,2})\s*[.]\s*(\d{1,2})\s*일?\s*(?:\([^)]{0,8}\))?\s*"
+    r"(?:\d{1,2}\s*:\s*\d{2}\s*)?[~∼\-–]\s*"
+    r"(?:(\d{2})\s*[.]\s*)?(\d{1,2})\s*[.]\s*(\d{1,2})"
+)
+_SHORT_YY_DAY = re.compile(r"(\d{2})\s*[.]\s*(\d{1,2})\s*[.]\s*(\d{1,2})\s*일?")
+
+
+def _short_year(token: str | None) -> int | None:
+    """두 자리 연도(`26`) → 2000년대 연도. 공고에 1990년대 표기는 쓰이지 않는다."""
+    if not token:
+        return None
+    year = 2000 + int(token)
+    return year if plausible_year(year) else None
 
 
 def _near_day(year: int | None, month: int, day: int, reference: dt.date | None) -> dt.date | None:
@@ -519,6 +536,44 @@ def _near_day(year: int | None, month: int, day: int, reference: dt.date | None)
         except ValueError:
             continue
     return min(picks, key=lambda value: abs((value - reference).days)) if picks else None
+
+
+# 공고문(첨부 글자 추출)에서 모집일정을 가리키는 머리글
+_SCHEDULE_HEAD = re.compile(r"모집\s*일정|모집공고\s*및\s*(?:신청)?접수|접수\s*일정|공급\s*일정")
+# 모집일정 블록의 끝 — 다음 로마숫자 절·면책·게시판 꼬리글
+_SCHEDULE_END = re.compile(r"\n\s*(?:[ⅡⅢⅣⅤⅥⅦⅧⅨⅩ]|(?:2|3|4|5|6|7|8|9)\s*[.．]\s)\s*|\n\s*※\s*상기\s*일정|\n\s*이전글")
+
+
+def schedule_block_period(text: object, *, reference: object = None) -> tuple[str, str] | None:
+    """공고문 '모집일정' 블록의 접수 구간 — 머리글과 날짜가 서로 다른 줄에 풀린 표.
+
+    2026-12-15 sh:314674: PDF 가 표를 세로로 풀어 머리글은 줄마다, 날짜는 한 줄에 몰렸다.
+
+        모집공고 ⇨ 서류접수 ⇨ 자격심사 ⇨ 주택개방 ⇨ 대상자발표 ⇨ 계약체결
+        26.12.14  26.12.14~26.12.15  26.12.16 ~ 개별안내 개별안내 개별안내
+
+    칸을 맞출 수 없어 `recruit_period_from_table` 이 읽지 못했고, 접수 기간이 빈 글은 카드가
+    '기간 확인'으로 남고 마감돼도 내려가지 않는다. 모집일정 블록에 접수 라벨이 있고 **구간이 하나**면
+    그것이 접수 기간이다(나머지는 하루짜리 일정·'개별안내'다). 둘 이상이면 고르지 않는다.
+    """
+    body = str(text or "")
+    ref = ymd(reference or "")
+    reference_date = dt.date.fromisoformat(ref) if ref else None
+    for head in _SCHEDULE_HEAD.finditer(body):
+        block = body[head.start() : head.start() + 1200]
+        end = _SCHEDULE_END.search(block)
+        if end:
+            block = block[: end.start()]
+        if not any(word in block for word in ("접수",)):
+            continue
+        ranges = set()
+        for line in block.splitlines():
+            found = _period_in_cell(line, reference_date)
+            if found and found[0] != found[1]:
+                ranges.add(found)
+        if len(ranges) == 1:
+            return next(iter(ranges))
+    return None
 
 
 def recruit_period_from_table(text: object, *, reference: object = None) -> tuple[str | None, str | None]:
@@ -567,7 +622,11 @@ def recruit_period_from_table(text: object, *, reference: object = None) -> tupl
     if found:
         return found
     # 4) 세로로 풀린 모집일정 — "신청접수" 머리글 아래 날짜 줄 (2026-12-14 lh:…1156·1157)
-    return _flow_apply_period(lines, ref_date) or (None, None)
+    found = _flow_apply_period(lines, ref_date)
+    if found:
+        return found
+    # 5) 모집일정 블록에 구간이 하나뿐 — 머리글과 날짜 줄이 따로 풀린 표 (2026-12-15 sh:314674)
+    return schedule_block_period(body, reference=reference) or (None, None)
 
 
 # `1순위 2026.12.21(월)~12.22(화)` — 순위별 접수 표의 1순위 구간
@@ -653,6 +712,21 @@ def _period_in_cell(value: object, reference: dt.date | None) -> tuple[str, str]
     cell = clean(value)
     if not cell:
         return None
+    # 두 자리 연도 표기(26.12.14 ~ 26.12.15)를 먼저 — 네 자리 규칙은 이 모양을 읽지 못한다
+    short = _SHORT_YY_RANGE.search(cell)
+    if short:
+        start = _near_day(_short_year(short.group(1)), int(short.group(2)), int(short.group(3)), reference)
+        end_year = _short_year(short.group(4))
+        end = _near_day(end_year, int(short.group(5)), int(short.group(6)), reference)
+        if start and end and not end_year and end < start:
+            end = _near_day(start.year + 1, int(short.group(5)), int(short.group(6)), None)
+        if start and end:
+            return start.isoformat(), end.isoformat()
+    short_day = _SHORT_YY_DAY.search(cell)
+    if short_day:
+        day = _near_day(_short_year(short_day.group(1)), int(short_day.group(2)), int(short_day.group(3)), reference)
+        if day:
+            return day.isoformat(), day.isoformat()
     match = _SHORT_RANGE.search(cell)
     if match:
         start = _near_day(int(match.group(1)) if match.group(1) else None, int(match.group(2)), int(match.group(3)), reference)
@@ -681,6 +755,31 @@ def recruit_status(start: str | None, end: str | None, today: dt.date | None = N
             return "closed"
         return "soon" if (end_date - today).days <= 7 else "open"
     return "open"
+
+
+# 접수 종료일·마감일이 글자로 적혔지만 기간이 정해져 있지 않은 표기 — 이런 글은 계속 모집 중으로 본다
+_OPEN_ENDED = ("상시", "수시", "연중", "예산 소진", "소진시", "소진 시", "기간 없음", "상시모집")
+
+
+def stale_without_end(
+    apply_end: object, deadline: object, posted_at: object, *, today: dt.date | None = None, days: int = 90
+) -> bool:
+    """접수 종료일·마감일이 **둘 다 날짜로 적혀 있지 않은** 오래된 공고인가.
+
+    2026-12-15: 마감 정리(`home_close_expired`)는 apply_end·deadline 이 YYYY-MM-DD 인 글만 내린다.
+    둘 다 비어 있는 글(sh:314674·314336 같은 '기간 확인' 카드)은 마감돼도 그대로 공개돼 목록에 남는다.
+    공고일(게시일)이 `days`일보다 오래됐고, 공고문에 '상시'·'예산 소진 시' 같은 열린 기간 표시도
+    없으면 지난 공고로 본다. 게시일이 없으면 판단하지 않는다(짐작으로 내리지 않는다).
+    """
+    ends = (str(apply_end or "").strip(), str(deadline or "").strip())
+    if any(ymd(value) for value in ends):
+        return False  # 날짜가 있으면 마감 정리 함수가 맡는다
+    if any(word in value for value in ends for word in _OPEN_ENDED):
+        return False
+    posted = ymd(posted_at or "")
+    if not posted:
+        return False
+    return (today or dt.date.today()) - dt.date.fromisoformat(posted) >= dt.timedelta(days=days)
 
 
 def classify(title: str, body: str = "", default: str = "") -> str:
@@ -1235,6 +1334,55 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
     if not (deposit[0] or fallback_deposit[0]):
         # 월임대료 칸이 없는 표(임대보증금만 있는 장기전세) — 보증금만이라도 읽는다
         fallback_deposit = deposit_only_table(text)
+    fallback_rent = money_range(rent_values)
+    if not rent[0] and not fallback_rent[0]:
+        # 마지막 그물 — '보증금 · 임대료' 머리글 아래 한 줄에 금액이 나란히 있는 표 (2026-12-15 sh:314674)
+        row_deposit, row_rent = rent_from_unit_table(text)
+        fallback_deposit = fallback_deposit if fallback_deposit[0] else row_deposit
+        fallback_rent = row_rent
     return (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]), (
-        rent[0] or money_range(rent_values)[0], rent[1] or money_range(rent_values)[1]
+        rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]
     )
+
+
+# ── '보증금 · 임대료'가 나란히 있는 공급주택 표 ───────────────
+# 2026-12-15 sh:314674 — 공고문의 공급주택 표가 머리글과 값을 서로 다른 줄에 풀어 놓아
+#
+#     공급대상 방개수 면적(㎡) 임대조건(원) 모집호수계 전용 공용 보증금 임대료
+#     501호 0 34.29 25.83 8.46 55,000,000 511,000 1호
+#
+# 보증금은 잡히고 **월임대료는 비었다**(카드 '기간 확인', 계산기 동선 단절). '임대료' 머리글 뒤로
+# 숫자가 이어지지 않아 라벨 규칙으로는 읽을 수 없으니, 머리글 아래 행에서 보증금·월임대료를 고른다.
+_ROW_HEADER = re.compile(r"보증금[^\n]{0,20}?임대료")
+# 금액만 — 호수(`501호`)·면적(`34.29`)은 금액이 아니다
+_ROW_MONEY = re.compile(r"\d{1,3}(?:,\d{3})+|\d{4,}")
+# 공급주택 표의 행은 주택형·호로 시작한다 (다른 표의 글·숫자를 임대조건으로 삼지 않게)
+_ROW_UNIT = re.compile(r"\d+\s*(?:호|형)")
+
+
+def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """'보증금 … 임대료' 머리글 아래 한 행에서 보증금·월임대료를 읽는다.
+
+    상호전환 설명 줄(`임대보증금 월임대료 상호전환 …`)은 표가 아니므로 건너뛴다 — 그 줄의 예시
+    금액까지 임대조건으로 삼으면 2026-12-14 에 고쳤던 '300만원/1만원' 문제가 되돌아온다.
+    """
+    lines = str(text or "").splitlines()
+    deposits: list[int] = []
+    rents: list[int] = []
+    for index, line in enumerate(lines):
+        if not _ROW_HEADER.search(line) or "전환" in line:
+            continue
+        for row in lines[index + 1 : index + 4]:
+            if not _ROW_UNIT.search(row):
+                continue
+            amounts = [int(token.replace(",", "")) for token in _ROW_MONEY.findall(row)]
+            deposit = next((value for value in amounts if 1_000_000 <= value <= 900_000_000), None)
+            if deposit is None:
+                continue
+            after = amounts[amounts.index(deposit) + 1 :]
+            rent = next((value for value in after if 10_000 <= value <= 3_000_000), None)
+            if rent is None:
+                continue
+            deposits.append(deposit)
+            rents.append(rent)
+    return money_range(deposits), money_range(rents)
