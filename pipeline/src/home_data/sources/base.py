@@ -365,3 +365,38 @@ def is_recruit_notice(title: str) -> bool:
 
 def region_pair(raw: object) -> tuple[str, str]:
     return normalize.normalize_region(raw)
+
+
+# ── 지원 대상(계층) 읽기 ─────────────────────────────────
+# 공고문에서 대상 계층을 찾는 기준 자리 — 이 말 근처에서만 계층 이름을 줍는다
+TARGET_HEADERS = ("입주대상자", "공급대상자", "공급대상", "입주자격", "신청자격", "모집대상", "대상자격")
+
+
+def target_labels(
+    text: object,
+    *,
+    labels: tuple[str, ...],
+    title: str = "",
+    headers: tuple[str, ...] = TARGET_HEADERS,
+    window: int = 900,
+) -> str:
+    """지원 대상 계층 — 제목이 말한 유형 + 공고문 **자격·대상 칸 근처**에서만 찾은 계층.
+
+    2026-12-15: `lh:…1105`(고령자 매입임대)·`1086`(일반 매입임대)에 "청년, 한부모가족, 고령자,
+    일반, 무주택세대구성원"이 한꺼번에 붙었다. 상세 페이지 첫 부분에 **유형 안내**(청년·신혼·
+    고령자·일반 매입임대)가 있고, 본문 첫 8000자 안에 나오는 계층 낱말을 다 주워 담은 탓이다.
+    SH 는 더 심해 사이트 메뉴의 "장애인 생산품"까지 대상으로 붙었다(`sh:314674`).
+
+    그래서 (1) 제목이 유형을 말하면 그 계층을 먼저 두고, (2) 나머지는 '입주자격·공급대상' 같은
+    머리글 뒤 한 토막에서 확인된 것만 남긴다. 확인된 자리가 없는 글은 제목만으로 판단한다.
+    """
+    body = str(text or "")
+    scope = ""
+    for header in headers:
+        index = body.find(header)
+        if index >= 0:
+            scope = body[index : index + window]
+            break
+    named = {label for label in labels if label in str(title or "")}
+    found = {label for label in labels if scope and label in scope}
+    return ", ".join(label for label in labels if label in named or label in found)

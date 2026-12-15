@@ -33,11 +33,25 @@ from .base import (
     fill_amount,
     is_attachment_name,
     is_recruit_notice,
+    target_labels,
 )
 
 BASE = "https://www.i-sh.co.kr"
 DOWNLOAD = BASE + "/main/com/file/innoFD.do"
 BRD_ID = "GS0401"
+# 공고 대상 계층 낱말 — 표기 순서대로. `1,2인가구` 같은 동의어는 하나로 모아 둔다
+TARGET_LABELS = (
+    "무주택세대구성원",
+    "1~2인가구",
+    "대학생",
+    "청년",
+    "신혼부부",
+    "한부모가족",
+    "고령자",
+    "장애인",
+    "수급자",
+    "차상위",
+)
 
 # 게시판 두 곳 — m_247(주택임대) · m_241(장기안심·영구임대)
 BOARDS = (
@@ -180,12 +194,12 @@ class ShSource:
     def to_program(self, entry: ListEntry, detail: Detail) -> NormalizedProgram:
         text = detail.body_text + "\n" + _collect_text(detail)
         region, district = normalize.normalize_region(entry.region_raw, fallback="서울")
-        start, end = normalize.parse_period(text)
+        start, end = _apply_period(text, reference=entry.posted_at)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
         deposit, rent = normalize.rent_money(text)
         amount = fill_amount(deposit, rent)
         summary = _summary(text, entry.title) or normalize.card_summary(
-            amount=amount, target=_target_text(text), end=end or deadline
+            amount=amount, target=_target_text(text, entry.title), end=end or deadline
         )
         return NormalizedProgram(
             source=self.code,
@@ -200,7 +214,7 @@ class ShSource:
             agency=self.agency,
             complex_name=_complex_name(entry.title),
             contact=detail.contact or "SH 맞춤주택공급부 1600-3456",
-            target=_target_text(text),
+            target=_target_text(text, entry.title),
             amount=amount,
             summary=summary,
             apply_method="SH 인터넷청약시스템 또는 현장 접수",
@@ -250,6 +264,20 @@ def _downlist_files(html: str) -> list[Attachment]:
             continue
         out.append(Attachment(name=name, url=f"{DOWNLOAD}?{urllib.parse.urlencode(params)}"))
     return out
+
+
+def _apply_period(text: str, *, reference: str | None = None) -> tuple[str | None, str | None]:
+    """SH 공고의 접수 기간 — 본문 → 모집일정 표 → 모집일정 블록 순으로 찾는다.
+
+    2026-12-15 sh:314674: 공고문이 일정을 `26.12.14 26.12.14~26.12.15 26.12.16 ~ 개별안내`
+    처럼 두 자리 연도로, 머리글과 다른 줄에 적어 접수 기간이 비었다(카드 '기간 확인',
+    마감돼도 자동 종료 안 됨). `normalize.recruit_period_from_table` 이 두 자리 연도·
+    모집일정 블록까지 읽는다.
+    """
+    start, end = normalize.parse_period(text)
+    if end:
+        return start, end
+    return normalize.recruit_period_from_table(text, reference=reference or None)
 
 
 def _body_slice(text: str, title: str) -> str:
@@ -307,11 +335,19 @@ def _contact(text: str) -> str:
     return ""
 
 
-def _target_text(text: str) -> str:
-    labels = ("무주택세대", "1~2인가구", "1,2인가구", "고령자", "장애인", "청년", "신혼부부", "수급자", "차상위")
-    found = [label for label in labels if label in text[:6000]]
-    normalized = ["1~2인가구" if label in ("1,2인가구", "1~2인가구") else label for label in found]
-    return ", ".join(dict.fromkeys(normalized))
+def _target_text(text: str, title: str = "") -> str:
+    """지원 대상 — 제목이 말한 유형 + 공고문 '입주대상자·신청자격' 칸 근처에서만 (2026-12-15).
+
+    예전에는 본문 첫 6000자에 있는 계층 낱말을 모두 붙였다. SH 상세 페이지는 본문 앞이
+    **사이트 전체 메뉴**라, `sh:314674`(청년 특화형 매입임대)에 메뉴의 "장애인 생산품"이,
+    `sh:314144` 에 "무주택세대·1~2인가구·장애인·수급자"가 함께 붙었다.
+    """
+    return target_labels(text, labels=TARGET_LABELS, title=title)
+
+
+def target_from_attachment(text: object, title: str = "") -> str:
+    """공고문(첨부)의 자격 칸에서 읽은 대상 — 수집 뒤 첨부를 읽었을 때 다시 부른다."""
+    return _target_text(str(text or ""), title)
 
 
 def _complex_name(title: str) -> str:
@@ -349,6 +385,7 @@ def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = No
             program.attachment_text = text
             program.attachment_meta = meta
             if text:
+                # 공고문이 본문보다 정확하다 — 금액·기간·대상을 한 번 더 맞춘다
                 deposit, rent = normalize.rent_money(text)
                 if deposit[0]:
                     program.deposit_min, program.deposit_max = deposit
@@ -357,5 +394,13 @@ def build(*, timeout: float = 40, with_text: bool = True, limit: int | None = No
                 program.amount = fill_amount(
                     (program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max)
                 )
+                if not (program.apply_start and program.apply_end):
+                    start, end = _apply_period(text, reference=program.apply_end or program.deadline or program.posted_at)
+                    program.apply_start = program.apply_start or start
+                    program.apply_end = program.apply_end or end
+                    program.deadline = program.deadline or end
+                target = target_from_attachment(text, program.name)
+                if target:
+                    program.target = target
         out.append(program)
     return out

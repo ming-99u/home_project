@@ -235,6 +235,13 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
             row["deadline"] = row.get("deadline") or end
             if row.get("status") != "expired" and is_closed_notice(end):
                 row["status"] = "expired"
+    # 접수 종료일·마감일이 둘 다 글자로도 날짜로도 없는 글은 마감 정리 함수가 건드리지 못해
+    # 무기한 공개된다(2026-12-15 — '기간 확인' 카드 4건). 게시일이 90일을 넘었고 '상시'·
+    # '예산 소진 시' 같은 열린 기간 표시도 없으면 지난 공고로 보고 내린다.
+    if row.get("status") != "expired" and normalize.stale_without_end(
+        row.get("apply_end"), row.get("deadline"), row.get("posted_at") or row.get("registered_at")
+    ):
+        row["status"] = "expired"
     # 마지막 그물 — 어느 경로에서 만든 값이든 \x00 은 DB 로 나가지 않는다(2026-12-09 errors 2)
     return normalize.deep_sanitize(row)  # type: ignore[return-value]
 
@@ -342,6 +349,7 @@ def collect(
                 if rule_text:
                     _refresh_money(program)
                     _refresh_period(program)
+                    _refresh_target(program)
             if log:
                 log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(full_text):,}자")
             refined = refine.refine_program(program)
@@ -395,8 +403,10 @@ def _refresh_period(program: NormalizedProgram) -> None:
     읽지 못한다 → 접수 시작일이 비어 달력·JSON-LD 에서 빠지고, 모집 일정 표의 접수 기간에는
     다른 칸(서류제출대상자 발표일)이 들어가 마감일과 어긋났다.
     이미 읽은 값은 건드리지 않는다 — 표의 하루짜리 줄(1순위 신청일)보다 목록·본문 값이 낫다.
+
+    2026-12-15: SH 도 같이 본다(`sh:314674` — 두 자리 연도·모집일정 블록).
     """
-    if program.source != "lh" or not program.attachment_text:
+    if program.source not in ("lh", "sh") or not program.attachment_text:
         return
     if program.apply_start and program.apply_end:
         return
@@ -409,6 +419,25 @@ def _refresh_period(program: NormalizedProgram) -> None:
     if end and not program.apply_end:
         program.apply_end = end
         program.deadline = program.deadline or end
+
+
+def _refresh_target(program: NormalizedProgram) -> None:
+    """공고문(첨부)의 자격 칸에서 대상 계층을 다시 잡는다 (2026-12-15).
+
+    LH 상세 페이지의 **유형 안내**(청년·신혼·고령자·일반 매입임대)와 SH 의 사이트 메뉴가
+    대상 계층으로 새어 들어가, 고령자 매입임대(`1105`)·일반 매입임대(`1086`)에 "청년, 한부모가족,
+    고령자, 일반, 무주택세대구성원"이 함께 붙었다. 공고문의 '입주자격·공급대상' 칸에서
+    확인된 계층이 있으면 그것으로 바로잡는다 — 확인된 자리가 없으면 원래 값을 둔다.
+    """
+    from .sources import lh as lh_source
+    from .sources import sh as sh_source
+
+    module = {"lh": lh_source, "sh": sh_source}.get(program.source)
+    if module is None or not program.attachment_text:
+        return
+    target = module.target_from_attachment(program.attachment_text, program.name)
+    if target:
+        program.target = target
 
 
 def _refresh_money(program: NormalizedProgram) -> None:
