@@ -161,21 +161,33 @@ function wonRange(raw?: string | null): [number | null, number | null] {
 /**
  * 상호전환 **예시**로 적힌 금액 조합인가 — 매입임대 공고문은 임대조건 대신 전환 예시를 적는다.
  *
- * 예) "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소"
+ * 예) "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소" / "… 300만원 낮출 경우 8,750원 증가"
  * 파이프라인의 규칙 파서는 이제 이 금액을 임대조건으로 읽지 않지만(2026-12-14 is_example_amount),
  * 그 전에 만들어진 해설(guide.rent)에는 "300만원 / 1만원"이 남아 있다(lh:…1105·1156·1157 — 12-14 에
  * 금액 칸을 NULL 로 초기화해도 해설은 지워지지 않았다). DB 금액 칸이 비면 화면·구조화 데이터가
  * 그 예시를 임대조건으로 보여 주므로, 읽는 쪽에서 한 번 더 막는다 (2026-12-15).
+ *
+ * 2026-12-15 (2): 월임대료 칸이 **비어 있을 때도** 예시로 본다 — `lh:…1157` 은 해설에 "보증금 300만원"만
+ * 남고(전세형이라 월임대료를 적지 않았다) 짝 규칙을 빠져나가, 임대조건 표에 "임대보증금 300만원"이
+ * 그대로 나갔다. 공고문의 그 300만원은 예시("…추가 납부할 경우 월임대료 15,000원 감소")에만 있다.
+ * 다만 월임대료가 없는 300만원이 실제 임대조건일 수도 있어(일반 매입임대 등), 부르는 쪽이
+ * `allowMissingMonthly` 로 "해설 글자를 읽는 자리"임을 밝힐 때만 적용한다.
  */
 const TRANSITION_EXAMPLE_DEPOSIT = 3_000_000;
-const TRANSITION_EXAMPLE_RENTS = [10_000, 15_000];
+/** 예시의 월임대료 증감액 — 15,000원(증액 6%)·8,750원(감액 3.5%)과 해설이 '1만원'으로 줄여 적은 값 */
+const TRANSITION_EXAMPLE_RENTS = [8_750, 10_000, 15_000];
 
-export function isTransitionExampleRent(rent?: { deposit?: string; monthly?: string } | null): boolean {
+export function isTransitionExampleRent(
+  rent?: { deposit?: string; monthly?: string } | null,
+  options?: { allowMissingMonthly?: boolean },
+): boolean {
   if (!rent) return false;
   const [depositMin, depositMax] = wonRange(rent.deposit);
   if (depositMin !== TRANSITION_EXAMPLE_DEPOSIT || depositMax !== TRANSITION_EXAMPLE_DEPOSIT) return false;
   const [rentMin, rentMax] = wonRange(rent.monthly);
-  if (rentMin === null || rentMin !== rentMax) return false;
+  // 월임대료 칸이 빈 경우 — 해설을 읽는 자리에서만 예시로 본다 (1157)
+  if (rentMin === null) return options?.allowMissingMonthly === true;
+  if (rentMin !== rentMax) return false;
   return TRANSITION_EXAMPLE_RENTS.includes(rentMin);
 }
 
@@ -200,7 +212,9 @@ export function termsFromGuideRent(
   options?: { category?: string | null },
 ): RentalTerms {
   if (!rent) return {};
-  if (isPurchaseLeaseCategory(options?.category) && isTransitionExampleRent(rent)) return {};
+  // 해설(guide.rent)은 AI 가 공고문을 줄여 적은 글이라, 매입임대에서 보증금 300만원만 덩그러니 남으면
+  // 그건 전환 예시를 옮겨 적은 것이다(1157 — 실제 임대조건은 "주택별로 계약 안내 시").
+  if (isPurchaseLeaseCategory(options?.category) && isTransitionExampleRent(rent, { allowMissingMonthly: true })) return {};
   const [depositMin, depositMax] = wonRange(rent.deposit);
   const [rentMin, rentMax] = wonRange(rent.monthly);
   const depositOk = (v: number | null) => (v !== null && v >= 100_000 && v <= 2_000_000_000 ? v : null);
@@ -212,6 +226,41 @@ export function termsFromGuideRent(
     rentMax: rentOk(rentMax),
   };
   return Object.fromEntries(Object.entries(terms).filter(([, v]) => v !== null)) as RentalTerms;
+}
+
+/**
+ * 본문 첫 줄이 상호전환 **예시** 금액으로 시작하면 그 금액 구절을 걷어 낸다 — 매입·전세임대에서
+ * 임대조건을 읽지 못한 글만.
+ *
+ * 2차 가공 본문은 `card_summary`(보증금·대상·마감)로 만든 한 줄이라, 금액을 NULL 로 비우기 전에
+ * 만들어진 글은 "보증금 300만원 · 신혼부부, 한부모가족 대상 · 12월 16일까지 접수"로 남아 있다
+ * (lh:…1105·1156·1157). 임대조건 표·JSON-LD 를 막아도 이 줄이 그대로 보이면 같은 오해가 남는다.
+ *
+ * 확정 금액(DB 칸)이 있는 글은 건드리지 않는다 — 그 값은 파이프라인이 공고문 표에서 읽은 값이다.
+ * 걷어 내는 것은 "보증금 300만원" 처럼 예시 금액 한 덩이(와 바로 뒤의 예시 월세)뿐이고,
+ * 첫 줄이 그것으로 시작하지 않으면 본문을 그대로 돌려준다.
+ */
+export function stripTransitionExampleLead(
+  html?: string | null,
+  options?: { category?: string | null; hasTerms?: boolean },
+): string | null {
+  const source = String(html ?? "");
+  if (!source) return null;
+  if (options?.hasTerms) return source;
+  if (!isPurchaseLeaseCategory(options?.category)) return source;
+  // 본문이 한 문단짜리 한 줄일 때만 (2차 가공 요약). 여러 문단 본문은 손대지 않는다.
+  const match = source.match(/^(\s*<p[^>]*>)([\s\S]*?)(<\/p>\s*)$/);
+  if (!match) return source;
+  const isExampleAmount = (segment: string) => {
+    const [lo, hi] = wonRange(segment);
+    return lo !== null && lo === hi && (lo === TRANSITION_EXAMPLE_DEPOSIT || TRANSITION_EXAMPLE_RENTS.includes(lo));
+  };
+  const segments = match[2].split(/\s*·\s*/);
+  let cut = 0;
+  while (cut < segments.length && isExampleAmount(segments[cut])) cut += 1;
+  if (cut === 0) return source;
+  const rest = segments.slice(cut).join(" · ").trim();
+  return rest ? `${match[1]}${rest}${match[3]}` : null;
 }
 
 /** 여러 출처를 칸별로 합친다 — 앞의 값이 있으면 그 값을, 없으면 뒤의 값을 쓴다 */

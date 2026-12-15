@@ -15,7 +15,7 @@ import { normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
 import { daysUntil, deadlineEnd, isPastEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
-import { rentalLine } from "./rental-terms";
+import { rentalLine, stripTransitionExampleLead } from "./rental-terms";
 import { MAX_PROGRAM_PAGE_SIZE } from "./program-page";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
@@ -233,7 +233,11 @@ export function toProgramRecord(row: ProgramRow): ProgramRecord {
       단지: row.complex_name ?? undefined,
       보증금: row.deposit_min ?? undefined,
       월세: row.rent_min ?? undefined,
-      본문HTML: row.content_html ?? undefined,
+      본문HTML:
+        stripTransitionExampleLead(row.content_html, {
+          category: row.category,
+          hasTerms: !!(row.deposit_min || row.deposit_max || row.rent_min || row.rent_max),
+        }) ?? undefined,
       발행상태: row.status ?? undefined,
     },
   };

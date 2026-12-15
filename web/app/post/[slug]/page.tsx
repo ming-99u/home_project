@@ -51,6 +51,7 @@ import {
   conversionRate,
   mergeTerms,
   rentalLine,
+  stripTransitionExampleLead,
   termsFromGuideRent,
   type RentalTerms,
 } from "@/lib/rental-terms";
@@ -211,6 +212,26 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     // "□ LH에서는 마이홈센터… 상담을 실시하고 있습니다." 안내문이 그대로 남는다
     // (lh:…1156·1157·1160). 요약이 안내문뿐이라 정리 후 빈 값이 되는 경우에는 메타설명도 비운다.
     const cleanSummary = stripBoilerplateLead(program.summary) || undefined;
+    // 임대보증금·월임대료 — DB 칸이 먼저, 비어 있으면 해설(guide.rent)에서 옮겨 적은 값.
+    // 매입·전세임대의 **상호전환 예시** 금액은 해설을 읽는 자리에서 한 번 더 거른다 — 12-14 에
+    // 세 건(1105·1156·1157)의 금액 칸을 비우고도 해설에는 "300만원"이 남아, 1157 의 '임대조건'
+    // 표·JSON-LD 에 "임대보증금 300만원"이 그대로 나갔다(2026-12-15).
+    const 임대조건 = mergeTerms(
+      {
+        depositMin: program.deposit_min,
+        depositMax: program.deposit_max,
+        rentMin: program.rent_min,
+        rentMax: program.rent_max,
+      },
+      termsFromGuideRent(guide?.rent, { category: program.category }),
+    );
+    // 공고문에서 읽은 확정 금액(DB 칸)이 있는가 — 있으면 본문 요약은 손대지 않는다
+    const 금액확정 = !!(program.deposit_min || program.deposit_max || program.rent_min || program.rent_max);
+    const 본문HTML = program.content_html
+      ? refined
+        ? program.content_html
+        : extractBodyContent(program.content_html)
+      : null;
     return {
       data: {
         id: program.id,
@@ -231,9 +252,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         시도: program.region ?? undefined,
         시군구: program.district ?? undefined,
         메타설명: cleanSummary,
-        본문_HTML: program.content_html
-          ? refined ? program.content_html : extractBodyContent(program.content_html)
-          : null,
+        본문_HTML: stripTransitionExampleLead(본문HTML, { category: program.category, hasTerms: 금액확정 }),
         가공본문: refined,
         발행일: program.created_at ?? undefined,
         // 화면에는 한국 날짜로 — UTC 앞 10자를 쓰면 06:30 KST 수집분이 전날로 보인다(2026-12-07)
@@ -252,20 +271,7 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         // migration 022 컬럼 + elig_* — 상세 페이지 위젯의 1순위 재료 (없으면 guide·target 으로 대체)
         상세: program,
         마감: isExpired(program.status),
-        임대조건: mergeTerms(
-          {
-            depositMin: program.deposit_min,
-            depositMax: program.deposit_max,
-            rentMin: program.rent_min,
-            rentMax: program.rent_max,
-          },
-          // 2026-12-06: DB 금액 칸이 비어도 해설의 guide.rent 에 공고문표 값을 옮겨 적어 둔 공고가 있다
-          // (`lh:2015122300021166` — 보증금 238만원~1,700만원 · 월 20만원~22만원). 카드·JSON-LD·계산기
-          // 프리필이 그 값을 빈칸 대신 쓴다. 공고문에 없는 값은 만들지 않는다.
-          // 2026-12-15: 다만 매입임대의 **상호전환 예시 금액**(300만원 / 1만원)은 임대조건이 아니다 —
-          // 유형을 넘겨 그 값만 걸러 낸다(1105·1156·1157 의 '임대조건' 표).
-          termsFromGuideRent(guide?.rent, { category: program.category }),
-        ),
+        임대조건,
         정정대체: supersededBy(program.extra),
       },
       source: "program",

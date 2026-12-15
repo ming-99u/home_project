@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { findPostBySlug, findProgramBySlug } from "@/lib/db";
+import { stripTransitionExampleLead } from "@/lib/rental-terms";
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -57,7 +58,11 @@ export async function GET(req: NextRequest) {
           시도: program.region,
           시군구: program.district,
           메타설명: `${program.target ?? ""} 대상 ${program.name} 자료`,
-          본문_HTML: program.content_html || null,
+          본문_HTML:
+            stripTransitionExampleLead(program.content_html, {
+              category: program.category,
+              hasTerms: !!(program.deposit_min || program.deposit_max || program.rent_min || program.rent_max),
+            }) || null,
         },
         source: "program",
       },
