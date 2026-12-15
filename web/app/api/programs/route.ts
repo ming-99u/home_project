@@ -17,6 +17,13 @@ import { SITE_URL } from "@/lib/site";
  * 2026-12-14: 레코드마다 `apply_start`(접수 시작일) · `conversion_rate`(공고문 전환 이율 %, 있는 경우) ·
  * `detail_url`(이 사이트 상세 주소)을 더한다 — 에이전트가 "언제부터 접수"·"전환 이율로 계산"에
  * 답할 수 없었다. 기존 소비처(웹·피클 스크립트)가 읽는 `id`·`fields` 는 그대로 두고 **칸만 더한다**.
+ *
+ * 2026-12-15: 칸 이름을 네 사이트 공통 에이전트 스키마(camelCase)로 맞춘다 — `applyStart`·
+ * `applyEnd`·`qualification`(지원 대상 한 줄)·`detailUrl`·`conversionRate`. 12-14 에 더한 snake_case
+ * 칸은 `applyStart` 와 값이 겹쳐 같은 레코드에 두 이름으로 나갔고, `applyEnd`·자격은 아예 없어
+ * 에이전트가 "언제까지"·"누가 신청할 수 있나"에 답하지 못했다. 이 칸들은 12-14(하루 전)에 더한
+ * 것이라 이 이름을 쓰는 호출자는 llms.txt 안내를 따른 에이전트뿐이었다 — 두 이름을 함께 두지 않고
+ * 하나로 정리하고, llms.txt 안내도 같이 고친다.
  */
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -65,11 +72,15 @@ export async function GET(req: NextRequest) {
     const records = data.records.map((record) => {
       const slug = record.fields.슬러그 ?? "";
       const rate = conversionRate({ conversion: conversions[record.id] });
+      // 지원 대상 한 줄 — 레코드마다 '누가 신청할 수 있나'를 바로 답할 수 있게 (2026-12-15)
+      const qualification = (record.fields.지원대상 ?? "").trim();
       return {
         ...record,
-        ...(record.applyStart ? { apply_start: record.applyStart } : {}),
-        ...(rate !== null ? { conversion_rate: rate } : {}),
-        ...(slug ? { detail_url: `${SITE_URL}/post/${encodeURIComponent(slug)}` } : {}),
+        ...(rate !== null ? { conversionRate: rate } : {}),
+        ...(record.applyEnd ? { applyEnd: record.applyEnd } : {}),
+        ...(record.applyStart ? { applyStart: record.applyStart } : {}),
+        ...(qualification ? { qualification } : {}),
+        ...(slug ? { detailUrl: `${SITE_URL}/post/${encodeURIComponent(slug)}` } : {}),
       };
     });
 

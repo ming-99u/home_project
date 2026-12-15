@@ -54,7 +54,7 @@ import {
   termsFromGuideRent,
   type RentalTerms,
 } from "@/lib/rental-terms";
-import { stripLeadingBoilerplateHtml, tidyAmountText } from "@/lib/display-format";
+import { stripLeadingBoilerplateHtml } from "@/lib/display-format";
 import { stripBoilerplateLead } from "@/lib/card-summary";
 import DocChecklist from "@/components/DocChecklist";
 import RelatedForms from "@/components/RelatedForms";
@@ -262,7 +262,9 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
           // 2026-12-06: DB 금액 칸이 비어도 해설의 guide.rent 에 공고문표 값을 옮겨 적어 둔 공고가 있다
           // (`lh:2015122300021166` — 보증금 238만원~1,700만원 · 월 20만원~22만원). 카드·JSON-LD·계산기
           // 프리필이 그 값을 빈칸 대신 쓴다. 공고문에 없는 값은 만들지 않는다.
-          termsFromGuideRent(guide?.rent),
+          // 2026-12-15: 다만 매입임대의 **상호전환 예시 금액**(300만원 / 1만원)은 임대조건이 아니다 —
+          // 유형을 넘겨 그 값만 걸러 낸다(1105·1156·1157 의 '임대조건' 표).
+          termsFromGuideRent(guide?.rent, { category: program.category }),
         ),
         정정대체: supersededBy(program.extra),
       },
@@ -536,12 +538,9 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
   ].filter(Boolean) as { id: string; label: string }[];
 
   // 공고문에서 뽑은 보증금·월세 — '한눈에 보기'와 제목 카드가 같이 쓴다(빈 금액 줄 방지, 2026-12-04)
-  const amountFallback = [
-    g?.rent?.deposit ? `보증금 ${tidyAmountText(g.rent.deposit)}` : "",
-    g?.rent?.monthly ? `월 ${tidyAmountText(g.rent.monthly)}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // 2026-12-15: 해설(guide.rent) 글자를 그대로 쓰지 않고 합쳐 둔 임대조건(post.임대조건)을 쓴다 —
+  // DB 칸이 빈 매입임대에서 상호전환 **예시** "보증금 300만원 · 월 1만원" 이 금액 줄에 나갔다.
+  const amountFallback = rentalLine(post.임대조건);
   const referenceDate = (post.신청마감일 || post.마감일 || post.확인일 || "").slice(0, 10) || null;
 
   const facts: { label: string; value: string; strong?: boolean }[] = [
@@ -759,6 +758,7 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
             {/* 접수 시작·마감(apply_start·apply_end)을 넘겨 표의 접수 기간을 날짜 원본에 맞춘다 (2026-12-12) */}
             <RentalFacts
               guide={post.해설}
+              terms={post.임대조건}
               color={color}
               agency={post.공사}
               complex={post.단지}

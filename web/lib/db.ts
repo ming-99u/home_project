@@ -135,8 +135,10 @@ export interface ProgramRecord {
     본문HTML?: string;
     발행상태?: string;
   };
-  /** 접수 시작일(YYYY-MM-DD) — 빈 글은 없다. 목록 API 가 `apply_start` 로 그대로 싣는다 (2026-12-14) */
+  /** 접수 시작일(YYYY-MM-DD) — 빈 글은 없다. 목록 API 가 `applyStart` 로 그대로 싣는다 (2026-12-14) */
   applyStart?: string;
+  /** 접수 마감일(YYYY-MM-DD) — 목록 API 의 `applyEnd` (2026-12-15) */
+  applyEnd?: string;
   /** 공개된 후기 수 — 회원 후기 + 블로그를 읽고 다시 쓴 현장 후기. 목록 카드의 `후기 N` 배지 (0 이면 배지를 숨긴다) */
   reviewCount?: number;
 }
@@ -203,8 +205,9 @@ export function isEnterpriseOnlyTitle(name?: string | null): boolean {
 export function toProgramRecord(row: ProgramRow): ProgramRecord {
   return {
     id: row.id,
-    // 접수 시작일은 fields(화면 어댑터) 밖에 둔다 — 화면이 쓰는 한글 칸과 섞지 않고 API 가 이름 그대로 싣는다
+    // 접수 기간은 fields(화면 어댑터) 밖에 둔다 — 화면이 쓰는 한글 칸과 섞지 않고 API 가 이름 그대로 싣는다
     ...(row.apply_start ? { applyStart: row.apply_start } : {}),
+    ...(row.apply_end ? { applyEnd: row.apply_end } : {}),
     fields: {
       사업명: row.name ?? "",
       카테고리: row.category ?? "",
@@ -255,7 +258,7 @@ function searchTerms(raw: string | null | undefined): string[] {
 }
 
 const PROGRAM_LIST_COLUMNS =
-  "id,name,category,target,amount,summary,apply_method,deadline,url,slug,region,district,status,provider_name,complex_name,deposit_min,deposit_max,rent_min,rent_max,apply_start";
+  "id,name,category,target,amount,summary,apply_method,deadline,url,slug,region,district,status,provider_name,complex_name,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end";
 
 // ── home_programs 조회 ───────────────────────────────────────────
 

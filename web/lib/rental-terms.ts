@@ -34,6 +34,11 @@ export function wonLabel(value?: number | null): string {
   return man ? `${comma(man)}만원` : `${comma(won)}원`;
 }
 
+/** "3,000만원~5,500만원" — 범위 표기(한쪽만 있으면 그 값). 카드·상세가 같은 말을 쓰게 */
+export function termsRange(min?: number | null, max?: number | null): string {
+  return range(min ?? null, max ?? null);
+}
+
 function range(min?: number | null, max?: number | null): string {
   const lo = wonLabel(min);
   const hi = wonLabel(max);
@@ -154,16 +159,48 @@ function wonRange(raw?: string | null): [number | null, number | null] {
 }
 
 /**
+ * 상호전환 **예시**로 적힌 금액 조합인가 — 매입임대 공고문은 임대조건 대신 전환 예시를 적는다.
+ *
+ * 예) "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소"
+ * 파이프라인의 규칙 파서는 이제 이 금액을 임대조건으로 읽지 않지만(2026-12-14 is_example_amount),
+ * 그 전에 만들어진 해설(guide.rent)에는 "300만원 / 1만원"이 남아 있다(lh:…1105·1156·1157 — 12-14 에
+ * 금액 칸을 NULL 로 초기화해도 해설은 지워지지 않았다). DB 금액 칸이 비면 화면·구조화 데이터가
+ * 그 예시를 임대조건으로 보여 주므로, 읽는 쪽에서 한 번 더 막는다 (2026-12-15).
+ */
+const TRANSITION_EXAMPLE_DEPOSIT = 3_000_000;
+const TRANSITION_EXAMPLE_RENTS = [10_000, 15_000];
+
+export function isTransitionExampleRent(rent?: { deposit?: string; monthly?: string } | null): boolean {
+  if (!rent) return false;
+  const [depositMin, depositMax] = wonRange(rent.deposit);
+  if (depositMin !== TRANSITION_EXAMPLE_DEPOSIT || depositMax !== TRANSITION_EXAMPLE_DEPOSIT) return false;
+  const [rentMin, rentMax] = wonRange(rent.monthly);
+  if (rentMin === null || rentMin !== rentMax) return false;
+  return TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+}
+
+/** 매입·전세임대 공고인가 — 상호전환 예시문이 붙는 유형 (유형을 모르면 보수적으로 적용) */
+function isPurchaseLeaseCategory(category?: string | null): boolean {
+  return !category || category.includes("매입");
+}
+
+/**
  * 공고문에서 뽑은 `guide.rent` 글자 → 같은 모양의 숫자.
  *
  * 파이프라인이 표를 못 읽어 DB 금액 칸(`deposit_min`…)이 빈 공고가 있다. 그래도 해설의
  * `guide.rent`에는 공고문 표에서 옮겨 적은 값이 있어서(2026-12-06 `lh:2015122300021166`),
  * 카드·JSON-LD·계산기 프리필은 그 값을 쓴다. 금액다운 크기가 아니면 버린다(추측 금지).
+ *
+ * 2026-12-15: `category` 를 주면 매입임대의 **상호전환 예시 금액**(300만원 / 1만원)은 버린다 —
+ * 1105·1156·1157 의 '임대조건' 표에 그 예시가 임대조건처럼 나가, DB 칸이 빈 글에서 "공고문 확인"이어야
+ * 할 자리가 틀린 금액이 됐다.
  */
 export function termsFromGuideRent(
   rent?: { deposit?: string; monthly?: string } | null,
+  options?: { category?: string | null },
 ): RentalTerms {
   if (!rent) return {};
+  if (isPurchaseLeaseCategory(options?.category) && isTransitionExampleRent(rent)) return {};
   const [depositMin, depositMax] = wonRange(rent.deposit);
   const [rentMin, rentMax] = wonRange(rent.monthly);
   const depositOk = (v: number | null) => (v !== null && v >= 100_000 && v <= 2_000_000_000 ? v : null);
