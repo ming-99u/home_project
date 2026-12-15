@@ -1036,26 +1036,35 @@ def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[in
         10_000,
         3_000_000,
     )
-    return deposit, rent
+    # 요약이 전환 예시("보증금 300만원을 월 1만원으로 전환")를 옮겨 적은 경우 — 숫자 조합으로 한 번 더 막는다
+    return drop_transition_example(deposit, rent)
 
 
-def card_summary(*, amount: str = "", target: str = "", end: str | None = None, fallback: str = "") -> str:
+def card_summary(
+    *, amount: str = "", target: str = "", end: str | None = None, fallback: str = "", category: object = None
+) -> str:
     """보증금·월세·대상·마감을 앞세운 카드 요약 (2026-12-10).
 
     공고문 앞머리의 면책·서비스 안내 문장을 요약으로 쓰면 카드마다 같은 말만 보인다.
     요약으로 쓸 만한 본문 문장이 없을 때만 금액·대상·마감으로 만든다 — **금액이 없으면 만들지 않는다**
     (대상 낱워만으로 만든 요약은 "고령자, 일반 대상"처럼 공고를 잘못 짚을 수 있다).
+
+    2026-12-15: 받은 금액이 상호전환 **예시**면 그 덩이를 빼고 만든다("청년 대상 · 12월 23일까지 접수").
+    예시를 그대로 쓰는 것보다 낫고, 화면 가드(stripTransitionExampleLead)가 만드는 줄과 같은 모양이다.
+    category 를 주면 매입·전세임대에서 보증금 300만원만 남은 경우까지 예시로 본다(유형을 모르면 보수적으로).
     """
-    if not amount:
+    purchase = is_purchase_lease(category)
+    text = strip_transition_example_amount(amount, allow_missing_monthly=purchase)
+    if not text and not is_transition_example_amount(amount, allow_missing_monthly=purchase):
         return fallback
-    parts: list[str] = [amount]
+    parts: list[str] = [text] if text else []
     if target:
         parts.append(f"{target} 대상")
     day = ymd(end) if end else None
     if day:
         parsed = dt.date.fromisoformat(day)
         parts.append(f"{parsed.month}월 {parsed.day}일까지 접수")
-    return " · ".join(parts)
+    return " · ".join(parts) or fallback
 
 
 def split_sentences(text: str, limit: int = 3) -> list[str]:
@@ -1307,6 +1316,160 @@ def _amount_is_example(tail: str, head: str = "") -> bool:
     return is_example_amount(head, tail)
 
 
+# ── 매입·전세임대 공고문의 '상호전환 예시' 금액 ──────────────
+# 매입·전세임대 공고문은 실제 임대조건 대신 전환 **예시**를 적는다.
+#
+#     "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소"
+#     "☞ (예시) 임대보증금을 300만원 낮출 경우 월임대료 8,750원 증가"
+#
+# 문맥(예시·낮출 경우·추가 납부)을 읽는 규칙(is_example_amount)은 2026-12-14 에 표·문장 경로를 막았지만,
+# **이미 금액 칸에 들어간 뒤**에 쓰이는 경로(해설 guide.rent·요약 한 줄·카드 요약)는 그 문맥이 없어
+# 같은 숫자를 그대로 임대조건으로 쓴다 — lh:…1086·1105·1156·1157 의 `amount` 가 "보증금 300만원"이었다.
+# 그래서 숫자 조합 자체로 한 번 더 가른다. 화면 쪽 같은 규칙: web/lib/rental-terms.ts 의
+# `isTransitionExampleRent`(2026-12-15, PR #59) — 두 곳의 판정이 어긋나면 화면·수집이 다른 말을 한다.
+TRANSITION_EXAMPLE_DEPOSIT = 3_000_000
+# 예시의 월임대료 증감액 — 15,000원(증액 6%)·8,750원(감액 3.5%)과 해설이 '1만원'으로 줄여 적은 값
+TRANSITION_EXAMPLE_RENTS = (8_750, 10_000, 15_000)
+
+
+def is_purchase_lease(category: object = None) -> bool:
+    """매입·전세임대 공고인가 — 상호전환 예시문이 붙는 유형(유형을 모르면 보수적으로 본다)."""
+    return not category or "매입" in str(category)
+
+
+def is_transition_example_rent(
+    deposit: tuple[int | None, int | None],
+    rent: tuple[int | None, int | None],
+    *,
+    allow_missing_monthly: bool = False,
+) -> bool:
+    """보증금·월임대료 **숫자**가 상호전환 예시인가 (화면 `isTransitionExampleRent` 와 같은 규칙).
+
+    보증금이 정확히 300만원이고 월임대료가 1만원·15,000원·8,750원(또는 값이 같은 범위)일 때만 예시로 본다.
+    실제 임대조건이 300만원대인 공고가 흔하므로(60만원/60만원, 60만원/1만원, 100만~200만원/1만원,
+    238만~1,700만원/20~22만원, 5,500만원, 영구임대 293만~410만원) **조합**으로만 판정한다.
+
+    allow_missing_monthly : 월임대료가 비어 있어도 보증금 300만원 하나면 예시로 본다 — 해설(guide.rent)처럼
+        사람이 쓴 글을 읽는 자리에서만 켠다. 공고문 표에서 읽은 300만원은 실제 임대조건일 수 있다(전세형).
+    """
+    if deposit != (TRANSITION_EXAMPLE_DEPOSIT, TRANSITION_EXAMPLE_DEPOSIT):
+        return False
+    if not rent[0]:
+        return allow_missing_monthly
+    if rent[0] != rent[1]:
+        return False
+    return rent[0] in TRANSITION_EXAMPLE_RENTS
+
+
+def drop_transition_example(
+    deposit: tuple[int | None, int | None], rent: tuple[int | None, int | None]
+) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """전환 예시로 판정된 금액은 임대조건에서 뺀다 — DB 금액 칸·`amount`·요약으로 굳지 않게."""
+    if is_transition_example_rent(deposit, rent):
+        return (None, None), (None, None)
+    return deposit, rent
+
+
+# 카드 한 줄의 덩이 구분자 — card_summary 가 만드는 "보증금 … · 대상 · 마감" 과 같은 꼴
+_SUMMARY_SEGMENT = re.compile(r"\s*[·|]\s*")
+# 금액 덩이의 이름표 — 긴 것부터 본다("월" 보다 "월임대료" 가 먼저)
+_DEPOSIT_LABELS = ("임대보증금", "보증금")
+_RENT_LABELS = ("월임대료", "월세", "월")
+
+
+def _segment_money(segment: str, labels: tuple[str, ...]) -> tuple[int | None, int | None] | None:
+    """'보증금 238만원~1,700만원' 같은 덩이 → (최소, 최대). 이름표가 없으면 None."""
+    for label in labels:
+        if not segment.startswith(label):
+            continue
+        values = [won(part) for part in re.split(r"[~∼\-–]", segment[len(label) :]) if part.strip()]
+        found = [value for value in values if value is not None]
+        if not found:
+            return None
+        return min(found), max(found)
+    return None
+
+
+def is_transition_example_amount(text: object, *, allow_missing_monthly: bool = False) -> bool:
+    """한 줄에 적힌 금액이 전환 예시인가 — "보증금 300만원", "보증금 300만원 · 월 1만원".
+
+    `amount`(fill_amount 결과)·요약 한 줄처럼 **글자로** 남은 금액을 가른다(숫자 판정은
+    is_transition_example_rent). 이름표가 붙은 덩이만 읽고, 보증금을 못 찾으면 False.
+    """
+    deposit: tuple[int | None, int | None] | None = None
+    rent: tuple[int | None, int | None] = (None, None)
+    for segment in _SUMMARY_SEGMENT.split(str(text or "")):
+        segment = segment.strip()
+        if not segment:
+            continue
+        found = _segment_money(segment, _DEPOSIT_LABELS)
+        if found:
+            deposit = found
+            continue
+        found = _segment_money(segment, _RENT_LABELS)
+        if found:
+            rent = found
+    if deposit is None:
+        return False
+    return is_transition_example_rent(deposit, rent, allow_missing_monthly=allow_missing_monthly)
+
+
+def strip_transition_example_amount(text: object, *, allow_missing_monthly: bool = False) -> str:
+    """앞쪽에 붙은 전환 예시 금액 덩이를 걷어 낸 나머지 — "보증금 300만원 · 청년 대상" → "청년 대상".
+
+    걷어 내는 것은 예시 금액이 **앞에서부터 이어지는 동안**뿐이다(화면 `stripTransitionExampleLead` 와 같다).
+    본문 문장 안의 300만원은 건드리지 않는다 — 예시를 설명하는 문장은 그대로 두는 편이 낫다.
+    """
+    segments = [part.strip() for part in _SUMMARY_SEGMENT.split(str(text or "")) if part.strip()]
+    cut = 0
+    while cut < len(segments) and _is_example_money_segment(segments[cut], allow_missing_monthly=allow_missing_monthly):
+        cut += 1
+    # 걷어 낼 것이 없으면 원문 그대로 — 쉼표·가운데점 고침으로 다른 글을 바꾸지 않는다
+    if cut == 0:
+        return str(text or "").strip()
+    return " · ".join(segments[cut:])
+
+
+def _is_example_money_segment(segment: str, *, allow_missing_monthly: bool = False) -> bool:
+    """덩이 하나가 전환 예시 금액인가 — 이름표가 붙은 "보증금 300만원"과 맨 숫자 "300만원" 둘 다."""
+    deposit = _segment_money(segment, _DEPOSIT_LABELS)
+    rent = _segment_money(segment, _RENT_LABELS)
+    if deposit is not None:
+        return is_transition_example_rent(deposit, rent or (None, None), allow_missing_monthly=allow_missing_monthly)
+    value = won(segment)
+    if value is None:
+        return False
+    return value in (TRANSITION_EXAMPLE_DEPOSIT, *TRANSITION_EXAMPLE_RENTS)
+
+
+def strip_transition_example_lead(
+    text: object, *, category: object = None, has_terms: bool = False
+) -> str:
+    """본문 첫 줄이 전환 예시 금액으로 시작하면 그 덩이를 걷어 낸다 (화면 `stripTransitionExampleLead` 와 같다).
+
+    2차 가공 본문은 `card_summary`(보증금·대상·마감)로 만든 한 줄인데, 금액 칸을 비우기 전에 만들어진 글은
+    "보증금 300만원 · 신혼부부, 한부모가족 대상 · 12월 16일까지 접수"로 남아 첫 줄에서 같은 오해가 남는다.
+    확정 금액(`has_terms`, DB 금액 칸)이 있는 글·매입·전세임대가 아닌 글·여러 문단 글은 건드리지 않는다.
+    """
+    body = str(text or "")
+    if not body.strip() or has_terms:
+        return body
+    if not is_purchase_lease(category):
+        return body
+    paragraphs = body.split("\n")
+    # 본문이 한 줄짜리일 때만 (2차 가공 요약). 여러 문단 본문은 손대지 않는다.
+    filled = [index for index, line in enumerate(paragraphs) if line.strip()]
+    if len(filled) != 1:
+        return body
+    index = filled[0]
+    line = paragraphs[index].strip()
+    rest = strip_transition_example_amount(line, allow_missing_monthly=True)
+    if rest == line:
+        return body
+    paragraphs[index] = rest
+    return "\n".join(paragraphs) if rest else ""
+
+
 def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
     """보증금·월세 범위 — 표를 먼저 읽고, 표가 없으면 '임대보증금 …' 문장에서 읽는다."""
     deposit, rent = money_table(text)
@@ -1340,8 +1503,9 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         row_deposit, row_rent = rent_from_unit_table(text)
         fallback_deposit = fallback_deposit if fallback_deposit[0] else row_deposit
         fallback_rent = row_rent
-    return (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]), (
-        rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]
+    return drop_transition_example(
+        (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]),
+        (rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]),
     )
 
 

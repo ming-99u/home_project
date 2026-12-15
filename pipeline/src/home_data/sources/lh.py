@@ -210,7 +210,7 @@ class LhSource:
         programs_text = _target_text(text, entry.title)
         amount = fill_amount(deposit, rent)
         summary = _summary(text, entry.title) or normalize.card_summary(
-            amount=amount, target=programs_text, end=end or deadline
+            amount=amount, target=programs_text, end=end or deadline, category=category
         )
         return NormalizedProgram(
             source=self.code,

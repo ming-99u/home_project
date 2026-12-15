@@ -211,6 +211,11 @@ def _money_fields(row: dict[str, Any], summary: str) -> dict[str, Any]:
     요약에 적힌 숫자는 공고문에서 읽은 사실이므로, **비어 있는 칸만** 그 값으로 채운다.
     """
     deposit, rent = normalize.summary_money(summary)
+    # AI 요약이 매입·전세임대 전환 예시("보증금 300만원을 월 1만원으로")를 옮겼으면 구조화 칸을 채우지 않는다
+    if normalize.is_transition_example_rent(
+        deposit, rent, allow_missing_monthly=normalize.is_purchase_lease(row.get("category"))
+    ):
+        return {}
     fields: dict[str, Any] = {}
     if deposit[0] and not row.get("deposit_min"):
         fields["deposit_min"] = deposit[0]

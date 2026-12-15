@@ -160,6 +160,12 @@ def _fill_numbers_from_guide(program: NormalizedProgram, refined: dict[str, Any]
     from .sources.base import fill_amount
 
     (d_lo, d_hi), (r_lo, r_hi) = _rent_numbers((refined.get("guide") or {}).get("rent"))
+    # 해설(guide.rent)의 "보증금 300만원"은 매입·전세임대 공고문의 상호전환 **예시**를 옮긴 것이다.
+    #   금액 칸·amount 로 번지면 카드·요약·본문 첫 줄이 "보증금 300만원"으로 굴는다(2026-12-15 lh:…1086).
+    if normalize.is_transition_example_rent(
+        (d_lo, d_hi), (r_lo, r_hi), allow_missing_monthly=normalize.is_purchase_lease(program.category)
+    ):
+        return
     changed = False
     if not program.deposit_min and d_lo:
         program.deposit_min, program.deposit_max = d_lo, d_hi or d_lo
@@ -202,14 +208,32 @@ def program_to_row(program: NormalizedProgram, *, refined: dict[str, Any] | None
     row["slug"] = slug_for(program.source, program.source_id)
     # 본문 첫머리의 상투 안내문("□ LH에서는 마이홈센터…")은 읽지 않는다 — 상세 도입부가 모든 공고에서
     # 같은 말로 시작했다(2026-12-12 점검 lh:…1156·1157·1160). 문장 단위로 앞에서만 뗀다.
+    body = normalize.strip_boilerplate_lead(program.extra.get("body_text") or "") or program.summary or ""
+    # 본문이 카드 요약 한 줄뿐이고 그 앞에 상호전환 예시 금액이 붙어 있으면 그 덩이를 뺀다 —
+    #   화면 가드(stripTransitionExampleLead)가 보여 주는 줄과 같은 모양을 DB 에 넣는다(2026-12-15).
     row["content_html"] = paragraphs_html(
-        normalize.strip_boilerplate_lead(program.extra.get("body_text") or "") or program.summary or ""
+        normalize.strip_transition_example_lead(
+            body,
+            category=program.category,
+            has_terms=bool(program.deposit_min or program.rent_min),
+        )
     )
     # 첨부 원문 덤프(한 문단 800자↑·목차 점선·쪽 번호·파일명 머리)는 본문으로 올리지 않는다 — 요약으로 되돌린다
     if quality.body_problems(row["content_html"]):
-        row["content_html"] = paragraphs_html(program.summary or "")
+        row["content_html"] = paragraphs_html(
+            normalize.strip_transition_example_lead(
+                program.summary or "",
+                category=program.category,
+                has_terms=bool(program.deposit_min or program.rent_min),
+            )
+        )
     # 해설·요약·대상에도 표 행 조각(`|`)이 남지 않게 (표시 가드, 2026-12-05)
-    row["summary"] = normalize.strip_boilerplate_lead(quality.clean_text(row.get("summary") or ""))
+    # 카드 첫 줄이 된 요약(summary)도 본문과 같은 규칙으로 전환 예시 금액을 걷어 낸다(2026-12-15)
+    row["summary"] = normalize.strip_transition_example_lead(
+        normalize.strip_boilerplate_lead(quality.clean_text(row.get("summary") or "")),
+        category=program.category,
+        has_terms=bool(program.deposit_min or program.rent_min),
+    )
     row["target"] = quality.clean_text(row.get("target") or "")
     row["provider_name"] = program.provider
     row["managing_agency"] = program.agency
@@ -453,6 +477,13 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.rent_min, program.rent_max = rent
     if deposit[0] or rent[0]:
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
+    # 어느 경로에서 왔든 전환 예시 금액은 `amount` 로 두지 않는다 — 카드 요약·본문 한 줄로 그대로 나간다
+    if normalize.is_transition_example_amount(
+        program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)
+    ):
+        program.amount = normalize.strip_transition_example_amount(
+            program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)
+        )
     # LH 신청 방법 — 공고문에 '현장접수만'·현장 접수장소가 적혀 있으면 그것을 먼저 쓴다 (2026-12-10)
     if program.source == "lh":
         from .sources import lh as lh_source
@@ -496,7 +527,9 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.summary = (
             pick[:180]
             if pick
-            else normalize.card_summary(amount=program.amount, target=program.target, end=program.apply_end)
+            else normalize.card_summary(
+                amount=program.amount, target=program.target, end=program.apply_end, category=program.category
+            )
         )
 
 
@@ -787,6 +820,13 @@ def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], c
     if state.get("deposit_min") and state.get("rent_min"):
         return
     deposit, rent = normalize.summary_money(str(state.get("summary") or row.get("summary") or ""))
+    # 요약이 "보증금 300만원"처럼 매입·전세임대 전환 예시를 옮긴 글이면 채우지 않는다(2026-12-15)
+    if normalize.is_transition_example_rent(
+        deposit,
+        rent,
+        allow_missing_monthly=normalize.is_purchase_lease(state.get("category") or row.get("category")),
+    ):
+        return
     fields: dict[str, Any] = {}
     if deposit[0] and not state.get("deposit_min"):
         fields["deposit_min"] = deposit[0]
