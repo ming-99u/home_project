@@ -276,6 +276,10 @@ def krw_text(value: int | None) -> str:
 
 def fill_amount(deposit: tuple[int | None, int | None], rent: tuple[int | None, int | None]) -> str:
     """'보증금 3,900만원 · 월 15만원' — 값이 없으면 빈 문자열(화면에서 숨긴다)."""
+    # 매입·전세임대 공고문의 상호전환 **예시**(보증금 300만원 · 월 1만원)는 임대조건 표기가 아니다.
+    #   이 금액이 `amount` 로 굳으면 카드·요약 한 줄·본문 첫 줄로 그대로 나간다 (2026-12-15 lh:…1086).
+    if normalize.is_transition_example_rent(deposit, rent):
+        return ""
     parts: list[str] = []
     d_lo, d_hi = deposit
     if d_lo and d_hi:

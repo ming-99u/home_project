@@ -196,17 +196,18 @@ class ShSource:
         region, district = normalize.normalize_region(entry.region_raw, fallback="서울")
         start, end = _apply_period(text, reference=entry.posted_at)
         deadline = entry.deadline or normalize.parse_deadline(text) or end
+        category = normalize.classify(entry.title, text, default=self.default_category)
         deposit, rent = normalize.rent_money(text)
         amount = fill_amount(deposit, rent)
         summary = _summary(text, entry.title) or normalize.card_summary(
-            amount=amount, target=_target_text(text, entry.title), end=end or deadline
+            amount=amount, target=_target_text(text, entry.title), end=end or deadline, category=category
         )
         return NormalizedProgram(
             source=self.code,
             source_id=entry.source_id,
             name=entry.title,
             url=entry.url,
-            category=normalize.classify(entry.title, text, default=self.default_category),
+            category=category,
             subcategory="",
             region=region,
             district=district,
