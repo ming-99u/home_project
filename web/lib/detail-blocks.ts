@@ -11,6 +11,8 @@
  *
  * 이 파일은 DB·Next 를 모르는 순수 함수만 둔다 (node 테스트가 typescript 로 그대로 돌린다).
  */
+import { stripTransitionExampleSentences } from "./rental-terms";
+import { splitAtClause, fitSentences } from "./text-fit";
 
 export interface Pitfall {
   title: string;
@@ -65,19 +67,24 @@ export interface DetailBlocks {
 const LIMITS = { pitfalls: 3, yearChanges: 5, selfChecks: 6, docs: 12 };
 /** 화면에 보여 줄 함정 수 — db(pitfalls) + guide(mistakes) 를 합친 뒤의 상한 (2026-12-13) */
 const PITFALLS_SHOWN = 5;
+/** 함정 한 줄의 길이 — 제목 80자·설명 220자 (2026-12-15 부터 글자 수가 아니라 문장 끝에서 자른다) */
+const PITFALL_CHARS = { title: 80, detail: 220 };
 
-/** 태그·엔티티를 걷어내고 한 줄로. 길면 자른다 (문장이 끊기면 … 를 붙인다) */
-function line(raw: unknown, max: number): string {
+/** 태그·엔티티를 걷어내고 한 줄로 (길이는 부르는 쪽이 fitSentences 로 맞춘다) */
+function plain(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  const text = raw
+  return raw
     .replace(/<[^>]*>/g, " ")
     .replace(/&nbsp;/g, " ")
     .replace(/&amp;/g, "&")
     .replace(/[ \t]+/g, " ")
     .replace(/\s*\n+\s*/g, " ")
     .trim();
-  if (!text) return "";
-  return text.length > max ? `${text.slice(0, max - 1).trim()}…` : text;
+}
+
+/** 태그·엔티티를 걷어내고 한 줄로, 길면 **문장 끝에서** 자른다 (2026-12-15) */
+function line(raw: unknown, max: number): string {
+  return fitSentences(plain(raw), max);
 }
 
 const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -87,21 +94,53 @@ const asArray = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 /**
  * 함정 목록. DB(pitfalls)는 규격상 3개까지지만, guide.mistakes 를 대신 보여 줄 때는 이미 실린 5개를
  * 잘라 버리지 않는다 (있던 내용을 숨기는 셈이 된다) — limit 으로 받는다.
+ *
+ * 2026-12-15: 항목이 길면 제목 칸에서 **문장 끝**까지만 보여 주고 나머지는 설명 칸으로 넘긴다.
+ * 예전에는 글자 수로 80자에서 잘라 "…청약의사가 없는 것으로 보고 제…" 처럼 어절 중간이 끊겼다
+ * (라이브 39건 중 9건). 공고문의 상호전환 **예시** 문장("300만원을 더 내면 월 15,000원이
+ * 줄어듭니다")은 확인 포인트에서 걷어 낸다.
  */
 export function parsePitfalls(raw: unknown, limit = LIMITS.pitfalls): Pitfall[] {
   const out: (Pitfall | null)[] = asArray(raw).map((x) => {
-    if (typeof x === "string") {
-      const title = line(x, 80);
-      return title ? { title, detail: "" } : null;
-    }
+    if (typeof x === "string") return pitfallFromText(x);
     if (!x || typeof x !== "object") return null;
     const o = x as Record<string, unknown>;
-    const title = line(o.title ?? o.name ?? o.reason, 80);
-    const detail = line(o.detail ?? o.body ?? o.how, 220);
-    if (title) return { title, detail };
-    return detail ? { title: detail.slice(0, 80), detail: "" } : null;
+    const titleSource = stripTransitionExampleSentences(plain(o.title ?? o.name ?? o.reason));
+    const detailSource = stripTransitionExampleSentences(plain(o.detail ?? o.body ?? o.how));
+    if (titleSource) return splitPitfall(titleSource, detailSource);
+    return detailSource ? splitPitfall(detailSource, "") : null;
   });
   return out.filter((p): p is Pitfall => !!p).slice(0, limit);
+}
+
+/**
+ * 문장 하나짜리 항목(guide.mistakes) → 제목 + 설명.
+ * 첫 문장이 제목 칸에 들어가고 남는 문장은 설명으로 간다 — 잘라 버리지 않는다.
+ */
+function pitfallFromText(raw: string): Pitfall | null {
+  const text = stripTransitionExampleSentences(plain(raw));
+  return text ? splitPitfall(text, "") : null;
+}
+
+/**
+ * 제목·설명 두 찬으로 나누기 — 제목이 제한을 넘으면 문장 끝(없으면 절 경계)에서 나누고,
+ * 나눠 낸 나머지는 **설명 칸 맨 앞**에 붙인다. 제목을 `…` 로 끊지 않는 것이 목적이다.
+ */
+function splitPitfall(titleSource: string, detailSource: string): Pitfall | null {
+  const text = titleSource.trim();
+  if (!text) return null;
+  const join = (value: string) => fitSentences(value, PITFALL_CHARS.detail);
+  const title = fitSentences(text, PITFALL_CHARS.title);
+  if (!title.endsWith("…")) {
+    const rest = text.slice(title.length).trim();
+    const detail = [rest, detailSource].filter(Boolean).join(" ");
+    return { title, detail: detail ? join(detail) : "" };
+  }
+  // 문장 끝이 없어 낱말 중간에서 끊겨야 하는 글 — 끊는 대신 다음 칸으로 넘긴다
+  const [head, tail] = splitAtClause(text, PITFALL_CHARS.title);
+  if (!head || !tail) return { title, detail: detailSource ? join(detailSource) : "" };
+  const detail = [tail, detailSource].filter(Boolean).join(" ");
+  return { title: head, detail: detail ? join(detail) : "" };
 }
 
 /**

@@ -526,6 +526,49 @@ PITFALL_RULES = (
 )
 
 
+def tidy_mistakes(values: object, *, limit: int = 250) -> list[str]:
+    """놓치기 쉬운 점(확인 포인트) 한 줄씩 다듬기 (2026-12-15).
+
+    - 상호전환 **예시** 문장("300만원을 더 내면 월 15,000원이 줄어듭니다")은 걷어 낸다
+    - 남은 글은 문장 경계에서 자른다 — 글자 수로 중간을 끊지 않는다
+    화면은 이 값을 함정 한 줄로 그리므로, 잘린 꼴로 저장해 두면 화면이 다시 자를 수밖에 없다.
+    """
+    out: list[str] = []
+    for value in values if isinstance(values, (list, tuple)) else []:
+        kept = normalize.strip_transition_example_sentences(value)
+        text = normalize.fit_sentences(kept, limit, overflow=0) if kept else ""
+        if text and text not in out:
+            out.append(text)
+        if len(out) >= 5:
+            break
+    return out
+
+
+def tidy_pitfalls(values: object, *, title: int = 80, detail: int = 220) -> list[dict[str, str]]:
+    """함정·탈락 사유 항목 다듬기 — 전환 예시 문장 제거 + 문장 경계 자르기 (2026-12-15).
+
+    AI 가 쓴 제목·설명이 길면 화면이 글자 수로 잘라 문장 중간이 끊겼다. 남는 칸(evidence)은 건드리지 않는다.
+    """
+    out: list[dict[str, str]] = []
+    for value in values if isinstance(values, (list, tuple)) else []:
+        item = {"title": value} if isinstance(value, str) else dict(value) if isinstance(value, dict) else None
+        if item is None:
+            continue
+        cleaned: dict[str, str] = {}
+        for key, size in (("title", title), ("detail", detail)):
+            text = normalize.fit_sentences(normalize.strip_transition_example_sentences(_clean(item.get(key))), size, overflow=0)
+            if text:
+                cleaned[key] = text
+        if "title" not in cleaned:
+            continue
+        if item.get("evidence"):
+            cleaned["evidence"] = _clean(item.get("evidence"))
+        out.append(cleaned)
+        if len(out) >= 3:
+            break
+    return out
+
+
 def pitfalls(text: str) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     for keywords, title, detail in PITFALL_RULES:
@@ -615,7 +658,7 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
         "schedule": when,
         "checklist": checklist(program, qual, text),
         "documents": documents(text),
-        "mistakes": mistakes(text),
+        "mistakes": tidy_mistakes(mistakes(text)),
         "forms": forms(program),
         "checklist_mode": "all",
     }
@@ -627,7 +670,7 @@ def refine_program(program: NormalizedProgram) -> dict[str, Any]:
         guide.pop("quick", None)
     return {
         "guide": guide,
-        "pitfalls": quality.clean_guide(pitfalls(text)),
+        "pitfalls": tidy_pitfalls(quality.clean_guide(pitfalls(text))),
         "checklist_docs": guide.get("documents", []),
     }
 

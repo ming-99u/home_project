@@ -5,6 +5,8 @@
  * 화면에 쓰기 전에 모양·길이를 한 번 거른다 (이상한 값은 버리고, 비면 해당 칸을 숨긴다).
  */
 import { plainText } from "./site";
+import { stripTransitionExampleSentences } from "./rental-terms";
+import { fitSentences } from "./text-fit";
 
 export interface ProgramGuide {
   /** 상단 4문장 — 누가 · 얼마 · 언제 · 어디서 */
@@ -200,6 +202,22 @@ const list = (v: unknown, max: number, each: number): string[] | undefined => {
 };
 
 /**
+ * 놓치기 쉬운 점(guide.mistakes) — 함정 블록이 한 줄로 그리는 문장들.
+ *
+ * 2026-12-15: 공고문의 상호전환 **예시** 문장("300만원을 더 내면 월 15,000원이 줄어듭니다")은 걷어 내고,
+ * 길면 글자 수가 아니라 문장 끝에서 자른다 (상세 함정 블록과 같은 규칙 — lib/detail-blocks.ts).
+ */
+const mistakeList = (v: unknown, max: number, each: number): string[] | undefined => {
+  if (!Array.isArray(v)) return undefined;
+  const out = v
+    .map((x) => str(x, 1000)) // 표 조각·HTML·공백 정리는 공통 규칙(str)에 맡긴다
+    .map((x) => (x ? fitSentences(stripTransitionExampleSentences(x), each) : ""))
+    .filter((x) => !!x)
+    .slice(0, max);
+  return out.length ? out : undefined;
+};
+
+/**
  * 같은 경험을 두 칸에 또 쓰지 않았는지 — 문장을 그대로 옮겼거나 앞머리만 같은 경우.
  * 상세에서 "장려금은 달마다 다시 행정복지센터에 가서…" 같은 문장이 해설(tips)·후기 카드·후기 칸에
  * 세 번 보이던 문제를 막는다. 두 칸을 모두 남기면 새 정보가 없고 자동 생성 티만 난다.
@@ -372,7 +390,7 @@ export function parseGuide(raw: unknown): ProgramGuide | null {
     checklist,
     ...(checklist ? { checklistMode } : {}),
     documents: list(g.documents, 10, 120),
-    mistakes: list(g.mistakes, 5, 250),
+    mistakes: mistakeList(g.mistakes, 5, 250),
     ...(compare.length ? { compare } : {}),
     ...(faq.length ? { faq } : {}),
     ...(examples.length ? { examples } : {}),

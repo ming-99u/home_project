@@ -79,6 +79,9 @@ ai-apply.yml (dispatch · 09:20 안전망)             ◀─ queue.sh push / MC
   `pitfalls` 는 `guide` 안에 써서 보내면 `pitfalls` 컬럼으로, `documents` 는 `checklist_docs` 컬럼으로도 들어간다.
 - **검사**: `quality.check` — 상단 요약(`quick`) 3칸 이상(규칙 가공·화면과 같은 기준), 칸별 개수·길이(화면 `parseGuide` 와 같은 값),
   HTML·마크다운·표 조각(`|`)·코드 조각 금지(규칙 가공이 걸러 내는 것과 같다). 못 미치면 `rejected` 에 이유가 남고 글은 비공개로 남는다.
+- **확인 포인트 다듬기**: `mistakes`(놓치기 쉬운 점)·`pitfalls` 는 저장 직전에 `refine.tidy_mistakes`·`refine.tidy_pitfalls` 를 지난다 —
+  공고문의 상호전환 예시 문장("300만원을 더 내면 월 15,000원이 줄어듭니다")을 걷어 내고, 넘치는 길이는 글자 수가 아니라 문장 끝에서 자른다.
+  화면은 이 칸을 한 줄(제목 80자·설명 220자)로 그리고, 저장된 글도 같은 규칙(`web/lib/text-fit.ts`)으로 한 번 더 맞춘다 — 2026-12-15.
 - **충돌 방지**: 건마다 반영 직전에 DB 를 다시 읽어 `content_hash` 가 그대로일 때만 쓴다. 원문이 그대로면 나중에 쓴 쪽이 덮어쓴다(같은 묶음을 피클과 Claude 가 함께 맡지 않는다),
   그사이 원문이 바뀐 글은 `stale` 로 건너뛴다.
 - **규칙 가공(refine.py)의 자리**: AI 가 읽는 초안(`items[].draft`)이다. 규칙 경로(`apply-refined`)는 글을 공개로 올리지 못하고,

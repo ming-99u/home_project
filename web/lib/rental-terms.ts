@@ -1,3 +1,5 @@
+import { splitSentences } from "./text-fit";
+
 /**
  * 임대조건 표기 — AI 에이전트·구조화 데이터가 읽을 수 있게 보증금·월세를 짧은 글로 만든다.
  *
@@ -261,6 +263,39 @@ export function stripTransitionExampleLead(
   if (cut === 0) return source;
   const rest = segments.slice(cut).join(" · ").trim();
   return rest ? `${match[1]}${rest}${match[3]}` : null;
+}
+
+/**
+ * 문장 하나가 상호전환 **예시**를 옮겨 적은 것인가 (2026-12-15).
+ *
+ * 2차 가공이 쓴 '놓치기 쉬운 점'에 "…전환 이율은 연 6%입니다. 300만원을 더 내면 월 15,000원이
+ * 줄어듭니다."가 붙어, 상세 확인 포인트가 전환 예시 금액으로 끝나던 글이 있었다(lh:…1154·1186).
+ * 그 예시는 매입·전세임대 공고문의 상호전환 예시(300만원 ↔ 15,000원/8,750원)라 실제 임대조건으로
+ * 읽히면 안 된다 — 금액·전환 동사·예시 금액이 **한 문장에 같이** 있을 때만 예시로 본다.
+ * (금액만으로 판정하지 않는다 — "보증금 300만원 이하인 주택" 같은 실제 조건 문장이 흔하다.)
+ */
+const EXAMPLE_DEPOSIT_TEXT = /300\s*만\s*원|3,000,000\s*원/;
+const EXAMPLE_RENT_TEXT = /(?:15,000|8,750|1\s*만)\s*원/;
+const TRANSITION_VERB = /(?:더\s*내면|추가\s*납부|낮출\s*경우|낮추면|올리면|올릴\s*경우|전환)/;
+
+export function isTransitionExampleSentence(sentence: string): boolean {
+  const text = String(sentence ?? "");
+  return EXAMPLE_DEPOSIT_TEXT.test(text) && EXAMPLE_RENT_TEXT.test(text) && TRANSITION_VERB.test(text);
+}
+
+/**
+ * 글에서 상호전환 예시 문장만 걷어 낸다 — 확인 포인트(함정·놓치기 쉬운 점)에 쓴다.
+ * 예시를 빼고 아무것도 남지 않으면 빈 문자열이고, 부르는 쪽이 그 항목을 숨긴다.
+ */
+export function stripTransitionExampleSentences(text?: string | null): string {
+  const source = String(text ?? "").trim();
+  if (!source) return "";
+  const parts = splitSentences(source);
+  if (!parts.length) return source;
+  const kept = parts.filter((part) => !isTransitionExampleSentence(part));
+  // 손댈 문장이 없으면 원문 그대로 — 공백 고침으로 다른 글을 바꾸지 않는다
+  if (kept.length === parts.length) return source;
+  return kept.join(" ").replace(/\s+/g, " ").trim();
 }
 
 /** 여러 출처를 칸별로 합친다 — 앞의 값이 있으면 그 값을, 없으면 뒤의 값을 쓴다 */
