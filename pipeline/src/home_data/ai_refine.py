@@ -60,6 +60,8 @@ SPEC = """\
   quick.amount·qualification 의 금액·퍼센트는 원문(source_parts)·초안에 적힌 숫자 그대로 옮긴다(계산해서 바꾸지 않는다).
 - 원문(source_parts·첨부 파일·url)에 없는 값은 만들지 않는다 — 없는 자격·서류·일정을 지어내지 않는다.
 - HTML·마크다운·표 조각(`|`)을 쓰지 않는다.
+- `mistakes`·`pitfalls` 는 상세 '확인 포인트' 로 그대로 나간다 — 문장은 끝까지 쓴다(중간에 `…` 를 넣지 않는다).
+  한 항목은 한두 문장, 250자 이내. 공고문의 상호전환 예시 금액("300만원을 더 내면 월 15,000원")은 옮기지 않는다.
 - 올리지 않을 글(주거 공고가 아닌 글·원문을 읽을 수 없는 글)은 items 대신
   skipped 에 {"id", "content_hash", "reason"} 으로 보낸다.
 - 검사(quick 3칸 이상·개수·길이·HTML·표 조각 금지)는 quality.check 다. 못 미치면 반영되지 않고
@@ -257,6 +259,12 @@ def build_guide(item: dict[str, Any], row: dict[str, Any], *, now: dt.datetime |
         attachment_hash=row.get("attachment_hash") or "",
         version=refine.GUIDE_VERSION,
     )
+    # 확인 포인트(놓치기 쉬운 점·함정)는 저장 전에 다듬는다 — 화면이 한 줄로 그리는 글이라
+    # 문장형 항목이 그대로 저장되면 화면이 80자에서 끊는다(2026-12-15 라이브 9건). 전환 예시 문장도 걷어 낸다.
+    if "mistakes" in guide:
+        guide["mistakes"] = refine.tidy_mistakes(guide.get("mistakes"))
+    if "pitfalls" in guide:
+        guide["pitfalls"] = refine.tidy_pitfalls(guide.get("pitfalls"))
     return guide, quality.check(guide)
 
 

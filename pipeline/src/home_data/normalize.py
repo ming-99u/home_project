@@ -1079,6 +1079,42 @@ def split_sentences(text: str, limit: int = 3) -> list[str]:
     return lines
 
 
+# ── 확인 포인트(함정·놓치기 쉬운 점) 한 줄 맞춤 (2026-12-15) ────────────────
+# 화면(lib/detail-blocks.ts)은 함정 한 줄을 80자에서 잘라 `…` 를 붙였다. 그래서 2차 가공이 쓴 문장형
+# 항목이 "…청약의사가 없는 것으로 보고 제…" 처럼 어절 중간에서 끊겼다 — 2026-12-15 라이브 39건 중 9건.
+# 자르는 자리를 글자 수가 아니라 **문장 끝**으로 옮긴다. 잘린 꼴로 저장하지 않는 것이 이쪽 일이고,
+# 이미 저장된 글은 화면이 같은 규칙(fitSentences)으로 다시 맞춘다 — 두 곳의 판정이 어긋나면
+# 저장된 글과 화면 글이 다른 말을 한다.
+_SENTENCE_END_RE = re.compile(r"(?<![0-9])[.?!](?=\s|$)")
+FIT_MIN_CHARS = 25  # 자른 글이 이보다 짧으면("네." 같은 토막) 다음 문장 끝을 본다
+
+
+def sentence_ends(text: str) -> list[int]:
+    """문장 끝 위치(문장부호 포함). 날짜의 마침표(`12. 22.`·`2026. 11. 30.`)는 문장 끝이 아니다."""
+    return [match.end() for match in _SENTENCE_END_RE.finditer(text)]
+
+
+def fit_sentences(text: object, limit: int, *, overflow: int = 40) -> str:
+    """제한 길이에 맞춰 **문장 경계에서** 자른 글 (화면 fitSentences 와 같은 규칙).
+
+    1) 제한 안에서 끝나는 마지막 문장에서 자른다
+    2) 문장 하나가 제한을 넘으면 조금 넘더라도(overflow) 그 문장은 통째로 남긴다
+    3) 문장 끝을 못 찾았을 때만 낱말 경계에서 자르고 `…` 를 붙인다
+    """
+    value = clean(text).strip()
+    if len(value) <= limit:
+        return value
+    ends = sentence_ends(value)
+    inside = [end for end in ends if min(FIT_MIN_CHARS, limit) <= end <= limit]
+    if inside:
+        return value[: inside[-1]].strip()
+    if ends and ends[0] <= limit + overflow:
+        return value[: ends[0]].strip()
+    head = value[: max(limit - 1, 1)]
+    cut = re.sub(r"\s+\S*$", "", head).rstrip(" \t,·")
+    return f"{cut or head.strip()}…"
+
+
 # ── 주거(공공임대 입주) 공고인지 ──────────────────────────────
 # 공사 게시판에는 입주자 모집 말고도 상가·점포 분양, 개찰·낙찰 결과, 직원 채용·면접심사
 # 공고가 같이 올라온다. 그런 공고는 보증금·자격 칸을 채울 수 없고, 검색 결과만 늘린다.
@@ -1440,6 +1476,56 @@ def _is_example_money_segment(segment: str, *, allow_missing_monthly: bool = Fal
     if value is None:
         return False
     return value in (TRANSITION_EXAMPLE_DEPOSIT, *TRANSITION_EXAMPLE_RENTS)
+
+
+# ── 문장 하나가 상호전환 예시인 경우 (2026-12-15) ──────────────────
+# 2차 가공이 쓴 '놓치기 쉬운 점'에 "…전환 이율은 연 6%입니다. 300만원을 더 내면 월 15,000원이
+# 줄어듭니다."가 붙어, 상세 확인 포인트가 예시 금액으로 끝나던 글이 있었다(lh:…1154·1186).
+# 금액만으로 판정하지 않는다 — "보증금 300만원 이하인 주택" 같은 실제 조건 문장이 흔하고,
+# 금액·전환 동사·예시 금액이 **한 문장에 같이** 있을 때만 걷어 낸다(화면 isTransitionExampleSentence 와 같은 규칙).
+_TRANSITION_DEPOSIT_TEXT = re.compile(r"300\s*만\s*원|3,000,000\s*원")
+_TRANSITION_RENT_TEXT = re.compile(r"(?:15,000|8,750|1\s*만)\s*원")
+_TRANSITION_VERB = re.compile(r"(?:더\s*내면|추가\s*납부|낮출\s*경우|낮추면|올리면|올릴\s*경우|전환)")
+
+
+def is_transition_example_sentence(sentence: object) -> bool:
+    """문장 하나가 상호전환 예시를 옮겨 적은 것인가 — "300만원을 더 내면 월 15,000원이 줄어듭니다"."""
+    text = str(sentence or "")
+    return bool(_TRANSITION_DEPOSIT_TEXT.search(text) and _TRANSITION_RENT_TEXT.search(text) and _TRANSITION_VERB.search(text))
+
+
+def split_sentences_keep(text: object) -> list[str]:
+    """문장부호를 포함한 문장 조각 — 이어 붙이면 원문이 된다(공백만 다르다)."""
+    value = clean(text)
+    parts: list[str] = []
+    start = 0
+    for end in sentence_ends(value):
+        piece = value[start:end].strip()
+        if piece:
+            parts.append(piece)
+        start = end
+    tail = value[start:].strip()
+    if tail:
+        parts.append(tail)
+    return parts
+
+
+def strip_transition_example_sentences(text: object, *, limit: int = 0) -> str:
+    """글에서 상호전환 예시 문장만 걷어 낸다 — 확인 포인트(함정·놓치기 쉬운 점)에 쓴다.
+
+    걷어 내고 아무것도 남지 않으면 빈 문자열을 돌려주고, 부르는 쪽이 그 항목을 버린다.
+    limit 를 주면 남은 글을 문장 경계에서 그 길이에 맞춘다(`fit_sentences`).
+    """
+    source = clean(text)
+    if not source:
+        return ""
+    parts = split_sentences_keep(source)
+    kept = [part for part in parts if not is_transition_example_sentence(part)]
+    # 손댈 문장이 없으면 원문 그대로 — 공백 고침으로 다른 글을 바꾸지 않는다
+    if len(kept) == len(parts):
+        return source
+    joined = " ".join(kept).strip()
+    return fit_sentences(joined, limit) if limit else joined
 
 
 def strip_transition_example_lead(
