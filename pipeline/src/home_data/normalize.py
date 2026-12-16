@@ -464,7 +464,11 @@ def all_dates(value: object) -> list[str]:
 # '접수기간' 앞에 붙어 있으면 신청 기간이 아닌 말 — 매입임대 공고는 접수기간이 비어 있고
 #   '서류접수기간 : 2026. 12. 04. ~ 12. 09.' 만 적혀 있어, 그것을 신청 기간으로 읽으면
 #   마감된 공고가 "D-5 신청 가능"으로 보인다 (2026-12-04 lh-2015122300021072 에서 발견)
-_PERIOD_NOT_APPLY = re.compile(r"서류\s*$")
+#   2026-12-16: 라벨 앞 6자만 보던 규칙이 SH 의 '모집공고/서류접수 2026.12.15.~2027.01.03.' 까지
+#   서류제출기간으로 오인해 모집기간을 통째로 비웠다(sh:314905·314336·314244 — 카드가 '기간 확인'으로
+#   남고 마감돼도 내려가지 않았다). '기간·일정'이 붙은 라벨만 서류제출기간으로 본다 — SH 는
+#   '서류접수'를 신청 접수(모집기간)라는 뜻으로 쓴다.
+_PERIOD_NOT_APPLY = re.compile(r"서류\s*(?:제출|접수)?\s*(?:기간|일정)\s*[:：]?\s*$")
 
 
 def parse_period(text: object) -> tuple[str | None, str | None]:
@@ -474,7 +478,8 @@ def parse_period(text: object) -> tuple[str | None, str | None]:
     """
     body = clean(text)
     for match in _PERIOD.finditer(body):
-        if _PERIOD_NOT_APPLY.search(body[max(0, match.start() - 6) : match.start()]):
+        # 라벨까지 붙여 본다 — '서류접수기간 : 2026…' 은 라벨이 '접수'에서 시작해 앞 6자에 '서류'만 남는다
+        if _PERIOD_NOT_APPLY.search(body[max(0, match.start() - 14) : match.start(1)]):
             continue
         start = ymd(match.group(1))
         year = match.group(2) or (start[:4] if start else "")
@@ -566,6 +571,10 @@ def schedule_block_period(text: object, *, reference: object = None) -> tuple[st
             block = block[: end.start()]
         if not any(word in block for word in ("접수",)):
             continue
+        # 1) 머리글 줄마다 라벨, 날짜 묶음이 그 순서대로 — 칸을 맞출 수 있는 세로 표
+        vertical = _vertical_schedule_period(block, reference_date)
+        if vertical:
+            return vertical
         ranges = set()
         for line in block.splitlines():
             found = _period_in_cell(line, reference_date)
@@ -573,6 +582,84 @@ def schedule_block_period(text: object, *, reference: object = None) -> tuple[st
                 ranges.add(found)
         if len(ranges) == 1:
             return next(iter(ranges))
+    return None
+
+
+# 세로로 풀린 모집일정 표의 칸 이름 — 줄 하나가 이름 하나다(sh:314905 의 PDF)
+_SCHEDULE_STEP_LABELS = (
+    "모집공고",
+    "신청접수",
+    "서류접수",
+    "인터넷접수",
+    "청약신청",
+    "서류심사",
+    "자격심사",
+    "주택개방",
+    "면접심사",
+    "서류제출대상자발표",
+    "대상자발표",
+    "합격자발표",
+    "당첨자발표",
+    "계약체결",
+)
+# 그중 신청 접수를 뜻하는 칸 — SH 는 '서류접수'를 신청 접수로 쓴다(공고문 모집일정 표)
+_APPLY_STEP_LABELS = ("신청접수", "서류접수", "인터넷접수", "청약신청")
+_RANGE_TAIL = ("~", "∼", "～", "–", "-")
+
+
+def _step_label(line: str) -> str | None:
+    """모집일정 표의 칸 이름 한 줄 → 대표 이름(아니면 None)."""
+    text = clean(line).strip(" ⇨→⇒➡▶▸·")
+    if text in _SCHEDULE_STEP_LABELS:
+        return text
+    return None
+
+
+def _vertical_schedule_period(block: str, reference: dt.date | None) -> tuple[str, str] | None:
+    """모집일정 표가 **세로로 풀려** 칸 이름과 날짜가 줄마다 따로 나오는 경우.
+
+    2026-12-16 sh:314905(백암복지재단 특화형 매입임대)의 PDF 는 일정을 이렇게 풀었다.
+
+        모집공고 / ⇨ / 서류접수 … 합격자발표
+        2026.12.15.(화)~ / 2027.01.03.(일)
+        2026.12.15.(화)~ / 2027.01.03.(일)23:59
+        2027.01.04.(월)~ / 2027.01.22.(금) …
+
+    이름과 날짜 묶음의 **개수가 같으면** 자리로 짝지어, 신청 접수 칸의 구간을 고른다.
+    개수가 다르면 고르지 않는다(다른 표·'개별안내' 칸이 섞이면 자리가 어긋난다) —
+    그때는 부름 받은 쪽(`schedule_block_period`)이 구간 하나뿐일 때만 쓴다.
+    """
+    labels: list[str] = []
+    groups: list[tuple[str, str]] = []
+    pending: str | None = None
+    for raw in block.splitlines():
+        line = clean(raw)
+        if not line:
+            continue
+        label = _step_label(line)
+        if label:
+            labels.append(label)
+            continue
+        found = _period_in_cell(line, reference)
+        if not found:
+            continue
+        open_end = line.rstrip().endswith(_RANGE_TAIL)
+        if pending:  # 앞 줄이 '시작~' 으로 끝났다 — 이 줄이 끝날
+            groups.append((pending, max(found[0], pending)))
+            pending = None
+        elif found[0] != found[1]:
+            groups.append(found)
+        elif open_end:
+            pending = found[0]
+        else:
+            groups.append(found)
+    if pending:
+        groups.append((pending, pending))
+    if len(labels) < 2 or len(labels) != len(groups):
+        return None
+    for index, label in enumerate(labels):
+        if label in _APPLY_STEP_LABELS:
+            return groups[index]
     return None
 
 
@@ -1329,11 +1416,20 @@ def deposit_only_table(text: str) -> tuple[int | None, int | None]:
 # "보증금 100만원~300만원 · 월 1만원"처럼 공고문에 없는 값이 카드에 나갔다(2026-12-11).
 _AMOUNT_EXAMPLE_TAIL = (
     "단위", "추가", "감소", "증가", "예시", "전환", "낮출", "낮추", "올릴", "올리", "증액", "감액",
+    # 2026-12-16: 임대조건이 아닌 금액이 문장 속에서 임대보증금으로 채택됐다
+    #   sh:314905 "…원룸 평균 시세는 보증금 1,000만원 기준, 월세 약 625,000원" (실제 300만원)
+    #   lh:…1213 "…임대보증금의 일부인 50만원을 유보금으로 우선공제" (실제 793만원)
+    "유보금", "공제", "기준",
 )
 # 금액 **앞**에 붙는 예시 표시 — 매입임대 공고문은 예시를 문장 앞에 두고 뒤에는 '낮출 경우'처럼
 #   감소·추가 같은 말을 쓰지 않는다: "☞ (예시) 임대보증금을 300만원 낮출 경우 월임대료 8,750원 증가".
 #   뒤쪽 단어만 보던 규칙이 이 문장을 놓쳐 매입임대 3건(1105·1156·1157)의 임대보증금이 300만원으로 나갔다(2026-12-14).
-_AMOUNT_EXAMPLE_HEAD = ("예시", "☞", "예)", "예)", "→", "e.g", "예:", "예 :")
+_AMOUNT_EXAMPLE_HEAD = (
+    "예시", "☞", "예)", "예)", "→", "e.g", "예:", "예 :",
+    # 2026-12-16: '전세금 지원한도 1억 2,000만원' 같은 한도 금액은 이 집의 임대조건이 아니다.
+    # '시세'는 넣지 않는다 — LH 임대조건 표의 "시중 시세의 40% (임대보증금 100만원)" 이 통째로 빠졌다.
+    "지원한도",
+)
 
 
 def is_example_amount(head: str, tail: str = "") -> bool:
@@ -1608,6 +1704,11 @@ _ROW_HEADER = re.compile(r"보증금[^\n]{0,20}?임대료")
 _ROW_MONEY = re.compile(r"\d{1,3}(?:,\d{3})+|\d{4,}")
 # 공급주택 표의 행은 주택형·호로 시작한다 (다른 표의 글·숫자를 임대조건으로 삼지 않게)
 _ROW_UNIT = re.compile(r"\d+\s*(?:호|형)")
+# 호·형 표기 없이 호실 번호로만 시작하는 행 — `201 26.59 3,000,000 308,000` (2026-12-16 sh:314905),
+#   `303 아동양육 60.0000 12.7940 72.7940 3층 2 7,930,000 562,710` (lh:…1213)
+_ROW_NUMBER = re.compile(r"^\s*\d{1,4}\s+\S")
+# 표 안의 묶음 이름 줄 — `12호`·`1동` (행이 아니라 같은 표가 이어진다는 표시)
+_ROW_GROUP = re.compile(r"^\s*\d{1,4}\s*(?:호|동|층)\s*$")
 
 
 def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
@@ -1622,17 +1723,28 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
     for index, line in enumerate(lines):
         if not _ROW_HEADER.search(line) or "전환" in line:
             continue
-        for row in lines[index + 1 : index + 4]:
-            if not _ROW_UNIT.search(row):
-                continue
+        for row in lines[index + 1 : index + 80]:  # 표가 끝나는 줄에서 break 한다
             amounts = [int(token.replace(",", "")) for token in _ROW_MONEY.findall(row)]
-            deposit = next((value for value in amounts if 1_000_000 <= value <= 900_000_000), None)
-            if deposit is None:
+            if not amounts and _ROW_GROUP.match(row):
+                continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)
+            if not (_ROW_UNIT.search(row) or _ROW_NUMBER.match(row)):
+                # 행이 끝나면 표도 끝난다 — 다음 표(서류·유의사항)의 숫자를 임대조건으로 삼지 않는다
+                if deposits:
+                    break
                 continue
-            after = amounts[amounts.index(deposit) + 1 :]
-            rent = next((value for value in after if 10_000 <= value <= 3_000_000), None)
-            if rent is None:
+            # 한 줄에 두 호실이 나란히 적힌 표도 있다 — `202 33.89 3,000,000 381,000 203 35.00 3,000,000 543,000`
+            pairs = [
+                (value, rent)
+                for position, value in enumerate(amounts)
+                if 1_000_000 <= value <= 900_000_000
+                for rent in [next((other for other in amounts[position + 1 :] if 10_000 <= other <= 3_000_000), None)]
+                if rent
+            ]
+            if not pairs:
+                if deposits:
+                    break
                 continue
-            deposits.append(deposit)
-            rents.append(rent)
+            for deposit, rent in pairs:
+                deposits.append(deposit)
+                rents.append(rent)
     return money_range(deposits), money_range(rents)

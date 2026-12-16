@@ -484,11 +484,17 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.amount = normalize.strip_transition_example_amount(
             program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)
         )
-    # LH 신청 방법 — 공고문에 '현장접수만'·현장 접수장소가 적혀 있으면 그것을 먼저 쓴다 (2026-12-10)
-    if program.source == "lh":
+    # 신청 방법 — 공고문(첨부)에 우편·이메일·현장 접수 안내가 있으면 그것을 먼저 쓴다 (2026-12-10, 2026-12-16)
+    #   lh:…1213 은 "입주 신청은 우편접수만 가능합니다" 인데 화면·API 에 온라인 접수로 적혔다.
+    #   sh:314905 는 이메일 접수만 받는데 SH 기본값이 그대로 나갔다.
+    if program.source in ("lh", "sh") and program.attachment_text:
         from .sources import lh as lh_source
+        from .sources import sh as sh_source
 
-        program.apply_method = lh_source.apply_method(program.attachment_text) or program.apply_method
+        module = {"lh": lh_source, "sh": sh_source}[program.source]
+        evidence = module.apply_method(program.attachment_text, default="")
+        if evidence:
+            program.apply_method = evidence
     def same_text(a: str, b: str) -> bool:
         return normalize.clean(a).replace(" ", "") == normalize.clean(b).replace(" ", "")
 

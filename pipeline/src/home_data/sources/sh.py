@@ -39,6 +39,39 @@ from .base import (
 BASE = "https://www.i-sh.co.kr"
 DOWNLOAD = BASE + "/main/com/file/innoFD.do"
 BRD_ID = "GS0401"
+# 접수처를 가리지 않고 읽을 때 쓰는 기본값 — 공고문에 다른 접수처가 없을 때만 쓴다
+DEFAULT_APPLY_METHOD = "SH 인터넷청약시스템 또는 현장 접수"
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+_POSTAL = re.compile(r"우편\s*(?:으로\s*)?(?:접수|신청)")
+_ONSITE = re.compile(r"현장\s*(?:접수|방문)|방문\s*접수")
+_ONLINE = re.compile(r"인터넷\s*청약|온라인\s*청약|SH\s*인터넷|청약\s*시스템|모바일\s*앱")
+
+
+def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
+    """신청 방법 — 공고문 본문에 적힌 접수처를 따른다 (2026-12-16).
+
+    `to_program` 이 "SH 인터넷청약시스템 또는 현장 접수"로 **고정해** 두어, 이메일로만 받는
+    공고(sh:314905 백암복지재단 장학관 — "이메일 제출 : baekamfd@naver.com")까지 온라인 접수로
+    적혔다. 에이전트·요약을 읽은 신청자가 엉뚱한 곳으로 접수하게 된다.
+
+    default : 근거를 못 찾았을 때 돌려줄 값. 첨부 공고문으로 다시 볼 때는 `""` 를 준다 —
+        이미 읽은 값(게시판 본문 근거)을 기본값으로 덮지 않게.
+    """
+    body = normalize.clean(text)
+    if not body:
+        return default
+    for match in _EMAIL.finditer(body):
+        around = body[max(0, match.start() - 40) : match.start()]
+        if "이메일" in around or "메일" in around:
+            return f"이메일 접수 — {match.group(0)}"
+    if _POSTAL.search(body):
+        return "우편 접수"
+    # '현장 접수'만 있고 온라인 청약 안내가 없는 글 — 인터넷 접수를 권하면 사실과 다르다
+    if _ONSITE.search(body) and not _ONLINE.search(body):
+        return "현장 접수"
+    return default
+
+
 # 공고 대상 계층 낱말 — 표기 순서대로. `1,2인가구` 같은 동의어는 하나로 모아 둔다
 TARGET_LABELS = (
     "무주택세대구성원",
@@ -218,7 +251,7 @@ class ShSource:
             target=_target_text(text, entry.title),
             amount=amount,
             summary=summary,
-            apply_method="SH 인터넷청약시스템 또는 현장 접수",
+            apply_method=apply_method(text),
             apply_start=start,
             apply_end=end or deadline,
             deadline=deadline,
