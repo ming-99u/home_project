@@ -351,6 +351,9 @@ def _region(entry: ListEntry, detail: Detail) -> tuple[str, str]:
 
     2026-12-11: 지역 칸이 `전남광주통합특별시` 하나뿐이면(시군구 없음) 지금은 광주로 굳는다.
     그런 글은 상세의 소재지로 가른다 — 영암남풍(`…1181`)이 `광주 영암군`으로 나갔다.
+
+    2026-12-16: 지역 칸이 '전국'이고 제목에 지역본부 접두어도 없는 글은 **제목·소재지의 시군구**로
+    가린다 — `lh:…1213`(경기도 김포시 여기家)이 `전국`으로 나가 지역 필터에서 빠졌다.
     """
     sido, district = normalize.normalize_region(entry.region_raw)
     if sido != "전국":
@@ -365,7 +368,45 @@ def _region(entry: ListEntry, detail: Detail) -> tuple[str, str]:
     found = _region_from_prefix(entry.title, _region_evidence(detail))
     if found:
         return found, ""
+    # 제목의 "(경기도 김포시)" · 공급정보 소재지 — 시도 이름 뒤에 시·군·구가 있을 때만 믿는다
+    place = _place_in_text(entry.title) or _place_in_text((detail.supply or {}).get("소재지", ""))
+    if place:
+        return place
     return sido, district
+
+
+# 시도 이름 바로 뒤에 시·군·구가 오는 표기만 지역 근거로 본다 — "서울 거주자" 같은 문장은 아니다
+_PLACE_AFTER_SIDO = re.compile(
+    "(?:"
+    + "|".join(
+        re.escape(alias)
+        for alias, _ in sorted(
+            ((alias, short) for short, aliases in normalize.SIDO_ALIASES.items() for alias in aliases),
+            key=lambda pair: -len(pair[0]),
+        )
+    )
+    + r")\s*([가-힣]{2,6}?[시군구])"
+)
+
+
+def _place_in_text(text: object) -> tuple[str, str] | None:
+    """글 속의 '경기도 김포시' → (경기, 김포시). **괄호 안**이나 **글 첫머리**의 표기만 근거로 쓴다.
+
+    본문 어디에나 나오는 '서울' 같은 낱말로 전국 공고를 지역 공고로 바꾸지 않게 한다.
+    시도 이름만 있고 시·군·구가 없는 표기("서울 거주자")도 근거가 아니다.
+    """
+    body = normalize.clean(text)
+    if not body:
+        return None
+    for piece in [*_BRACKETED.findall(body), body[:30]]:
+        for match in _PLACE_AFTER_SIDO.finditer(piece):
+            sido, district = normalize.normalize_region(match.group(0))
+            if sido != "전국":
+                return sido, district
+    return None
+
+
+_BRACKETED = re.compile(r"[\(（\[【]([^\)）\]】]{1,80})[\)）\]】]")
 
 
 def _region_evidence(detail: Detail) -> str:
@@ -412,19 +453,41 @@ def _sidos_in_text(text: str, candidates: list[str]) -> set[str]:
 # 공고 대상 계층 낱말 — 제목·자격 칸의 표기 순서대로
 TARGET_LABELS = ("대학생", "청년", "신혼부부", "한부모가족", "주거급여수급자", "고령자", "일반", "무주택세대구성원")
 
-DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"# 현장 접수만 하는 공고의 접수장소 — 공공임대 현장 접수는 이 세 곳에서 받는다
+# 접수처를 가리지 않고 읽을 때 쓰는 기본값 — 공고문에 다른 접수처가 없을 때만 쓴다
+DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"
+# 현장 접수만 하는 공고의 접수장소 — 공공임대 현장 접수는 이 세 곳에서 받는다
 _ONSITE_PLACES = ("행정복지센터", "주민센터", "주민자치센터", "관리사무소", "주거행복지원센터")
+# 메일 주소 — 이메일 접수 공고의 접수처
+_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# 우편·등기 **접수** 문장 — "입주 신청은 우편접수만 가능합니다. (온라인 및 방문접수 불가)".
+# '우편 제출'(서류 제출)은 접수 방법이 아니므로 넣지 않는다.
+_POSTAL = re.compile(r"우편\s*(?:으로\s*)?(?:접수|신청)")
+# 우편 접수처 주소 — "- 주소 : 서울시 양천구 목동로1길 24 사회복지법인 프리웰"
+_POSTAL_ADDRESS = re.compile(r"주소\s*[:：]\s*([^\n]{4,80})")
 
 
-def apply_method(text: str) -> str:
-    """신청 방법 — 본문·공고문에 접수처가 있으면 그 값을 먼저 본다 (2026-12-10).
+def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
+    """신청 방법 — 본문·공고문에 접수처가 있으면 그 값을 먼저 본다 (2026-12-10, 2026-12-16).
 
     모든 LH 글에 `LH청약플러스 온라인 접수`를 붙였더니, 현장 접수만 받는 공고(충주연수2·김제하동)에도
     온라인 접수라고 적혔다. '현장접수만'·현장 접수장소가 확인되면 그쪽을 쓴다.
+
+    2026-12-16: 우편·이메일만 받는 공고(lh:…1213 김포 여기家 — "입주 신청은 우편접수만 가능합니다.
+    (온라인 및 방문접수 불가)")에도 온라인 접수라고 적혔다. 접수처를 가리지 않고 읽는다.
+
+    default : 근거를 못 찾았을 때 돌려줄 값. 첨부 공고문으로 다시 볼 때는 `""` 를 준다.
     """
     body = normalize.clean(text)
     if not body:
-        return DEFAULT_APPLY_METHOD
+        return default
+    email = _email_place(body)
+    if email:
+        return f"이메일 접수 — {email}"
+    if _POSTAL.search(body):
+        address = _POSTAL_ADDRESS.search(body)
+        # 주소 뒤에 다음 항목(■ 공급일정 …)이 이어 붙는다 — 주소까지만 쓴다
+        place = re.split(r"\s*[■□◽•※|]\s*", normalize.clean(address.group(1)))[0].strip() if address else ""
+        return f"우편 접수 — {place[:40]}" if place else "우편 접수"
     place = _onsite_place(body)
     # "현장신청만 가능한 경우에는 …" 는 LH 상세페이지 템플릿 문장이다 — 사실이 아니므로 빼고 본다.
     # 공고 고유의 '현장접수만'·'현장방문 접수'만 신호로 쓴다(2026-12-10 충주연수2·김제하동).
@@ -433,7 +496,16 @@ def apply_method(text: str) -> str:
         return f"현장 접수 — {place}" if place else "현장 접수"
     if place and any(word in place for word in _ONSITE_PLACES):
         return f"현장 접수 — {place}"
-    return DEFAULT_APPLY_METHOD
+    return default
+
+
+def _email_place(text: str) -> str:
+    """이메일 접수 공고의 메일 주소 — '이메일·메일' 낱말 근처의 주소만."""
+    for match in _EMAIL.finditer(text):
+        around = text[max(0, match.start() - 40) : match.start()]
+        if "이메일" in around or "메일" in around or "e-mail" in around.lower():
+            return match.group(0)
+    return ""
 
 
 def _onsite_place(text: str) -> str:
