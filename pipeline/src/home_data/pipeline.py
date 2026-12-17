@@ -811,43 +811,54 @@ def _reconcile_open_state(
 
 
 def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], counts: dict[str, int]) -> None:
-    """저장된 요약에만 금액이 있고 구조화 칸이 빈 글을 채운다.
+    """저장된 요약·본문에만 금액이 있고 구조화 칸은 빈 글을 채운다.
 
     2026-12-12 점검(sh:314746 — 유니버설하우징 화곡 사회주택): 상세 '임대조건'은 "공고문 확인"인데
     바로 위 요약은 "보증금 5,500만원에 월 62만원"이라고 적혀 있었다. AI 가공이 요약을 쓸 때
     금액을 구조화 칸에 넣게 했지만(ai_refine._money_fields), 그 전에 이미 가공된 글은
     다음 수집이 훑을 때 이 함수가 채운다 — **비어 있는 칸만** 채우고 공고문에 없는 값을 지어내지 않는다.
+
+    2026-12-17 (gh:930): 이 함수는 갱신(upserted != inserted)에만 돌아, 오늘 새로 들어온 글은
+    요약에 "보증금 3억 893만 5,000원"이 있어도 구조화 칸·JSON-LD·계산기 프리필이 비었다.
+    새로 넣은 행도 같은 규칙으로 채우고, 요약에 금액이 없으면 저장된 본문(첨부 공고문)도 본다.
     """
-    if not state:
-        return
-    stored_hash = str(state.get("content_hash") or "")
+    stored_hash = str(state.get("content_hash") or row.get("content_hash") or "")
     if not stored_hash:
         return
-    if state.get("deposit_min") and state.get("rent_min"):
+
+    # 지금 저장된 값 — state 에 그 열이 없으면(오래된 조회·테스트) 이번 수집 행의 값으로 본다.
+    # 새로 넣은 행은 state 가 비어 있으므로 row 가 지금 저장된 값이다.
+    def saved(key: str) -> Any:
+        return state[key] if key in state else row.get(key)
+
+    if saved("deposit_min") and saved("rent_min"):
         return
     deposit, rent = normalize.summary_money(str(state.get("summary") or row.get("summary") or ""))
+    if not (deposit[0] or rent[0]):
+        # 요약이 금액을 말하지 않는 글 — 공고문(첨부) 본문의 표에서 한 번 더 본다
+        deposit, rent = normalize.rent_money(str(row.get("attachment_text") or ""))
     # 요약이 "보증금 300만원"처럼 매입·전세임대 전환 예시를 옮긴 글이면 채우지 않는다(2026-12-15)
     if normalize.is_transition_example_rent(
         deposit,
         rent,
-        allow_missing_monthly=normalize.is_purchase_lease(state.get("category") or row.get("category")),
+        allow_missing_monthly=normalize.is_purchase_lease(saved("category")),
     ):
         return
     fields: dict[str, Any] = {}
-    if deposit[0] and not state.get("deposit_min"):
+    if deposit[0] and not saved("deposit_min"):
         fields["deposit_min"] = deposit[0]
         fields["deposit_max"] = deposit[1] or deposit[0]
-    if rent[0] and not state.get("rent_min"):
+    if rent[0] and not saved("rent_min"):
         fields["rent_min"] = rent[0]
         fields["rent_max"] = rent[1] or rent[0]
     if not fields:
         return
-    if not str(state.get("amount") or "").strip():
+    if not str(saved("amount") or "").strip():
         from .sources.base import fill_amount
 
         amount = fill_amount(
-            (fields.get("deposit_min") or state.get("deposit_min") or 0, fields.get("deposit_max") or 0),
-            (fields.get("rent_min") or state.get("rent_min") or 0, fields.get("rent_max") or 0),
+            (fields.get("deposit_min") or saved("deposit_min") or 0, fields.get("deposit_max") or saved("deposit_max") or 0),
+            (fields.get("rent_min") or saved("rent_min") or 0, fields.get("rent_max") or saved("rent_max") or 0),
         )
         if amount:
             fields["amount"] = amount
@@ -922,6 +933,9 @@ def apply_rows(
             applied.append(row)
         if upserted == "inserted":
             counts["inserted"] += 1
+            # 새로 넣은 행도 요약·본문에만 금액이 있으면 구조화 칸을 채운다 — 화면 '임대조건'이
+            # '공고문 확인'으로 비지 않게(2026-12-17 gh:930: 요약은 3억 893만 5,000원, 칸은 빈칸)
+            _reconcile_money(db, row, {}, counts)
         else:
             # 해시가 그대로여 'unchanged' 로 빠진 글도 마감일·마감 상태는 맞춘다(옥류서원 사례)
             _reconcile_open_state(db, row, state or {}, counts)
@@ -1042,6 +1056,14 @@ def supersede_amendments(
                 log(f"  정정공고 승계 건너뜀 — {error}")
             continue
         retired.extend(ids[:gone] if gone else ids)
-        if log and gone:
-            log(f"  정정공고 승계 — {primary.get('name')[:40]} 로 {gone}건 내림")
+        # 내려간 건수·0건을 모두 남긴다 — 0건은 RPC(006) 가 없거나 대상이 이미 내려간 경우인데,
+        # 로그가 없으면 다음 날에도 "승계가 돌았는지" 알 수 없다(2026-12-17).
+        if log:
+            if gone:
+                log(f"  정정공고 승계 — {primary.get('name')[:40]} 로 {gone}건 내림")
+            else:
+                log(
+                    f"  정정공고 승계 — {primary.get('name')[:40]} 내려간 행 0건"
+                    f" (대상 {len(ids)}건 · home_supersede_program(006) 응답 0)"
+                )
     return retired

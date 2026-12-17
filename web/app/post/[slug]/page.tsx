@@ -778,8 +778,13 @@ export default async function PostPage({ params }: { params: Promise<{ slug: str
               <UnitTable units={post.해설?.units ?? []} location={post.해설?.location} />
             ) : null}
 
-            {/* 보증금·자격·유형 비교로 이어지는 길 — 공급 유형에 맞는 계산기·비교 글 */}
-            <CompareLinks category={post.카테고리} />
+            {/* 보증금·자격·유형 비교로 이어지는 길 — 공급 유형에 맞는 계산기·비교 글.
+                임대조건·전환이율을 같이 넘겨 보증금·월세 칸이 미리 채워지게 한다 (2026-12-17) */}
+            <CompareLinks
+              category={post.카테고리}
+              terms={post.임대조건}
+              rate={conversionRate(post.해설?.rent)}
+            />
 
             {/* 바로가기 — 휴대폰에서 9,000px 넘는 글이라 후기·FAQ 까지 한 번에 내려갈 길을 준다 */}
             {toc.length >= 3 && (

@@ -289,6 +289,8 @@ def _field(text: str, label: str) -> str:
 # 입주예정월 값으로 볼 수 있는 모양 — 라벨 뒤가 비어 있을 때 다음 줄 글자(이미지 안내 등)를
 # 값으로 집어 오지 않게 한다. 실제 사례: "입주예정월 : " 뒤에 "단지 관련 이미지 정보"
 _MOVE_IN_VALUE = re.compile(r"(20\d{2}|\d{1,2}\s*월|미정|상시|추후)")
+# 칸이 비어 있을 때 다음 줄의 **다른 라벨**이 값으로 들어온다 — 난방에 "입주예정월 : 2020.02" 가 들어왔다
+_LABEL_VALUE = re.compile(r"^(?:지구명|소재지|전용면적(?:\(㎡\))?|총\s*세대수|난방방식|입주예정월)\s*[:：]")
 
 
 def _supply(text: str) -> dict[str, str]:
@@ -298,9 +300,9 @@ def _supply(text: str) -> dict[str, str]:
         ("난방방식", "난방"), ("입주예정월", "입주예정"),
     ):
         value = _field(text, label)
-        if not value:
+        if not value or _LABEL_VALUE.match(value):
             continue
-        if key == "입주예정" and not _MOVE_IN_VALUE.search(value):
+        if key == "입주예정" and not (_MOVE_IN_VALUE.search(value) and normalize.plausible_move_in(value)):
             continue
         out[key] = value
     first_place = text.find("소재지")
@@ -335,6 +337,10 @@ def _schedule(text: str) -> dict[str, str]:
             if value and value != "~":
                 out[key] = value
                 break
+    # LH 일정 표도 서류접수기간 시작일을 발표일로 적는다 — lh:…1210 `2027.01.12~01.15`
+    # (발표일 01.12, 공고문·FAQ 는 `‘27.01.13.~01.15.`). 발표 전에 서류를 받을 수는 없다.
+    if "서류제출" in out and "서류제출대상자발표" in out:
+        out["서류제출"] = normalize.after_announcement(out["서류제출"], out["서류제출대상자발표"])
     return out
 
 
@@ -451,7 +457,12 @@ def _sidos_in_text(text: str, candidates: list[str]) -> set[str]:
 
 
 # 공고 대상 계층 낱말 — 제목·자격 칸의 표기 순서대로
-TARGET_LABELS = ("대학생", "청년", "신혼부부", "한부모가족", "주거급여수급자", "고령자", "일반", "무주택세대구성원")
+#   2026-12-17 점검: `신생아`(신혼·신생아 매입임대) · `유자녀`(유자녀 혼인가구) · `청년창업인`(창업지원주택)이
+#   목록에 없어 `lh:…1202`(신혼·신생아Ⅰ)는 "신혼부부"만, `lh:…1210`(광주첨단 창업인)은 "고령자"만 달았다.
+TARGET_LABELS = (
+    "대학생", "청년", "청년창업인", "신혼부부", "신생아", "유자녀", "한부모가족",
+    "주거급여수급자", "고령자", "일반", "무주택세대구성원",
+)
 
 # 접수처를 가리지 않고 읽을 때 쓰는 기본값 — 공고문에 다른 접수처가 없을 때만 쓴다
 DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)"

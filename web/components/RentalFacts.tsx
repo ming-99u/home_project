@@ -14,7 +14,7 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Badge } from "@astryxdesign/core/Badge";
 import type { ProgramGuide } from "@/lib/program-guide";
 import { isPastMoveIn, tidyAmountText } from "@/lib/display-format";
-import { termsRange, type RentalTerms } from "@/lib/rental-terms";
+import { noMonthlyRent, termsRange, type RentalTerms } from "@/lib/rental-terms";
 import { alignScheduleRows, hasScheduleDate, tidyScheduleValue } from "@/lib/schedule-facts";
 
 const SCHEDULE_LABEL: Record<string, string> = {
@@ -61,6 +61,9 @@ export default function RentalFacts({
   const { rent, qualification, schedule } = guide;
   const depositText = termsRange(terms?.depositMin, terms?.depositMax);
   const monthlyText = termsRange(terms?.rentMin, terms?.rentMax);
+  // 같은 화면의 '얼마' 칸은 "월세는 없습니다"라고 하는데 '임대조건'만 `공고문 확인`으로 비던 모순
+  // (2026-12-17 gh:930·931·lh:…1224) — 해설이 월세 없음을 말하면 그렇게 적는다.
+  const monthlyAbsent = !monthlyText && noMonthlyRent(guide);
   const hasRent = !!(depositText || monthlyText || rent?.conversion);
   const hasQual = !!(qualification && (qualification.income || qualification.asset || qualification.vehicle));
   // 옛 예시·사업준공일이 '입주예정'으로 들어온 값은 보여 주지 않는다 (2026-12-04 이용자 체험 보고서)
@@ -86,7 +89,10 @@ export default function RentalFacts({
   // 금액이 비어도 자리와 안내를 남긴다 — '한눈에 보기'에서 얼마가 통째로 빠지던 문제
   const rentRows = [
     { label: "임대보증금", value: depositText ? tidyAmountText(depositText) : "공고문 확인" },
-    { label: "월임대료", value: monthlyText ? tidyAmountText(monthlyText) : "공고문 확인" },
+    {
+      label: "월임대료",
+      value: monthlyText ? tidyAmountText(monthlyText) : monthlyAbsent ? "없음 (보증금만)" : "공고문 확인",
+    },
   ];
 
   return (
@@ -121,7 +127,9 @@ export default function RentalFacts({
               )}
             </dl>
             <p className="mt-3 text-xs text-[var(--text-subtle)]">
-              주택형마다 보증금·월세가 달라요. 정확한 금액과 전환 한도는 공고문의 임대조건 표를 보세요.
+              {monthlyAbsent
+                ? "이 공고는 월세 없이 보증금만 냅니다(장기전세). 주택형마다 보증금이 다르니 공고문의 임대조건 표를 보세요."
+                : "주택형마다 보증금·월세가 달라요. 정확한 금액과 전환 한도는 공고문의 임대조건 표를 보세요."}
             </p>
           </Card>
         )}
