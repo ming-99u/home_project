@@ -354,21 +354,29 @@ def apply(db: Any, payload: dict[str, Any], *, dry_run: bool = False, now: dt.da
         **report,
     }
     if published_rows and not dry_run:
-        gone = _supersede(db)
+        gone = _supersede(db, result)
         result["superseded"] = gone
         result["indexnow"] = _notify([row for row in published_rows if str(row.get("id")) not in gone])
     return result
 
 
-def _supersede(db: Any) -> list[str]:
+def _supersede(db: Any, result: dict[str, Any] | None = None) -> list[str]:
     """새로 공개한 글이 정정공고면 같은 공고의 옛 글을 내린다 — 공개가 여기서 일어나므로 승계도 여기서 한다.
 
     규칙 경로(apply-refined)가 매일 하는 것과 같은 함수다. 실패해도 반영 결과는 그대로다.
+
+    2026-12-17: `log` 를 넘기지 않고 예외도 삼켜서, 승계가 돌았는지·몇 건 내려갔는지
+    결과 파일(refined_result.json)에 아무것도 남지 않았다. 줄을 모아 `supersede_log` 로 남긴다.
     """
+    lines: list[str] = []
     try:
-        return pipeline.supersede_amendments(db.amendment_candidates(), db)
-    except Exception:  # noqa: BLE001
-        return []
+        gone = pipeline.supersede_amendments(db.amendment_candidates(), db, log=lines.append)
+    except Exception as error:  # noqa: BLE001
+        gone = []
+        lines.append(f"정정공고 승계 건너뜀 — {type(error).__name__}: {error}")
+    if result is not None:
+        result["supersede_log"] = lines
+    return gone
 
 
 def _notify(rows: list[dict[str, Any]]) -> dict[str, Any]:

@@ -190,6 +190,10 @@ def _body_slice(text: str) -> str:
     return normalize.clean(text[start: end if end > start else start + 8000])[:8000]
 
 
+# 공급정보 표에서 값 없이 다음 줄로 넘어간 라벨 — 그 라벨 이름이 값으로 들어오면 버린다
+_LABEL_ONLY = re.compile(r"^(?:지구명|소재지|전용면적(?:\(m²\))?|모집호수|난방방식|입주예정월)$")
+
+
 def _supply(text: str) -> dict[str, str]:
     out: dict[str, str] = {}
     match = re.search(r"지구명\s*([^\n]{2,40})", text)
@@ -199,7 +203,14 @@ def _supply(text: str) -> dict[str, str]:
                        ("난방방식", "난방"), ("입주예정월", "입주예정")):
         match = re.search(re.escape(label) + r"\s*(?:\([^)]*\))?\s*([^\n]{1,40})", text)
         if match:
-            out[key] = normalize.clean(match.group(1))
+            value = normalize.clean(match.group(1))
+            # 값이 비어 있으면 다음 줄의 **다른 라벨**이 값으로 들어온다 — gh:930 은 난방이 "입주예정월" 이었다
+            if _LABEL_ONLY.match(value):
+                continue
+            # 이미 지난 입주예정월은 싣지 않는다 — gh:930 은 `2026.04`(당첨자 발표는 2027.04.23)로 나갔다
+            if key == "입주예정" and not normalize.plausible_move_in(value):
+                continue
+            out[key] = value
     return out
 
 
@@ -223,6 +234,9 @@ def _schedule(text: str) -> dict[str, str]:
             value = normalize.schedule_value(match.group(1))
             if value:
                 out[key] = value
+    # GH 표는 서류제출기간 시작일을 발표일로 적는다 — gh:930 `12.28 10:00~` (발표 12.28 17:00, 실제 12.29~)
+    if "서류제출" in out and "서류제출대상자발표" in out:
+        out["서류제출"] = normalize.after_announcement(out["서류제출"], out["서류제출대상자발표"])
     return out
 
 

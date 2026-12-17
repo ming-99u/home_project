@@ -430,6 +430,67 @@ def schedule_cell(text: object, label: str, *, blocked_before: tuple[str, ...] =
     return ""
 
 
+def after_announcement(period: object, announcement: object) -> str:
+    """서류 제출 기간의 시작일이 '서류제출 대상자 발표일'과 같으면 다음 날로 옮긴다.
+
+    2026-12-17 점검 — 공사 화면의 일정 표가 **발표일을 서류 제출 시작일로** 적어 둔 글이 있었다.
+      · `gh:930` 발표 `2026.12.28 17:00` · 서류제출 `2026.12.28 10:00 ~ 2027.01.06 17:00`
+        (공고문·FAQ·안내사항은 `‘26.12.29.~‘27.1.6.` — 발표보다 먼저 서류를 받을 수는 없다)
+      · `lh:…1210` 발표 `2027.01.12` · 서류접수 `2027.01.12 ~ 2027.01.15`
+        (공고문 표는 `‘27.01.13.(수) ~ 01.15.(금)`)
+    두 경우 모두 시작일이 발표일과 같은 날이라, 표 그대로 두면 화면이 "발표 전에 서류를 내라"고 한다.
+    발표일과 같은 날짜로 시작하는 기간만 하루 뒤로 옮기고, 그 밖의 값은 건드리지 않는다.
+    """
+    text = clean(period)
+    announced = all_dates(announcement)
+    days = all_dates(text)
+    if not text or not announced or not days:
+        return text
+    if days[0] != announced[0]:
+        return text
+    try:
+        moved = (dt.date.fromisoformat(days[0]) + dt.timedelta(days=1)).isoformat()
+    except ValueError:
+        return text
+    # 표기 모양(점·붙임표)을 그대로 두고 날짜 글자만 바꾼다
+    match = _DATE.search(text)
+    if not match:
+        return text
+    shown = match.group(0)
+    sep = "." if "." in shown else ("-" if "-" in shown else ".")
+    year, month, day = moved.split("-")
+    replacement = f"{year}{sep}{month}{sep}{day}"
+    if shown.endswith("."):
+        replacement += "."
+    return text[: match.start()] + replacement + text[match.end() :]
+
+
+def plausible_move_in(value: object, *, today: dt.date | None = None) -> bool:
+    """입주예정월로 쓸 수 있는 값인가 — 이미 지난 연·월은 입주 예정일 수 없다(2026-12-17 gh:930).
+
+    `gh:930` 은 공고일 2026.12.11 · 당첨자 발표 2027.04.23 인데 입주예정월이 `2026.04` 로 적혀
+    화면 '모집 일정'에 이미 지나간 달이 나갔다(같은 양식 `gh:931` 은 `2027.04`). 공사 화면의
+    오기·작년 공고문 복사가 원인이므로 값을 지어내지 않고 그 행만 싣지 않는다.
+    '미정'·'추후'·글자 값은 판단하지 않는다(True).
+    """
+    text = clean(value)
+    if not text:
+        return False
+    match = re.search(r"(20\d{2})\s*[.\-/년]?\s*(\d{1,2})?", text)
+    if not match:
+        return True
+    year = int(match.group(1))
+    month = int(match.group(2)) if match.group(2) else None
+    if not plausible_year(year, today):
+        return False
+    if month is None:
+        return True
+    if not 1 <= month <= 12:
+        return False
+    now = today or dt.date.today()
+    return (year, month) >= (now.year, now.month)
+
+
 def aligned_period(value: object, start: object, end: object) -> str:
     """일정 표에서 읽은 접수 기간을 접수 시작·마감(apply_start·apply_end)과 맞춘다.
 
@@ -939,19 +1000,34 @@ _MONEY = re.compile(r"([\d,]{3,})\s*(억|만)?\s*원?")
 
 
 def won(value: object) -> int | None:
-    """'39,900,000원' · '3억 9,900만원' · '15만원' → 원 단위 정수."""
+    """'39,900,000원' · '3억 9,900만원' · '15만원' · '3억 893만 5,000원' → 원 단위 정수.
+
+    2026-12-17 (gh:930): 공고문 표는 `308,935,000` 인데 화면·요약은 `3억 893만 5,000원` 으로 적는다.
+    만 단위까지만 읽던 규칙이 끝의 `5,000원` 을 버려 308,930,000 을 만들었고, 그 값이 보증금
+    범위(±2%)·계약금+잔금 검산을 통과하지 못해 금액 칸이 통째로 비었다. 억·만 뒤의 원 단위도 더한다.
+    """
     text = clean(value)
     if not text:
         return None
     think = text.replace(" ", "")
-    m = re.search(r"(\d+)\s*억\s*(\d[\d,]*)?\s*만?", think)
-    if m:
-        eok = int(m.group(1))
-        man = int((m.group(2) or "0").replace(",", "")) if m.group(2) else 0
-        return eok * 100_000_000 + man * 10_000
-    m = re.search(r"([\d,]+)\s*만\s*원?", think)
-    if m:
-        return int(m.group(1).replace(",", "")) * 10_000
+    total = 0
+    seen = False
+    pos = 0
+    for unit, size in (("억", 100_000_000), ("만", 10_000)):
+        m = re.search(r"(\d[\d,]*)" + unit, think[pos:])
+        if m:
+            total += int(m.group(1).replace(",", "")) * size
+            pos += m.end()
+            seen = True
+    # 억·만 뒤에 남은 원 단위 — `3억 893만 5,000원` 의 5,000
+    tail = re.search(r"(\d[\d,]*)\s*원", think[pos:])
+    if tail:
+        digits = tail.group(1).replace(",", "")
+        if seen or len(digits) >= 5:
+            total += int(digits)
+            seen = True
+    if seen:
+        return total or None
     m = re.search(r"([\d,]{3,})", think)
     if m:
         digits = m.group(1).replace(",", "")
@@ -1112,9 +1188,13 @@ def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[in
             return None, None
         return min(values), max(values)
 
-    # "보증금 5,500만원" · "보증금 100만원~200만원" 둘 다 읽는다
+    # "보증금 5,500만원" · "보증금 100만원~200만원" · "보증금 3억 893만 5,000원" 둘 다 읽는다
+    #   2026-12-17 (gh:930): 억·만 뒤에 원 단위가 또 붙는 표기(`3억 893만 5,000원`)를 읽지 못해
+    #   요약에만 있던 보증금이 구조화 칸·JSON-LD·계산기 프리필로 옮겨지지 않았다.
     deposit = find(
-        r"(?:임대)?\s*보증금\s*(?:은|는|이|가)?\s*([\d,]+\s*(?:억\s*)?[\d,]*\s*만?\s*원)(?:\s*[~∼\-–]\s*([\d,]+\s*만?\s*원))?",
+        r"(?:임대)?\s*보증금\s*(?:은|는|이|가)?\s*"
+        r"((?:[\d,]+\s*억\s*)?(?:[\d,]+\s*만\s*)?(?:[\d,]+\s*)?원?)"
+        r"(?:\s*[~∼\-–]\s*((?:[\d,]+\s*억\s*)?(?:[\d,]+\s*만\s*)?(?:[\d,]+\s*)?원?))?",
         100_000,
         900_000_000,
     )
@@ -1369,7 +1449,7 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     return money_range(deposits), money_range(rents)
 
 
-_TYPE_CELL = re.compile(r"^\d{1,3}\s*형$")
+_TYPE_CELL = re.compile(r"^\d{1,3}\s*(?:\([^()]{1,8}\))?\s*[A-Za-z]?\s*형(?:\s*\(.*\))?$")
 # 같은 행인지 볼 때는 문자열 어디에 있어도 찾는다 (_TYPE_CELL 은 칸 전체 일치용)
 _TYPE_MARK = re.compile(r"\d{1,3}\s*형")
 

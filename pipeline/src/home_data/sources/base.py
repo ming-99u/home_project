@@ -375,6 +375,29 @@ def region_pair(raw: object) -> tuple[str, str]:
 # 공고문에서 대상 계층을 찾는 기준 자리 — 이 말 근처에서만 계층 이름을 줍는다
 TARGET_HEADERS = ("입주대상자", "공급대상자", "공급대상", "입주자격", "신청자격", "모집대상", "대상자격")
 
+# 자격이 실제로 열거되는 자리 — "…다음 중 하나에 해당하는 사람에게 공급됩니다", "공급계층 | 신청자격",
+# "■ 입주자격". 공고문은 제목·머리말에도 '입주자격'을 쓰므로, 머리말 첫 자리만 보면 열거를 놓친다
+# (2026-12-17 lh:…1219 는 지원대상이 통째로 비었고, lh:…1210 은 '고령자'만 달았다).
+TARGET_ENUM_MARKS = ("공급됩니다", "공급계층", "■ 입주자격", "입주자격 및 입주자")
+
+# 계층 이름이 공고문에서 다른 꼴로 적히는 경우 — 글자 그대로 찾으면 놓치는 표기만 적는다
+_TARGET_PATTERNS: dict[str, str] = {
+    "청년창업인": r"(?:청년\s*)?창업인",               # "(예비)창업인", "청년 창업인"
+    "주거급여수급자": r"주거\s*급여[^\n]{0,40}?수급",  # "「주거급여법」…에 따른 수급권자"
+    "무주택세대구성원": r"무주택\s*세대\s*구성원",
+    "한부모가족": r"한부모",
+}
+
+
+def _label_found(label: str, text: str) -> bool:
+    """계층 이름이 이 글로막에 있는가 — 표기가 다른 이름만 정규식으로 본다."""
+    if not text:
+        return False
+    pattern = _TARGET_PATTERNS.get(label)
+    if pattern:
+        return re.search(pattern, text) is not None
+    return label in text
+
 
 def target_labels(
     text: object,
@@ -393,6 +416,10 @@ def target_labels(
 
     그래서 (1) 제목이 유형을 말하면 그 계층을 먼저 두고, (2) 나머지는 '입주자격·공급대상' 같은
     머리글 뒤 한 토막에서 확인된 것만 남긴다. 확인된 자리가 없는 글은 제목만으로 판단한다.
+
+    2026-12-17: 머리글 첫 자리(공고문 머리말의 '입주자격')만 보면 실제 자격 열거를 놓쳐
+    `lh:…1219` 는 대상이 비고 `lh:…1210`·`1199`·`1202` 는 일부 계층이 빠졌다. 자격을 열거하는
+    자리("…다음 중 하나에 해당하는 사람에게 공급됩니다"·"공급계층"·"■ 입주자격")도 함께 본다.
     """
     body = str(text or "")
     scope = ""
@@ -401,6 +428,12 @@ def target_labels(
         if index >= 0:
             scope = body[index : index + window]
             break
+    # 자격 열거 자리 — 머리글 첫 자리가 머리말에 걸렸을 때를 메운다
+    enumerated = ""
+    for mark in TARGET_ENUM_MARKS:
+        index = body.find(mark)
+        if index >= 0:
+            enumerated += body[index : index + window]
     named = {label for label in labels if label in str(title or "")}
-    found = {label for label in labels if scope and label in scope}
+    found = {label for label in labels if _label_found(label, scope) or _label_found(label, enumerated)}
     return ", ".join(label for label in labels if label in named or label in found)

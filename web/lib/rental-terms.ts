@@ -99,6 +99,46 @@ export function calculatorHref(
 }
 
 /**
+ * "이 공고는 월세가 없다"고 해설이 말하는가 — 장기전세(전세형)처럼 보증금만 내는 공고 (2026-12-17).
+ *
+ * 같은 화면에서 '임대조건'은 `월임대료 — 공고문 확인` 이라 해 놓고 '얼마' 칸은 "월세는 없습니다"
+ * 라고 적어 서로 모순이던 글(`gh:930`·`gh:931`·`lh:…1224`)을 한 곳에서 판정하려고 둔다.
+ * 해설이 없다고 "월세 없음"으로 단정하지 않는다(모르면 false).
+ */
+const NO_MONTHLY = /월\s*세(?:가|는|도|은)?\s*(?:전혀\s*)?없|월\s*세\s*없이|월\s*임대료(?:가|는|도|은)?\s*없/;
+
+export function noMonthlyRent(
+  guide?: { quick?: { amount?: string }; rent?: { deposit?: string; monthly?: string; conversion?: string } } | null,
+): boolean {
+  const text = [guide?.rent?.monthly, guide?.rent?.deposit, guide?.rent?.conversion, guide?.quick?.amount]
+    .filter((value): value is string => !!value)
+    .join(" ");
+  return !!text && NO_MONTHLY.test(text);
+}
+
+/**
+ * 월세가 없는 공고의 '보증금 마련' 계산기 링크 (2026-12-17).
+ *
+ * `calculatorHref` 는 월세를 모르면 빈 문자열을 준다(전환 계산 자체가 안 되는 글) — 그런 글은
+ * 보증금만 실어 보증금 준비 금액을 보게 한다. `monthly=0` 을 함께 싣는 이유는 화면 기본값(15만원)이
+ * 공고에 없는 월세를 지어내 보이지 않게 하기 위함이다.
+ */
+export function depositPlanHref(
+  terms: RentalTerms | null | undefined,
+  category?: string | null,
+  rate?: number | null,
+): string {
+  if (!terms) return "";
+  const deposit = Number(terms.depositMin);
+  if (!Number.isFinite(deposit) || deposit <= 0) return "";
+  const params = new URLSearchParams({ deposit: String(Math.floor(deposit)), monthly: "0" });
+  if (category) params.set("cat", category);
+  const percent = Number(rate);
+  if (Number.isFinite(percent) && percent > 0 && percent <= 20) params.set("rate", String(percent));
+  return `/calculator/deposit?${params.toString()}`;
+}
+
+/**
  * 공고문의 전환 이율(%) — 해설(guide.rent.conversion) 문장에서 읽는다.
  *
  * 예) "(증액 전환이율) 연 6%" → 6 · "전환시 이율 6%, … 3.5%" → 6 · "(감액 전환이율) 연 3.5%" → 3.5
