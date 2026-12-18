@@ -465,6 +465,59 @@ def after_announcement(period: object, announcement: object) -> str:
     return text[: match.start()] + replacement + text[match.end() :]
 
 
+# 공고문이 서류 제출 시작을 '발표일 당일 16:00'처럼 적은 줄 — `인터넷: 27.01.18(월) 16:00 ~ 27.01.22(금) 16:00`
+_DOC_TIME_RANGE = re.compile(
+    r"(?:인터넷|현장|방문|등기\s*우편|우편)\s*(?:\([^)\n]{0,12}\))?\s*[:：]?\s*[‘'\"\[\(]?\s*"
+    r"((?:20)?\d{2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2})"
+    r"\.?\s*(?:\([가-힣]\))?\s*(\d{1,2}\s*:\s*\d{2})"
+    r"\s*[~∼]\s*((?:20)?\d{2}\s*[.\-/]\s*\d{1,2}\s*[.\-/]\s*\d{1,2})"
+)
+
+
+def _year4(value: str) -> str:
+    text = re.sub(r"\s+", "", value)
+    if re.match(r"^\d{2}[.\-/]", text):
+        text = "20" + text
+    return text
+
+
+def same_day_document_period(notice: object, period: object, announcement: object) -> str:
+    """공고문이 서류 제출 시작을 '발표일 당일 16:00'처럼 적으면 시작일을 그 날로 되돌린다.
+
+    2026-12-18 lh:…1215: LH 상세 표는 `서류접수기간 : 2027.01.18 ~ 2027.01.22`(발표일 2027.01.18)인데
+    `after_announcement` 가 하루 뒤로 옮겨 `2027.01.19 ~ 2027.01.22` 로 나갔다. 공고문은
+    `인터넷: 27.01.18(월) 16:00 ~ 27.01.22(금) 16:00` — 발표(16:00 이후)와 같은 시각부터 받는다.
+
+    상세 표가 발표일 다음 날로 옮겨 둔 기간이고, 공고문에 발표일 당일 시각이 찍힌 시작이 있으면
+    그 날짜로 되돌린다. 그 밖에는 지금 값을 그대로 둔다.
+    """
+    text = clean(period)
+    days = all_dates(text)
+    announced = all_dates(announcement)
+    if not text or not days or not announced:
+        return text
+    try:
+        shifted = dt.date.fromisoformat(announced[0]) + dt.timedelta(days=1)
+    except ValueError:
+        return text
+    if days[0] != shifted.isoformat():
+        return text
+    for match in _DOC_TIME_RANGE.finditer(str(notice or "")):
+        if ymd(_year4(match.group(1))) != announced[0]:
+            continue
+        if ymd(_year4(match.group(3))) != days[-1]:
+            continue
+        shown_match = _DATE.search(text)
+        if not shown_match:
+            break
+        shown = shown_match.group(0)
+        sep = "." if "." in shown else ("-" if "-" in shown else ".")
+        start = dt.date.fromisoformat(announced[0])
+        replacement = f"{start.year}{sep}{start.month:02d}{sep}{start.day:02d}"
+        return text[: shown_match.start()] + replacement + text[shown_match.end() :]
+    return text
+
+
 def plausible_move_in(value: object, *, today: dt.date | None = None) -> bool:
     """입주예정월로 쓸 수 있는 값인가 — 이미 지난 연·월은 입주 예정일 수 없다(2026-12-17 gh:930).
 

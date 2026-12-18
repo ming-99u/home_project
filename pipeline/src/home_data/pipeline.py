@@ -374,6 +374,7 @@ def collect(
                     _refresh_money(program)
                     _refresh_period(program)
                     _refresh_target(program)
+                    _refresh_schedule(program)
             if log:
                 log(f"[{code}] {entry.title[:40]} — 첨부 {len(program.attachment_meta)}건 · 본문 {len(full_text):,}자")
             refined = refine.refine_program(program)
@@ -443,6 +444,28 @@ def _refresh_period(program: NormalizedProgram) -> None:
     if end and not program.apply_end:
         program.apply_end = end
         program.deadline = program.deadline or end
+
+
+def _refresh_schedule(program: NormalizedProgram) -> None:
+    """공고문의 시각까지 본 서류 제출 기간으로 일정 표를 바로잡는다 (2026-12-18 lh:…1215).
+
+    LH 상세 표의 `서류접수기간`은 날짜만 적혀 있어, 시작일이 발표일과 같으면 `after_announcement` 가
+    하루 뒤로 옮긴다(1210 은 그게 맞았다 — 공고문도 다음 날부터). 1215 는 공고문이
+    `인터넷: 27.01.18(월) 16:00 ~ 27.01.22(금) 16:00` 으로 발표일 당일 16:00 부터 받는다고
+    적었다 — 첨부를 읽은 뒤 그런 문장이 확인되면 시작일을 발표일로 되돌린다.
+    """
+    if program.source != "lh" or not program.attachment_text:
+        return
+    schedule = program.extra.get("schedule")
+    if not isinstance(schedule, dict) or not schedule.get("서류제출"):
+        return
+    period = str(schedule.get("서류제출") or "")
+    fixed = normalize.same_day_document_period(
+        program.attachment_text, period, schedule.get("서류제출대상자발표")
+    )
+    if fixed and fixed != period:
+        schedule["서류제출"] = fixed
+        program.extra["schedule"] = schedule
 
 
 def _refresh_target(program: NormalizedProgram) -> None:
