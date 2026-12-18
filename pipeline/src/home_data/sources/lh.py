@@ -470,9 +470,19 @@ DEFAULT_APPLY_METHOD = "LH청약플러스 온라인 접수(또는 모바일 앱)
 _ONSITE_PLACES = ("행정복지센터", "주민센터", "주민자치센터", "관리사무소", "주거행복지원센터")
 # 메일 주소 — 이메일 접수 공고의 접수처
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-# 우편·등기 **접수** 문장 — "입주 신청은 우편접수만 가능합니다. (온라인 및 방문접수 불가)".
+# 우편 **접수** 문장 — "입주 신청은 우편접수만 가능합니다. (온라인 및 방문접수 불가)".
 # '우편 제출'(서류 제출)은 접수 방법이 아니므로 넣지 않는다.
 _POSTAL = re.compile(r"우편\s*(?:으로\s*)?(?:접수|신청)")
+# 2026-12-18: 공고문에는 '등기우편 접수'(서류 제출)·'현장 방문 접수 또는 우편 접수'(MyMy 안내)처럼
+# 우편이라는 말이 신청 방법과 무관하게 늘 나온다. 신청 자체를 우편으로만 받는다고 밝힌 문장만 읽는다.
+#   lh:…1213 "입주 신청은 우편접수만 가능합니다"   → 우편 접수
+#   lh:…1200·1220·1211·1215·1178 "등기우편 접수" → 온라인 접수 기본값
+_POSTAL_ONLY = re.compile(
+    r"우편\s*(?:으로\s*)?(?:접수|신청)\s*(?:만|밖에|외에는)"
+    r"|우편\s*(?:으로\s*)?만\s*(?:접수|신청)"
+    r"|우편\s*으로\s*신청"
+    r"|(?:입주\s*)?(?:청약\s*)?신청은\s*우편"
+)
 # 우편 접수처 주소 — "- 주소 : 서울시 양천구 목동로1길 24 사회복지법인 프리웰"
 _POSTAL_ADDRESS = re.compile(r"주소\s*[:：]\s*([^\n]{4,80})")
 
@@ -486,6 +496,10 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
     2026-12-16: 우편·이메일만 받는 공고(lh:…1213 김포 여기家 — "입주 신청은 우편접수만 가능합니다.
     (온라인 및 방문접수 불가)")에도 온라인 접수라고 적혔다. 접수처를 가리지 않고 읽는다.
 
+    2026-12-18: 그때 `우편접수`라는 낱말만 보고 모든 '등기우편 접수'(서류 제출)·'현장 방문 접수
+    또는 우편 접수'(MyMy 안내) 문장을 신청 방법으로 잡았다 — 오늘 공개 4건과 어제 3건이
+    "우편 접수"로 나갔다. 신청 자체를 우편으로만 받는다는 문장(`_POSTAL_ONLY`)만 근거로 쓴다.
+
     default : 근거를 못 찾았을 때 돌려줄 값. 첨부 공고문으로 다시 볼 때는 `""` 를 준다.
     """
     body = normalize.clean(text)
@@ -494,15 +508,17 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
     email = _email_place(body)
     if email:
         return f"이메일 접수 — {email}"
-    if _POSTAL.search(body):
+    if _POSTAL_ONLY.search(body):
         address = _POSTAL_ADDRESS.search(body)
         # 주소 뒤에 다음 항목(■ 공급일정 …)이 이어 붙는다 — 주소까지만 쓴다
         place = re.split(r"\s*[■□◽•※|]\s*", normalize.clean(address.group(1)))[0].strip() if address else ""
         return f"우편 접수 — {place[:40]}" if place else "우편 접수"
     place = _onsite_place(body)
     # "현장신청만 가능한 경우에는 …" 는 LH 상세페이지 템플릿 문장이다 — 사실이 아니므로 빼고 본다.
-    # 공고 고유의 '현장접수만'·'현장방문 접수'만 신호로 쓴다(2026-12-10 충주연수2·김제하동).
-    only_on_site = re.search(r"현장\s*접수\s*만|방문\s*접수\s*만|현장\s*방문\s*접수", body)
+    # 공고 고유의 '현장접수만'·'현장방문 접수만'만 신호로 쓴다(2026-12-10 충주연수2·김제하동).
+    # 2026-12-18: 만 없이 '현장 방문 접수'까지 잡았더니 MyMy 안내문 "…현장 방문 접수 또는 우편
+    # 접수를 이용해 주세요"가 현장 접수로 읽혔다(lh:…1215) — '만'이 붙은 문장만 신호로 쓴다.
+    only_on_site = re.search(r"현장\s*접수\s*만|방문\s*접수\s*만|현장\s*방문\s*접수\s*만", body)
     if only_on_site:
         return f"현장 접수 — {place}" if place else "현장 접수"
     if place and any(word in place for word in _ONSITE_PLACES):

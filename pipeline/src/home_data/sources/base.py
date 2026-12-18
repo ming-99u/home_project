@@ -389,10 +389,20 @@ _TARGET_PATTERNS: dict[str, str] = {
 }
 
 
+# "일반" 은 흔한 낱말이라 '일반적인·일반조건·일반입주자격·일반공급대상·일반 (대학생…)' 같은
+# 수식어 꼴까지 계층 이름으로 잡혔다(2026-12-18 lh:…1200·1220·1215). 자격 표에 계층으로 적힌
+# '일반입주자'·'일반공급' 같은 표기만 남긴다.
+_GENERAL = re.compile(
+    r"일반(?!적|조건|입주자격|공급대상|우편|사항|등록|용지|자산|세대|컴퓨터)(?!\s*\()"
+)
+
+
 def _label_found(label: str, text: str) -> bool:
     """계층 이름이 이 글로막에 있는가 — 표기가 다른 이름만 정규식으로 본다."""
     if not text:
         return False
+    if label == "일반":
+        return _GENERAL.search(text) is not None
     pattern = _TARGET_PATTERNS.get(label)
     if pattern:
         return re.search(pattern, text) is not None
