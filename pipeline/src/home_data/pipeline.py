@@ -421,6 +421,16 @@ def _label_rounds(programs: list[NormalizedProgram]) -> None:
             item.name = f"{item.name} ({month:02d}.{date:02d} 공고)"
 
 
+def _deposit_copied_as_rent(program: NormalizedProgram) -> bool:
+    """지금 월세 칸이 보증금을 그대로 옮겨 적은 값인가 — 공고문이 `주택별`·`별도` 로 정한 글만."""
+    return bool(
+        program.rent_min
+        and program.rent_min == program.deposit_min
+        and program.rent_max == program.deposit_max
+        and normalize.rent_varies_by_unit(program.attachment_text)
+    )
+
+
 def _refresh_period(program: NormalizedProgram) -> None:
     """첨부 공고문의 모집일정 표에서 비어 있는 접수 시작일을 채운다 (2026-12-12 lh:…1156).
 
@@ -430,20 +440,52 @@ def _refresh_period(program: NormalizedProgram) -> None:
     이미 읽은 값은 건드리지 않는다 — 표의 하루짜리 줄(1순위 신청일)보다 목록·본문 값이 낫다.
 
     2026-12-15: SH 도 같이 본다(`sh:314674` — 두 자리 연도·모집일정 블록).
+    2026-12-19: 단지별 접수일이 둘 이상인 공고는 **가장 이른 날**을 시작일로 넓힌다(`lh:…1229`).
     """
     if program.source not in ("lh", "sh") or not program.attachment_text:
         return
-    if program.apply_start and program.apply_end:
-        return
-    start, end = normalize.recruit_period_from_table(
+    if not (program.apply_start and program.apply_end):
+        start, end = normalize.recruit_period_from_table(
+            program.attachment_text,
+            reference=program.apply_end or program.deadline or program.posted_at,
+        )
+        if start and not program.apply_start:
+            program.apply_start = start
+        if end and not program.apply_end:
+            program.apply_end = end
+            program.deadline = program.deadline or end
+    _widen_for_unit_dates(program)
+
+
+def _widen_for_unit_dates(program: NormalizedProgram) -> None:
+    """공고문이 접수일을 단지별로 나눠 적었으면 가장 이른 날을 접수 시작일로 삼는다 (2026-12-19).
+
+    `lh:…1229` 충주 국민(매입)임대는 더푸른리버뷰 12.29 · 호암부강 12.30 두 날인데, 상세 표의
+    접수기간이 `2026.12.30 ~ 2026.12.30` 하나라 카드의 '신청 기간'이 하루만 접수하는 것처럼 보였고
+    달력·푸시 알림도 하루 늦었다. 날짜가 하나뿐인 표는 건드리지 않는다(오탐 방지).
+    """
+    days = normalize.unit_apply_dates(
         program.attachment_text,
         reference=program.apply_end or program.deadline or program.posted_at,
     )
-    if start and not program.apply_start:
-        program.apply_start = start
-    if end and not program.apply_end:
-        program.apply_end = end
-        program.deadline = program.deadline or end
+    if len(days) < 2:
+        return
+    first, last = days[0], days[-1]
+    if not program.apply_start or program.apply_start > first:
+        program.apply_start = first
+    if not program.apply_end or program.apply_end < last:
+        program.apply_end = last
+        program.deadline = program.deadline or last
+    schedule = program.extra.get("schedule")
+    if isinstance(schedule, dict) and schedule.get("접수"):
+        value = str(schedule.get("접수") or "")
+        if len(set(normalize.all_dates(value))) <= 1:
+            schedule["접수"] = f"{first.replace('-', '.')} ~ {last.replace('-', '.')}"
+            program.extra["schedule"] = schedule
+    program.extra["apply_note"] = (
+        "단지·주택형에 따라 접수일이 다릅니다: "
+        + ", ".join(day.replace("-", ".") for day in days)
+    )
 
 
 def _refresh_schedule(program: NormalizedProgram) -> None:
@@ -498,7 +540,12 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.deposit_min, program.deposit_max = deposit
     if rent[0]:
         program.rent_min, program.rent_max = rent
-    if deposit[0] or rent[0]:
+    elif _deposit_copied_as_rent(program):
+        # 공고문은 월세를 주택별·별도로 정한다고 적었는데 월세가 보증금과 같은 값이다 —
+        # 상세 본문 문장에서 보증금을 월세로 옮겨 담은 값이라 지운다(2026-12-19 lh:…1216)
+        program.rent_min = None
+        program.rent_max = None
+    if program.deposit_min or program.rent_min:
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
     # 어느 경로에서 왔든 전환 예시 금액은 `amount` 로 두지 않는다 — 카드 요약·본문 한 줄로 그대로 나간다
     if normalize.is_transition_example_amount(

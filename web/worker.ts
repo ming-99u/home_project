@@ -15,10 +15,14 @@
  *  · 캐시 키에 배포 판(build id)을 넣어, 재배포 뒤에는 새 HTML 을 쓴다 —
  *    "재배포까지 캐시"가 되고, 옛 화면이 계속 나가지 않는다.
  *  · 쿼리스트링은 키에서 뺀다 — 목록 화면은 조건을 브라우저가 읽으므로 같은 HTML 이다.
+ *  · 다만 `?cat=`·`?q=` 같은 **필터·검색 주소**는 그대로 두면 같은 내용이 여러 주소로 색인되고,
+ *    AI 에이전트는 전체 목록을 "걸러 낸 결과"로 읽는다. 응답 머리에 `X-Robots-Tag: noindex, follow`
+ *    를 붙인다(lib/filter-robots.ts) — 캐시에 넣는 사본에는 붙이지 않고 내보내는 응답에만 붙인다.
  */
 import openNextWorker from "./.open-next/worker.js";
 import { calcSummaryHtml } from "./lib/calc-summary";
 import { queryRecord } from "./lib/calc-params";
+import { noindexTag } from "./lib/filter-robots";
 
 // OpenNext 가 내보내는 Durable Object·큐 클래스도 그대로 넘긴다 (wrangler 가 찾는다)
 export * from "./.open-next/worker.js";
@@ -162,6 +166,9 @@ const edgeCacheWorker = {
 
     const cache = caches.default;
     const url = new URL(request.url);
+    // 필터·검색 주소는 색인에서만 뻐다(링크는 따라가게) — 캐시 사본에는 붙이지 않고 내보내는 응답에만 붙인다
+    const robots = noindexTag(url);
+    const withRobots = (response: Response) => (robots ? withHeader(response, "x-robots-tag", robots) : response);
     // 키 — 화면·파일은 주소로만(조건이 붙어도 같은 HTML), API 는 조건과 출처까지 넣는다.
     //   API 응답은 출처별 CORS 헤더가 붙고 조건(?cat=·?slug=)마다 답이 다르므로,
     //   키에 둘을 넣어야 다른 조건·다른 출처가 남의 응답을 받지 않는다.
@@ -175,7 +182,7 @@ const edgeCacheWorker = {
 
     if (buildId) {
       const hit = await cache.match(key);
-      if (hit) return withHeader(await withCalcSummary(request, hit), "x-edge-cache", "HIT");
+      if (hit) return withRobots(withHeader(await withCalcSummary(request, hit), "x-edge-cache", "HIT"));
     }
 
     const response = await openNextWorker.fetch(request, env, ctx);
@@ -191,7 +198,7 @@ const edgeCacheWorker = {
           ? type.includes("xml") || type.includes("text/plain")
           : type.includes("application/json");
     const cacheable = response.status === 200 && typeOk && !noStore && !response.headers.has("set-cookie");
-    if (!cacheable) return response;
+    if (!cacheable) return withRobots(response);
 
     const ttl = kind === "api" ? EDGE_API_TTL_SECONDS : EDGE_TTL_SECONDS;
     const stored = new Response(response.body, response);
@@ -202,7 +209,7 @@ const edgeCacheWorker = {
     if (kind === "api") stored.headers.delete("vary");
     // 캐시에는 요약 없는 기본 HTML 을 넣고, 조건이 실린 주소는 매 요청 엣지에서 문단을 채운다
     ctx.waitUntil(cache.put(key, stored.clone()));
-    return withHeader(await withCalcSummary(request, stored), "x-edge-cache", "MISS");
+    return withRobots(withHeader(await withCalcSummary(request, stored), "x-edge-cache", "MISS"));
   },
 };
 
