@@ -395,6 +395,9 @@ _TARGET_PATTERNS: dict[str, str] = {
 _GENERAL = re.compile(
     r"일반(?!적|조건|입주자격|공급대상|우편|사항|등록|용지|자산|세대|컴퓨터)(?!\s*\()"
 )
+# `거주청년`(서식 머리글)은 자격이 아니다 — sh:315082 `서울시 | 거주청년 | 확인서류` 가 대상으로 새면서
+# 서울시 거주 무주택 세대구성원 공고가 "청년 전용"으로 나갔다(2026-12-19)
+_YOUTH = re.compile(r"(?<!거주)청년")
 
 
 def _label_found(label: str, text: str) -> bool:
@@ -403,6 +406,9 @@ def _label_found(label: str, text: str) -> bool:
         return False
     if label == "일반":
         return _GENERAL.search(text) is not None
+    if label == "청년":
+        # `서울시 거주청년` 같은 서식 머리글은 자격이 아니다 — "거주" 바로 뒤의 청년은 청년 전용 공고가 아니다 (2026-12-19 sh:315082)
+        return _YOUTH.search(text) is not None
     pattern = _TARGET_PATTERNS.get(label)
     if pattern:
         return re.search(pattern, text) is not None
@@ -430,6 +436,11 @@ def target_labels(
     2026-12-17: 머리글 첫 자리(공고문 머리말의 '입주자격')만 보면 실제 자격 열거를 놓쳐
     `lh:…1219` 는 대상이 비고 `lh:…1210`·`1199`·`1202` 는 일부 계층이 빠졌다. 자격을 열거하는
     자리("…다음 중 하나에 해당하는 사람에게 공급됩니다"·"공급계층"·"■ 입주자격")도 함께 본다.
+
+    2026-12-19: `sh:315082`(옥류서원) — 공고문이 대상은 "서울시에서 학업·취업 등으로 거주하고 있는
+    무주택 세대 구성원"이라고 적었는데, 자격 칸이 '심사 과정' 문장('입주자격요건 충족 여부')에 걸려
+    그 뒤 서식 머리글 `거주청년` 이 대상으로 올라갔다(청년 전용으로 오해). `무주택 세대구성원` 은
+    그 자체로 자격 표기라 문서 어디에 적혔든 인정한다 — 다른 계층 낱말처럼 수식어로 변하지 않는다.
     """
     body = str(text or "")
     scope = ""
@@ -446,4 +457,18 @@ def target_labels(
             enumerated += body[index : index + window]
     named = {label for label in labels if label in str(title or "")}
     found = {label for label in labels if _label_found(label, scope) or _label_found(label, enumerated)}
+    # 무주택세대구성원 — 자격 표기 자체라 문서 어디에 적혔든 "대상"이다 (2026-12-19 sh:315082)
+    if _label_all_confirmed(labels, body):
+        found.add("무주택세대구성원")
     return ", ".join(label for label in labels if label in named or label in found)
+
+
+# 문서 어디에 적혔든 자격으로 인정하는 계층 — 수식어로는 쓰이지 않는 표기만
+_ANYWHERE_LABELS: tuple[str, ...] = ("무주택세대구성원",)
+
+
+def _label_all_confirmed(labels: tuple[str, ...], body: str) -> bool:
+    """문서 어디에 적혔든 인정하는 자격 표기(무주택세대구성원)가 본문에 있는가."""
+    if not body:
+        return False
+    return any(label in labels and _label_found(label, body) for label in _ANYWHERE_LABELS)

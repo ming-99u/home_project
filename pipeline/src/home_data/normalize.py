@@ -57,6 +57,15 @@ CATEGORY_KEYWORDS: dict[str, tuple[tuple[str, int], ...]] = {
 # 같은 점수일 때 더 구체적인 유형을 먼저 (예: "행복주택 매입임대" → 행복주택)
 PRIORITY = ("신혼희망타운", "행복주택", "국민임대", "영구임대", "장기전세·안심주택", "매입·전세임대")
 
+# 제목에만 쓰이는 유형 표기 — 낱말 그대로 사전에 없어 점수를 못 받던 모양.
+#   2026-12-19 lh:…1229: 제목 `충주시지역 국민(매입)임대주택 입주자 모집 공고` 에 사전 낱말(국민임대)이 없어
+#   제목 점수 0 이 되고, 본문 한 문장 `장기임대주택(국민임대, 영구임대, 행복주택)` 이 세 유형 동점(6)이 되어
+#   PRIORITY 가 행복주택을 골랐다(카드·/category/haengbok). 제목이 유형을 말하면 그것을 먼저 믿는다.
+CATEGORY_TITLE_PATTERNS: dict[str, re.Pattern[str]] = {
+    # LH 는 매입임대 중 국민임대 유형을 `국민(매입)임대`·`국민[매입]임대` 로 적는다.
+    "국민임대": re.compile(r"국민\s*[\(\[]\s*매입\s*[\)\]]\s*임대|국민\s*매입\s*임대"),
+}
+
 # ── 정정·재공고 표시 ──────────────────────────────────────────
 # LH·SH 는 같은 공고를 고칠 때 `[정정공고]` 를 붙인 글을 새로 올린다(원 공고는 그대로 남는다).
 # 제목 표시를 떼고 같은 공고인지 비교하고(amendment_key), 표시가 두 번 붙은 제목은 한 번으로 줄인다
@@ -945,6 +954,76 @@ def _period_in_cell(value: object, reference: dt.date | None) -> tuple[str, str]
     return None
 
 
+# 공고문이 **접수일을 단지별로 나눠 적은 표** — `단지명 | 주택형 | 접수일시 | 접수처` (lh:…1229)
+_UNIT_APPLY_HEAD = re.compile(r"(?:신청|접수)\s*(?:일시|일자)")
+# 표의 한 줄을 칸으로 나눌 때 쓰는 구분자 — HWPX·PDF 글자 추출이 칸을 ` | ` 로 잇는다
+_CELL_SPLIT = re.compile(r"\s*[|\t]\s*")
+# 그 칸이 주택형·호수인지 — `28㎡ / 38㎡`, `26,27㎡`, `59A`, `101호`
+_UNIT_CELL = re.compile(r"\d+\s*(?:㎡|호|형)|\d{2,3}[A-Z](?:-\d)?")
+# 날짜만 적힌 칸인지 — `26.12.29(화)`, `2026.12.29(화) 10:00~15:00`.
+#   본문 문장 속 날짜(공고일 `('26.12.18)` 같은 것)가 같은 줄에 있다고 접수일이 되지는 않는다.
+_UNIT_DATE_CELL = re.compile(
+    r"^\(?\s*(?P<y>\d{4}|\d{2})\s*[.]\s*(?P<m>\d{1,2})\s*[.]\s*(?P<d>\d{1,2})\s*일?\.?\s*"
+    r"(?:\([^)]{0,4}\))?\s*(?:[\d:~∼\-–\s].*)?$"
+)
+
+
+def _date_cell(cell: str, reference: dt.date | None) -> str | None:
+    """`26.12.29(화)` 처럼 날짜만 적힌 칸 → ISO 날짜. 아니면 None."""
+    match = _UNIT_DATE_CELL.match(cell.strip())
+    if not match:
+        return None
+    token = match.group("y")
+    year = int(token) if len(token) == 4 else 2000 + int(token)
+    if not plausible_year(year):
+        return None
+    try:
+        day = dt.date(year, int(match.group("m")), int(match.group("d")))
+    except ValueError:
+        return None
+    return day.isoformat() if _near_reference(day, reference) else None
+
+
+def unit_apply_dates(text: object, *, reference: object = None, window: int = 1500) -> list[str]:
+    """공고문의 단지별 접수일 표에서 접수 날짜들 — 가장 이른 날이 접수 시작일이다.
+
+    2026-12-19 lh:…1229: 충주 더푸른 리버뷰는 12.29, 호암부강은 12.30 인데 상세 표의 접수기간이
+    `2026.12.30 ~ 2026.12.30` 하나라 카드가 하루만 접수하는 것처럼 보였다. 표의 행을 읽어 날짜를 모은다.
+
+    단지별 표가 아니면 빈 목록: `접수일시`·`접수처` 가 있는 표이고, 한 줄에 **주택형(㎡·호) 칸과
+    날짜만 적힌 칸**이 같이 있는 행만 본다(샘플하우스 열람일·공고일은 이 모양이 아니라 걸러진다).
+    PDF 가 표를 세로로 풀어 놓은 경우(칸 구분자 없이 줄마다 한 칸)는 읽지 않는다 — 오탐 위험이 크다.
+    """
+    body = str(text or "")
+    ref = ymd(reference or "")
+    ref_date = dt.date.fromisoformat(ref) if ref else None
+    found: set[str] = set()
+    for head in _UNIT_APPLY_HEAD.finditer(body):
+        # 서류 접수 일시 표는 신청 접수가 아니다 — 서류 제출일을 마감일로 늘리면 끝난 공고가 계속 열린다
+        before = body[max(0, head.start() - 12): head.start()]
+        if "서류" in before:
+            continue
+        block = body[head.end(): head.end() + window]
+        if not any(word in block for word in ("접수처", "단지", "현장")):
+            continue
+        for line in block.splitlines():
+            cells = [cell for cell in _CELL_SPLIT.split(line) if cell.strip()]
+            if len(cells) < 2 or not any(_UNIT_CELL.search(cell) for cell in cells):
+                continue
+            for cell in cells:
+                day = _date_cell(cell, ref_date)
+                if day:
+                    found.add(day)
+    return sorted(found)
+
+
+def _near_reference(day: dt.date, reference: dt.date | None, *, days: int = 120) -> bool:
+    """공고 흐름에서 볼 수 있는 날짜인가 — 참조일(마감·게시일)에서 `days` 안쪽만."""
+    if reference is None:
+        return True
+    return abs((day - reference).days) <= days
+
+
 def recruit_status(start: str | None, end: str | None, today: dt.date | None = None) -> str:
     """open(모집중) · soon(7일 안 마감) · closed(마감) · unknown(기간 없음)."""
     today = today or dt.date.today()
@@ -988,6 +1067,10 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     title_text = clean(title)
     body_text = clean(body)[:4000]
     fallback = canonical_category(default)
+    # 제목이 유형을 직접 말하는 표기(예: `국민(매입)임대`) — 사전 낱말보다 먼저 본다
+    for category, pattern in CATEGORY_TITLE_PATTERNS.items():
+        if pattern.search(title_text):
+            return category
     scores: dict[str, int] = {}
     for category, words in CATEGORY_KEYWORDS.items():
         score = 0
@@ -1001,10 +1084,13 @@ def classify(title: str, body: str = "", default: str = "") -> str:
     if not scores:
         return fallback or "행복주택"
     best = max(scores.values())
-    for category in PRIORITY:
-        if scores.get(category) == best:
+    tied = [category for category in PRIORITY if scores.get(category) == best]
+    # 본문에서 여러 유형이 같은 점수면 제목이 말한 유형을 고른다 —
+    #   `장기임대주택(국민임대, 영구임대, 행복주택)` 같은 안내문 한 문장이 유형을 가르지 않게(2026-12-19)
+    for category in tied:
+        if any(word in title_text for word, _ in CATEGORY_KEYWORDS[category]):
             return category
-    return fallback or "행복주택"
+    return tied[0] if tied else fallback or "행복주택"
 
 
 def _tonghap_sido(district: str) -> str:
@@ -1785,15 +1871,62 @@ def strip_transition_example_lead(
     return "\n".join(paragraphs) if rest else ""
 
 
+# 임대조건 문장에서 찾는 라벨 — `임대료`(일반)를 넣어 두면 "임대료 및 임대보증금(60만원)" 같은 문장에서
+#   보증금을 월세로 복사한다(2026-12-19 lh:…1216). 그래도 남겨 두는 이유는 "임대료 8만원" 처럼 일반 라벨만
+#   쓰는 공고가 있어서다 — 라벨과 숫자 사이에 `보증금` 이 있으면 그 매치를 버린다.
+_RENT_LABEL_WORDS = ("월임대료", "월 임대료", "임대료")
+_DEPOSIT_LABEL_WORDS = ("임대보증금", "보증금")
+
+# 공고문이 **월세를 단지·주택형마다 따로 정한다**고 적은 자리 — 이때 읽힌 월세가 보증금과 같으면
+#   그 값은 보증금을 월세로 옮겨 적은 것이다(lh:…1216: "보증금 60만원 · 월 60만원").
+_RENT_BY_UNIT = re.compile(
+    r"주택별\s*(?:임대조건|월\s*임대료|월세)"
+    r"|월\s*임대료[^\n]{0,12}주택별"
+    r"|임대조건[^\n]{0,12}주택별"
+    r"|주택\s*내역[^\n]{0,12}참조"
+    r"|월\s*세[^\n]{0,8}별도"
+    r"|월\s*임대료[^\n]{0,8}별도"
+)
+
+
+def rent_varies_by_unit(text: object) -> bool:
+    """공고문이 월세를 단지·주택형마다 따로 정한다고 적었는가 (`주택별`·`별도`·`주택내역 참조`)."""
+    return bool(_RENT_BY_UNIT.search(str(text or "")))
+
+
+def drop_per_unit_rent(
+    deposit: tuple[int | None, int | None],
+    rent: tuple[int | None, int | None],
+    text: object,
+) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """공고문이 월세를 '주택별·별도'라고 적었는데 월세=보증금이면 월세를 비운다.
+
+    지금 카드·JSON-LD·계산기 프리필이 모두 같은 값(60만원/60만원)을 쓰면서, 같은 카드의 요약문은
+    "월 임대료는 주택별로 따로 정해진다"고 적었다 — 한 화면에서 두 말이 충돌했다(2026-12-19 lh:…1216).
+    두 값이 다를 때는 건드리지 않는다: 보증금과 월세가 우연히 같은 공고도 실제 임대조건이다.
+    """
+    if not rent[0] or rent != deposit:
+        return deposit, rent
+    if not rent_varies_by_unit(text):
+        return deposit, rent
+    return deposit, (None, None)
+
+
 def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
-    """보증금·월세 범위 — 표를 먼저 읽고, 표가 없으면 '임대보증금 …' 문장에서 읽는다."""
+    """보증금·월세 범위 — 표를 먼저 읽고, 표가 없으면 '임대보증금 …' 문장에서 읽는다.
+
+    2026-12-19 lh:…1216: LH 상세의 `임대조건 시중 시세 40%수준의 임대료 및 임대보증금(60만원)` 에서
+    일반 라벨 `임대료` 가 ` 및 임대보증금(60만원` 을 함께 잡아 **보증금 60만원을 월세로 복사**했다
+    (같은 카드 요약문은 "월 임대료는 주택별로 따로" 라고 적어 한 화면에서 두 말이 충돌했다).
+    라벨과 숫자 사이에 `보증금` 이 끼어 있으면 그 매치는 버린다 — 뒤따르는 숫자는 임대료가 아니다.
+    """
     deposit, rent = money_table(text)
     if deposit[0] and rent[0]:
-        return deposit, rent
+        return drop_per_unit_rent(deposit, rent, text)
     body = clean(text)
     deposit_values = [
         value
-        for label in ("임대보증금", "보증금")
+        for label in _DEPOSIT_LABEL_WORDS
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
         # "100만원 단위로"·"300만원 추가 납부할 경우"·"(예시) … 300만원 낮출 경우" 처럼 금액이 아닌 문장은 건너뛴다
         if not _amount_is_example(body[match.end(): match.end() + 12], body[max(0, match.start() - 40): match.start()])
@@ -1802,8 +1935,10 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
     ]
     rent_values = [
         value
-        for label in ("월임대료", "월 임대료", "임대료")
+        for label in _RENT_LABEL_WORDS
         for match in re.finditer(re.escape(label) + r"[^0-9]{0,12}((?:[\d,]+\s*억\s*)?[\d,]+\s*(?:만\s*)?원?)", body)
+        # 라벨과 숫자 사이에 `보증금` 이 있으면 그 숫자는 보증금이다 — `임대료 및 임대보증금(60만원)`
+        if "보증금" not in body[match.start() + len(label): match.start(1)]
         if not _amount_is_example(body[match.end(): match.end() + 12], body[max(0, match.start() - 40): match.start()])
         for value in [won(match.group(1))]
         if value is not None and 10_000 <= value <= 3_000_000
@@ -1818,9 +1953,12 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         row_deposit, row_rent = rent_from_unit_table(text)
         fallback_deposit = fallback_deposit if fallback_deposit[0] else row_deposit
         fallback_rent = row_rent
-    return drop_transition_example(
-        (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]),
-        (rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]),
+    return drop_per_unit_rent(
+        *drop_transition_example(
+            (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]),
+            (rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]),
+        ),
+        text,
     )
 
 
