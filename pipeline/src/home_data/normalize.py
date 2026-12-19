@@ -999,6 +999,10 @@ def unit_apply_dates(text: object, *, reference: object = None, window: int = 15
     ref_date = dt.date.fromisoformat(ref) if ref else None
     found: set[str] = set()
     for head in _UNIT_APPLY_HEAD.finditer(body):
+        # 서류 접수 일시 표는 신청 접수가 아니다 — 서류 제출일을 마감일로 늘리면 끝난 공고가 계속 열린다
+        before = body[max(0, head.start() - 12): head.start()]
+        if "서류" in before:
+            continue
         block = body[head.end(): head.end() + window]
         if not any(word in block for word in ("접수처", "단지", "현장")):
             continue

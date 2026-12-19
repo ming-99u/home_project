@@ -149,6 +149,17 @@ class UnitApplyDateTest(unittest.TestCase):
     def test_no_unit_table_means_nothing(self):
         self.assertEqual(normalize.unit_apply_dates("접수기간 : 2026.12.28 ~ 2026.12.30", reference="2026-12-30"), [])
 
+    def test_document_submission_table_is_not_an_apply_table(self):
+        """`서류접수일시` 표를 신청 접수로 읽으면 마감일이 서류 제출일까지 늘어난다."""
+        text = "\n".join(
+            [
+                "서류접수일시 | 접수처",
+                "○○단지 | 28㎡ | 2026.12.30(수) | 10:00~15:00",
+                "△△단지 | 26㎡ | 2027.01.05(화) | 10:00~15:00",
+            ]
+        )
+        self.assertEqual(normalize.unit_apply_dates(text, reference="2026-12-30"), [])
+
     def program(self, **overrides) -> NormalizedProgram:
         base = dict(
             source="lh",
