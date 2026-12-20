@@ -4,11 +4,10 @@ import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import type { Metadata } from "next";
 import Link from "next/link";
-import ProgramCard from "@/components/ProgramCard";
-import AdGate from "@/components/AdGate";
 import NoAds from "@/components/NoAds";
+import OpenSearch from "@/components/OpenSearch";
+import OpenHub from "@/components/OpenHub";
 import { listOpenProgramsHub } from "@/lib/db";
-import AudienceFilter from "@/components/AudienceFilter";
 import { AUDIENCES, audiencesOf } from "@/lib/audience";
 import { isThinListing } from "@/lib/ad-policy";
 import { CATEGORY_PAGES, SITE_NAME, SITE_URL } from "@/lib/site";
@@ -48,10 +47,11 @@ export default async function OpenProgramsPage() {
   // 얇은 목록이면 광고·색인을 거둔다 (다른 목록 화면과 같은 규칙)
   const thin = isThinListing(total);
   // 대상 계층 칩 — 제목·지원대상 낱말로 센다 (lib/audience.ts)
-  const audienceOf = new Map(records.map((record) => [record.id, audiencesOf(record.fields.사업명, record.fields.지원대상)]));
   const audienceCounts: Record<string, number> = {};
   for (const audience of AUDIENCES) {
-    audienceCounts[audience.id] = records.filter((record) => audienceOf.get(record.id)?.includes(audience.id)).length;
+    audienceCounts[audience.id] = records.filter(
+      (record) => audiencesOf(record.fields.사업명, record.fields.지원대상).includes(audience.id),
+    ).length;
   }
 
   const jsonLd = {
@@ -99,92 +99,21 @@ export default async function OpenProgramsPage() {
             </>
           )}
         </Text>
+        {/* 2026-12-20: 복지모아(gov #178)와 같은 검색창 — 홈의 ?q= 결과로 보낸다(마감임박순) */}
         <div className="mt-4">
-          <AudienceFilter counts={audienceCounts} />
-        </div>
-        {/* 유형 칩 — 휴대폰에서는 한 줄 가로 스크롤(2026-12-10: 필터 13줄이 첫 화면을 먹었다) */}
-        <div className="mt-3 -mx-4 flex gap-2 overflow-x-auto px-4 pb-1 whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:mx-0 sm:flex-wrap sm:overflow-visible sm:px-0 sm:pb-0">
-          {CATEGORY_PAGES.map((c) => (
-            <Link key={c.slug} href={`/category/${c.slug}`} className="shrink-0 rounded-full border border-[var(--border)] px-3 py-1.5 text-[13px] text-[var(--text-muted)] hover:border-[var(--accent-border)] hover:text-[var(--accent-dark)]">
-              {c.label}
-            </Link>
-          ))}
+          <OpenSearch />
         </div>
       </header>
 
-      <section className="mb-10" aria-labelledby="open-soon">
-        <Heading level={2} id="open-soon" className="mb-1">
-          마감임박 <span className="text-[var(--danger)]">{soon.length}</span>
-        </Heading>
-        <Text as="p" display="block" color="secondary" className="mb-3">
-          7일 안에 접수가 끝나는 공고예요. 서류 준비에 며칠 걸리니 가장 먼저 확인하세요.
-        </Text>
-        {soon.length ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {soon.map((record) => (
-              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
-                <ProgramCard data={record} /* D-day 는 카드가 보여 준다 */ />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Card elevation="low" padding={6}>
-            <Text as="p" display="block" justify="center" color="secondary">
-              7일 안에 끝나는 공고가 없어요. 아래 접수 중 공고를 보세요.
-            </Text>
-          </Card>
-        )}
-      </section>
-
-      {!thin && soon.length > 0 && open.length > 0 && <AdGate surface="grid" slot="list-feed" className="ad-banner-wrap ad-infeed mb-10" />}
-
-      <section className="mb-10" aria-labelledby="open-now">
-        <Heading level={2} id="open-now" className="mb-1">
-          접수 중 <span className="text-[var(--accent)]">{open.length}</span>
-        </Heading>
-        <Text as="p" display="block" color="secondary" className="mb-3">
-          지금 접수하고 있는 공고예요. 마감이 가까운 순으로 놓았어요.
-        </Text>
-        {open.length ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {open.map((record) => (
-              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
-                <ProgramCard data={record} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Card elevation="low" padding={6}>
-            <Text as="p" display="block" justify="center" color="secondary">
-              접수 중인 공고가 아직 없어요. <Link href="/" className="underline">전체 공고 보기</Link>
-            </Text>
-          </Card>
-        )}
-      </section>
-
-      <section className="mb-10" aria-labelledby="open-always">
-        <Heading level={2} id="open-always" className="mb-1">
-          상시·기간 확인 <span className="text-[var(--text-subtle)]">{always.length}</span>
-        </Heading>
-        <Text as="p" display="block" color="secondary" className="mb-3">
-          상시 접수이거나 공고문의 기간 표기가 분명하지 않은 자료예요. 원문에서 접수 여부를 확인하세요.
-        </Text>
-        {always.length ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {always.map((record) => (
-              <div key={record.id} className="h-full" data-audience={(audienceOf.get(record.id) ?? []).join(",")}>
-                <ProgramCard data={record} />
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Card elevation="low" padding={6}>
-            <Text as="p" display="block" justify="center" color="secondary">
-              상시 접수 자료가 없어요.
-            </Text>
-          </Card>
-        )}
-      </section>
+      {/* 2026-12-20: 카드가 많아 첫 HTML 이 487KB 였다 — 섹션별 첫 12장 + '더 보기'(OpenHub) */}
+      <OpenHub
+        soon={soon}
+        open={open}
+        always={always}
+        audienceCounts={audienceCounts}
+        categories={CATEGORY_PAGES.map((c) => ({ slug: c.slug, label: c.label }))}
+        showAds={!thin}
+      />
 
       <Card elevation="low" padding={5}>
         <Heading level={2} className="text-base">이어서 확인하기</Heading>

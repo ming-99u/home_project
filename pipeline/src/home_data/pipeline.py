@@ -499,6 +499,12 @@ def _refresh_schedule(program: NormalizedProgram) -> None:
     if program.source != "lh" or not program.attachment_text:
         return
     schedule = program.extra.get("schedule")
+    # 상세 표의 일정 날짜가 공고문에 없으면 공고문의 같은 라벨 날짜로 맞춘다 (2026-12-20 lh:…1170)
+    if isinstance(schedule, dict) and schedule:
+        fixed_schedule = normalize.reconcile_schedule_with_notice(program.attachment_text, schedule)
+        if fixed_schedule != schedule:
+            schedule = fixed_schedule
+            program.extra["schedule"] = schedule
     if not isinstance(schedule, dict) or not schedule.get("서류제출"):
         return
     period = str(schedule.get("서류제출") or "")
@@ -900,6 +906,17 @@ def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], c
     # 새로 넣은 행은 state 가 비어 있으므로 row 가 지금 저장된 값이다.
     def saved(key: str) -> Any:
         return state[key] if key in state else row.get(key)
+
+    # 2026-12-20 lh:…1154·1186 — 이미 저장된 월세가 매입임대 전환 예시 조합(보증금 100·200만원 +
+    #   월 15,000원)이면 지운다. 새 추출이 월세를 비워도 DB upsert 의 coalesce 가 옛 값을 남겨
+    #   재수집으로는 지워지지 않았다.
+    if saved("rent_min"):
+        example_deposit = (saved("deposit_min"), saved("deposit_max") or saved("deposit_min"))
+        example_rent = (saved("rent_min"), saved("rent_max") or saved("rent_min"))
+        if normalize.is_transition_example_rent(example_deposit, example_rent):
+            if db.patch_program(str(row.get("id") or ""), {"rent_min": None, "rent_max": None}, content_hash=stored_hash):
+                counts["patched"] = counts.get("patched", 0) + 1
+            return
 
     if saved("deposit_min") and saved("rent_min"):
         return

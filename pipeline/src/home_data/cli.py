@@ -74,6 +74,44 @@ def cmd_sources(_args: argparse.Namespace) -> int:
     return 0
 
 
+def _log_run(
+    db: object | None,
+    source: str,
+    *,
+    started: dt.datetime | None = None,
+    inserted: int = 0,
+    updated: int = 0,
+    unchanged: int = 0,
+    errors: int = 0,
+    note: str = "",
+) -> None:
+    """실행 한 번을 `home_collect_runs` 에 남긴다 — /admin '최근 수집'이 이 표를 읽는다(2026-12-20).
+
+    예전에는 `supabase.log_run()` 이 정의만 있고 아무도 부르지 않아, 운영자 화면의 수집 기록 패널이
+    오래된 `home_program_staging`·`home_sync_state`(0건)만 보여 주었다. 수집(collect)과 적재(apply-refined)가
+    끝날 때 한 줄씩 남긴다. 기록 실패는 수집·적재를 막지 않는다(log_run 이 SupabaseError 를 삼킨다).
+    """
+    log = getattr(db, "log_run", None)
+    if not callable(log):
+        return
+    now = dt.datetime.now(dt.UTC)
+    try:
+        log(
+            {
+                "source": source,
+                "started_at": (started or now).isoformat(),
+                "finished_at": now.isoformat(),
+                "inserted": int(inserted),
+                "updated": int(updated),
+                "unchanged": int(unchanged),
+                "errors": int(errors),
+                "note": (note or "")[:500],
+            }
+        )
+    except Exception:  # noqa: BLE001, S110 - 실행 기록은 없어도 수집을 막지 않는다
+        pass
+
+
 # ── 수집 ────────────────────────────────────────────────────
 def cmd_collect(args: argparse.Namespace) -> int:
     codes = list(SOURCES) if args.source in ("all", "전체") else [c.strip() for c in args.source.split(",") if c.strip()]
@@ -81,6 +119,7 @@ def cmd_collect(args: argparse.Namespace) -> int:
     # (수동 실행 뒤 예약 크론이 또 돌던 일, 2026-12-06)
     state_file = collect_guard.state_path(args.state_dir, args.state)
     state = collect_guard.load(state_file)
+    started_at = dt.datetime.now(dt.UTC)
     report: dict[str, Any] = {}
     rows = pipeline.collect(
         sources=codes,
@@ -100,6 +139,16 @@ def cmd_collect(args: argparse.Namespace) -> int:
             ok=bool(result.get("ok")),
             error=result.get("error"),
             count=result.get("count"),
+        )
+        # 운영자 화면(/admin)의 '최근 수집' — 출처별로 한 줄 남긴다(2026-12-20)
+        count = int(result.get("count") or 0)
+        _log_run(
+            Supabase.from_env(),
+            code,
+            started=started_at,
+            unchanged=count,
+            errors=0 if result.get("ok") else 1,
+            note=f"{count}건 수집" if result.get("ok") else f"실패 — {str(result.get('error') or '')[:200]}",
         )
     if not collect_guard.save(state_file, state):
         print(f"  ! 수집 이력을 남기지 못했습니다({state_file}) — 다음 실행이 다시 받습니다", file=sys.stderr, flush=True)
@@ -180,6 +229,7 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
         print("SUPABASE_URL · SUPABASE_SERVICE_ROLE_KEY 가 없습니다 — --dry-run 으로 확인만 하세요", file=sys.stderr)
         return 2
     applied: list[dict] = []
+    started_at = dt.datetime.now(dt.UTC)
     try:
         counts = pipeline.apply_rows(
             rows,
@@ -193,6 +243,21 @@ def cmd_apply_refined(args: argparse.Namespace) -> int:
         print(f"DB 반영 실패: {error}", file=sys.stderr)
         return 1
     print(" · ".join(f"{key} {value}" for key, value in counts.items()))
+    if not args.dry_run and db is not None:
+        # 운영자 화면 '최근 수집' — 적재 결과를 한 줄 남긴다(2026-12-20)
+        _log_run(
+            db,
+            "apply-refined",
+            started=started_at,
+            inserted=counts.get("inserted", 0),
+            updated=max(0, counts.get("uploaded", 0) - counts.get("inserted", 0) - counts.get("skipped", 0)),
+            unchanged=counts.get("kept_ai", 0),
+            errors=counts.get("errors", 0),
+            note=(
+                f"적재 {counts.get('uploaded', 0)} · 새로 {counts.get('inserted', 0)} · 해설 {counts.get('refined', 0)}"
+                f" · 오류 {counts.get('errors', 0)} · 마감 내림 {counts.get('closed', 0)}"
+            ),
+        )
     if not args.dry_run and db is not None:
         # 규칙이 바뀌기 전에 들어간 글 중 지금 규칙으로는 내보내면 안 되는 것 — retired.json
         retire_path = Path(args.retire) if args.retire else Path(args.input).parent / "retired.json"

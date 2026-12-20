@@ -185,6 +185,11 @@ export function wonValue(raw?: string | null): number | null {
       total = num(won[1]);
       found = true;
     }
+  } else {
+    // `1만 5,000원` — 만 단위 뒤에 붙은 원 단위를 더한다(2026-12-20 lh:…1154·1186)
+    const rest = text.replace(/([\d,]+)\s*억/g, "").replace(/([\d,]+)\s*만/g, "");
+    const won = rest.match(/([\d,]+)\s*원/);
+    if (won) total += num(won[1]);
   }
   return found && total > 0 ? total : null;
 }
@@ -218,6 +223,16 @@ function wonRange(raw?: string | null): [number | null, number | null] {
 const TRANSITION_EXAMPLE_DEPOSIT = 3_000_000;
 /** 예시의 월임대료 증감액 — 15,000원(증액 6%)·8,750원(감액 3.5%)과 해설이 '1만원'으로 줄여 적은 값 */
 const TRANSITION_EXAMPLE_RENTS = [8_750, 10_000, 15_000];
+/**
+ * 2026-12-20 lh:…1154·1186 — 매입임대 공고문의 임대보증금은 1순위 100만원·2·3순위 200만원이고
+ * 월임대료는 '시중 시세 40~50%(주택별 별도)'다. 같은 공고문의 전환 예시
+ * "임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소" 의 15,000원이 월세 칸에 굳어
+ * (보증금 100만원~200만원, 월 1만 5,000원) 카드·JSON-LD·계산기 딥링크까지 나갔다.
+ * 보증금이 100·200만원 조합이고 월임대료가 15,000원 하나면 그 전환 예시로 본다.
+ * (100만~200만원 / 월 1만원 은 실제 임대조건으로 보는 기존 테스트와 엇갈리지 않게 15,000원만 본다)
+ */
+const TRANSITION_EXAMPLE_RANK_DEPOSITS = [1_000_000, 2_000_000];
+const TRANSITION_EXAMPLE_RANK_RENTS = [15_000];
 
 export function isTransitionExampleRent(
   rent?: { deposit?: string; monthly?: string } | null,
@@ -225,12 +240,50 @@ export function isTransitionExampleRent(
 ): boolean {
   if (!rent) return false;
   const [depositMin, depositMax] = wonRange(rent.deposit);
-  if (depositMin !== TRANSITION_EXAMPLE_DEPOSIT || depositMax !== TRANSITION_EXAMPLE_DEPOSIT) return false;
   const [rentMin, rentMax] = wonRange(rent.monthly);
-  // 월임대료 칸이 빈 경우 — 해설을 읽는 자리에서만 예시로 본다 (1157)
-  if (rentMin === null) return options?.allowMissingMonthly === true;
-  if (rentMin !== rentMax) return false;
-  return TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+  if (depositMin === TRANSITION_EXAMPLE_DEPOSIT && depositMax === TRANSITION_EXAMPLE_DEPOSIT) {
+    // 월임대료 칸이 빈 경우 — 해설을 읽는 자리에서만 예시로 본다 (1157)
+    if (rentMin === null) return options?.allowMissingMonthly === true;
+    if (rentMin !== rentMax) return false;
+    return TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+  }
+  const rankDeposit =
+    depositMin !== null &&
+    depositMax !== null &&
+    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
+    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
+  if (!rankDeposit) return false;
+  return rentMin !== null && rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin);
+}
+
+/** 숫자(DB 칸)로 들어온 임대조건이 상호전환 예시 조합인가 — 월세 칸을 비우는 판정 */
+export function isTransitionExampleTerms(terms?: RentalTerms | null): boolean {
+  if (!terms) return false;
+  const depositMin = terms.depositMin ?? null;
+  const depositMax = terms.depositMax ?? terms.depositMin ?? null;
+  const rentMin = terms.rentMin ?? null;
+  const rentMax = terms.rentMax ?? terms.rentMin ?? null;
+  if (rentMin === null) return false;
+  if (depositMin === TRANSITION_EXAMPLE_DEPOSIT && depositMax === TRANSITION_EXAMPLE_DEPOSIT) {
+    return rentMin === rentMax && TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+  }
+  const rankDeposit =
+    depositMin !== null &&
+    depositMax !== null &&
+    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
+    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
+  if (!rankDeposit) return false;
+  return rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin);
+}
+
+/** 임대조건이 전환 예시 조합이면 월세 칸을 비운다 (DB 교정 전에도 화면·JSON-LD·딥링크가 맞게) */
+export function dropTransitionExampleTerms(terms?: RentalTerms | null): RentalTerms {
+  if (!terms) return {};
+  if (!isTransitionExampleTerms(terms)) return terms;
+  const out: RentalTerms = {};
+  if (terms.depositMin !== null && terms.depositMin !== undefined) out.depositMin = terms.depositMin;
+  if (terms.depositMax !== null && terms.depositMax !== undefined) out.depositMax = terms.depositMax;
+  return out;
 }
 
 /** 매입·전세임대 공고인가 — 상호전환 예시문이 붙는 유형 (유형을 모르면 보수적으로 적용) */

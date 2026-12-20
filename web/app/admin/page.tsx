@@ -20,14 +20,12 @@ import BackButton from "@/components/BackButton";
 export const metadata: Metadata = { title: "운영자", robots: { index: false, follow: false } };
 export const dynamic = "force-dynamic";
 
-const STAGE_LABEL: Record<string, string> = {
-  pending_detail: "상세 대기",
-  normalized: "가공 대기",
-  filtered: "걸러짐",
-  skipped: "영구 스킵",
-  refined: "가공 완료",
-  published: "공개됨",
-  error: "오류",
+// home_collect_runs.source — 수집 출처 코드와 적재(apply-refined) 한 줄
+const RUN_LABEL: Record<string, string> = {
+  lh: "LH",
+  sh: "SH",
+  gh: "GH",
+  "apply-refined": "적재(규칙·AI)",
 };
 const fmtTs = (s: string | null) => (s ? s.slice(0, 16).replace("T", " ") : "—");
 
@@ -91,49 +89,45 @@ export default async function AdminHome() {
             </Card>
 
             <Card elevation="low" padding={5}>
-              <Heading level={3} accessibilityLevel={2} className="mb-3">수집 창고(staging) — 출처별 단계 <Text size="sm" weight="normal" color="secondary">총 {o.staging.total.toLocaleString()}건</Text></Heading>
-              <div className="overflow-x-auto">
-                <Table className="w-full text-[14px]">
-                  <TableHeader>
-                    <TableRow className="text-left text-[var(--text-subtle)]">
-                      <TableHeaderCell className="py-1 pr-2 font-semibold">출처</TableHeaderCell>
-                      {["normalized", "pending_detail", "filtered", "skipped", "refined", "published"].map((s) => (
-                        <TableHeaderCell key={s} className="py-1 pr-2 text-right font-semibold">{STAGE_LABEL[s]}</TableHeaderCell>
-                      ))}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {Object.entries(o.staging.bySourceStage).map(([src, stages]) => (
-                      <TableRow key={src} className="border-t border-[var(--border)]">
-                        <TableCell className="py-1 pr-2 font-mono text-[var(--text)]">{src}</TableCell>
-                        {["normalized", "pending_detail", "filtered", "skipped", "refined", "published"].map((s) => (
-                          <TableCell key={s} className="py-1 pr-2 text-right text-[var(--text-muted)]">{stages[s] ?? 0}</TableCell>
-                        ))}
+              <Heading level={3} accessibilityLevel={2} className="mb-3">
+                최근 수집 기록 <Text size="sm" weight="normal" color="secondary">home_collect_runs · 매일 06:15 GitHub Actions</Text>
+              </Heading>
+              {o.collect.length ? (
+                <div className="overflow-x-auto">
+                  <Table className="w-full text-[13px]">
+                    <TableHeader>
+                      <TableRow className="text-left text-[var(--text-subtle)]">
+                        <TableHeaderCell className="py-1 pr-2 font-semibold">출처</TableHeaderCell>
+                        <TableHeaderCell className="py-1 pr-2 font-semibold">시작</TableHeaderCell>
+                        <TableHeaderCell className="py-1 pr-2 text-right font-semibold">처리</TableHeaderCell>
+                        <TableHeaderCell className="py-1 pr-2 font-semibold">결과 · 메시지</TableHeaderCell>
                       </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-              <p className="mt-2 text-[13px] text-[var(--text-subtle)]">가공 대기·걸러짐은 리필 후보예요. 영구 스킵은 2차 가공에서 뺀 건(수요 미달·원문 부실)이라 다시 올라오지 않아요. 리필은 PC의 gov-daily 또는 클라우드 Claude Code(&quot;출처별 5건씩 리필해줘&quot;).</p>
-            </Card>
-
-            <Card elevation="low" padding={5}>
-              <Heading level={3} accessibilityLevel={2} className="mb-3">마지막 수집</Heading>
-              {o.sync.length ? (
-                <ul className="space-y-1.5 text-[14px]">
-                  {o.sync.map((s) => (
-                    <li key={s.source} className="flex items-start justify-between gap-3">
-                      <span className="font-mono text-[var(--text)]">{s.source}</span>
-                      <span className="text-right text-[var(--text-muted)]">
-                        {fmtTs(s.last_success)}
-                        {s.last_error && <span className="block text-[13px] text-[var(--danger)]">오류: {s.last_error.slice(0, 80)}</span>}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                    </TableHeader>
+                    <TableBody>
+                      {o.collect.map((r, i) => {
+                        const code = r.source ?? "";
+                        const processed = (r.inserted ?? 0) + (r.updated ?? 0) + (r.unchanged ?? 0);
+                        const failed = (r.errors ?? 0) > 0;
+                        return (
+                          <TableRow key={`${code}-${r.started_at ?? i}`} className="border-t border-[var(--border)]">
+                            <TableCell className="py-1 pr-2 text-[var(--text)]">
+                              {RUN_LABEL[code] ?? code} <span className="font-mono text-[11px] text-[var(--text-subtle)]">{code}</span>
+                            </TableCell>
+                            <TableCell className="py-1 pr-2 font-mono text-[var(--text-muted)]">{fmtTs(r.started_at)}</TableCell>
+                            <TableCell className="py-1 pr-2 text-right tabular-nums text-[var(--text-muted)]">{processed ? processed.toLocaleString("ko-KR") : "—"}</TableCell>
+                            <TableCell className={`py-1 pr-2 ${failed ? "text-[var(--danger)]" : "text-[var(--text-muted)]"}`}>
+                              {failed ? `오류 ${r.errors} · ` : ""}{(r.note ?? "").slice(0, 90)}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
               ) : (
-                <Text as="p" display="block" color="secondary">증분 수집 기록이 없어요 (기간 지정 수집만 했음).</Text>
+                <Text as="p" display="block" color="secondary">수집 기록이 아직 없어요. 수집·적재가 끝나면 여기에 남아요.</Text>
               )}
+              <p className="mt-2 text-[13px] text-[var(--text-subtle)]">수집(LH·SH·GH)은 공고를 받아 온 건수, 적재는 규칙·AI 해설을 반영한 결과예요.</p>
             </Card>
 
             <Card elevation="low" padding={5}>
@@ -179,18 +173,15 @@ const nf = (n: number) => n.toLocaleString("ko-KR");
 
 /** Cloudflare 지표 — 무료 플랜 한도와 견준다 (lib/cf-analytics.ts) */
 function CloudflarePanel({ cf }: { cf: CfResult }) {
+  // 2026-12-20: CLOUDFLARE_ANALYTICS_TOKEN 이 없으면 경고 배너를 남기지 않고 패널을 숨긴다
+  if (!cf.ok && cf.reason === "not_configured") return null;
   return (
     <Card elevation="low" padding={5} className="mt-6" role="region" aria-label="Cloudflare">
       <Heading level={3} accessibilityLevel={2} className="mb-3">
         Cloudflare Workers <Text size="sm" weight="normal" color="secondary">무료 플랜 · 날짜는 UTC(한국 오전 9시에 바뀜) · 5분 캐시</Text>
       </Heading>
       {!cf.ok ? (
-        <Banner
-          status={cf.reason === "not_configured" ? "warning" : "error"}
-          title={cf.reason === "not_configured"
-            ? "CLOUDFLARE_ANALYTICS_TOKEN 이 없어 지표를 못 불러와요 (make env-cf PROD=1)."
-            : `지표를 불러오지 못했어요: ${cf.message ?? ""}`}
-        />
+        <Banner status="error" title={`지표를 불러오지 못했어요: ${cf.message ?? ""}`} />
       ) : (
         <>
           <p className="mb-3 text-[14px] text-[var(--text-muted)]">

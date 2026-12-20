@@ -119,6 +119,16 @@ export function footerRegionLinks(
   return rows.length ? rows : fallback.map((name) => ({ name, key: name }));
 }
 
+/** 시군구 칸에 남는 꼬리말 — 시·군·구 이름이 아니다 (2026-12-20 lh:…1186 '대전광역시 외') */
+const VAGUE_DISTRICT = /^(?:외|외\s*지역|전역|일원|일대|인근|전\s*지역)$/;
+
+/** 시군구 표시값 — 빈 값·'외' 같은 꼬리말·'전국'은 시군구가 아니므로 숨긴다 */
+export function districtLabel(value?: string | null): string | undefined {
+  const text = String(value ?? "").trim();
+  if (!text || text === "전국" || VAGUE_DISTRICT.test(text)) return undefined;
+  return text;
+}
+
 /** 공사(공급 주체) — 카드·필터·상세가 같은 표기를 쓴다 */
 export const AGENCIES = ["LH", "SH", "GH"] as const;
 export type Agency = (typeof AGENCIES)[number];
