@@ -22,7 +22,7 @@ import {
   listTopRelated,
   programGroupHead,
 } from "@/lib/db";
-import { normalizeSido } from "@/lib/regions";
+import { districtLabel, normalizeSido } from "@/lib/regions";
 import { CATEGORY_COLORS, categoryLabel } from "@/lib/constants";
 import { SITE_NAME, SITE_URL, categoryPageByCategory, metaDescription, plainText } from "@/lib/site";
 import { agencyLabel, contactText, sourceLabel } from "@/lib/program-contact";
@@ -49,6 +49,7 @@ import { baseName, isAmendment, supersededBy } from "@/lib/amendments";
 import {
   calculatorHref,
   conversionRate,
+  dropTransitionExampleTerms,
   mergeTerms,
   rentalLine,
   stripTransitionExampleLead,
@@ -216,14 +217,18 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     // 매입·전세임대의 **상호전환 예시** 금액은 해설을 읽는 자리에서 한 번 더 거른다 — 12-14 에
     // 세 건(1105·1156·1157)의 금액 칸을 비우고도 해설에는 "300만원"이 남아, 1157 의 '임대조건'
     // 표·JSON-LD 에 "임대보증금 300만원"이 그대로 나갔다(2026-12-15).
-    const 임대조건 = mergeTerms(
-      {
-        depositMin: program.deposit_min,
-        depositMax: program.deposit_max,
-        rentMin: program.rent_min,
-        rentMax: program.rent_max,
-      },
-      termsFromGuideRent(guide?.rent, { category: program.category }),
+    // 2026-12-20 lh:…1154·1186 — 보증금 100·200만원 + 월 15,000원(전환 예시) 조합이면 월세 칸을 비운다
+    // (DB 교정 전에도 화면·JSON-LD·계산기 딥링크가 '월 1만원'을 보여 주지 않게).
+    const 임대조건 = dropTransitionExampleTerms(
+      mergeTerms(
+        {
+          depositMin: program.deposit_min,
+          depositMax: program.deposit_max,
+          rentMin: program.rent_min,
+          rentMax: program.rent_max,
+        },
+        termsFromGuideRent(guide?.rent, { category: program.category }),
+      ),
     );
     // 공고문에서 읽은 확정 금액(DB 칸)이 있는가 — 있으면 본문 요약은 손대지 않는다
     const 금액확정 = !!(program.deposit_min || program.deposit_max || program.rent_min || program.rent_max);
@@ -250,7 +255,8 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
         신청URL: extractApplyUrl(program.apply_method, program.url) ?? undefined,
         신청방식: applyMode(program.apply_method),
         시도: program.region ?? undefined,
-        시군구: program.district ?? undefined,
+        // 2026-12-20 lh:…1186 — 시군구 '외' 는 시군구가 아니다
+        시군구: districtLabel(program.district),
         메타설명: cleanSummary,
         본문_HTML: stripTransitionExampleLead(본문HTML, { category: program.category, hasTerms: 금액확정 }),
         가공본문: refined,

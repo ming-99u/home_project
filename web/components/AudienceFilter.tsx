@@ -12,11 +12,26 @@
 import { useState } from "react";
 import { AUDIENCES } from "@/lib/audience";
 
-export default function AudienceFilter({ counts }: { counts: Record<string, number> }) {
-  const [active, setActive] = useState<string | null>(null);
+export default function AudienceFilter({
+  counts,
+  active: controlled,
+  onChange,
+}: {
+  counts: Record<string, number>;
+  /** 상태를 부모가 들고 있을 때(2026-12-20 /open 의 '더 보기' 목록) */
+  active?: string | null;
+  onChange?: (id: string | null) => void;
+}) {
+  const [internal, setInternal] = useState<string | null>(null);
+  const active = controlled !== undefined ? controlled : internal;
 
   function apply(next: string | null) {
-    setActive(next);
+    if (onChange) {
+      // 부모가 목록을 직접 거르는 화면 — DOM 숨김 대신 선택만 넘긴다
+      onChange(next);
+      return;
+    }
+    setInternal(next);
     if (typeof document === "undefined") return;
     const cards = document.querySelectorAll<HTMLElement>("[data-audience]");
     cards.forEach((card) => {

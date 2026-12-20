@@ -28,6 +28,11 @@ _AREA = re.compile(r"^(\d{1,3}(?:\.\d{1,2})?)\s*(?:㎡|m2|M2)?$")
 # 형 이름만 적는 표 — "26형 | 「가」군 | 2,509,000 | 121,000 …" (2026-12-10 영암남풍 고령자복지주택)
 #   전용면적 칸이 아니라 "26형"만 있어 _AREA 가 표 전체를 건너뛰던 문제
 _TYPE = re.compile(r"^(\d{1,3})\s*형$")
+# 영문이 붙은 형 이름 — `21A` · `29B (주거 약자용)` (2026-12-20 lh:…1228)
+_TYPE_LETTER = re.compile(r"^(\d{1,3}[A-Z])(?:\s*\(.*\))?$")
+# 계층 이름 칸 — `대학생` · `청년` · `주거급여 수급자` · `신혼부부· 한부모가족` (2026-12-20 lh:…1228)
+_CLASS_CELL = re.compile(r"^[가-힣][가-힣\s·]{1,20}$")
+_CLASS_HEAD = ("공급", "전환", "최대", "주택", "구분", "비고", "합계", "신청", "임대")
 # 임대조건 묶음 — "가군"·"「가」군"·"(나)군". 문장 속 "…군"(예비군)은 묶음이 아니다
 _UNIT_LABEL = re.compile(r"(?:[「『(\[]\s*([가-힣])|[가나다라])\s*[」』)\]]?\s*군")
 _LOCATION = re.compile(
@@ -81,12 +86,17 @@ def _area(cell: str) -> float | None:
 
 
 def _type_label(cell: str) -> str | None:
-    """'26형' → '26형' — 전용면적 대신 형 이름만 적은 표의 주택형 칸."""
+    """'26형' → '26형' · '21A' → '21A' — 전용면적 대신 형 이름만 적은 표의 주택형 칸.
+
+    2026-12-20 lh:…1228 (양산사송 A-8BL 행복주택): 표의 주택형이 `21A`·`29A`·`29B (주거 약자용)`·
+    `44A` 로 적혀 있어 `NN형` 규칙만으로는 행을 모두 건넜다. 영문이 붙은 형 이름도 읽는다.
+    """
     match = _TYPE.match(cell.replace(" ", ""))
-    if not match:
-        return None
-    number = int(match.group(1))
-    return f"{number}형" if 1 <= number <= 300 else None
+    if match:
+        number = int(match.group(1))
+        return f"{number}형" if 1 <= number <= 300 else None
+    letter = _TYPE_LETTER.match(cell.strip())
+    return letter.group(1) if letter else None
 
 
 def _group_name(match: re.Match[str]) -> str:
@@ -98,6 +108,23 @@ def _group_cell(cell: str) -> str:
     """칸 전체가 '「가」군'·'(나)군'·'가군' 일 때만 묶음 이름."""
     match = _UNIT_LABEL.fullmatch(cell.strip())
     return _group_name(match) if match else ""
+
+
+def _class_cell(cell: str) -> str:
+    """계층 이름만 적힌 칸(대학생·청년·주거급여 수급자…). 표 머리·안내문은 빈 문자열."""
+    text = re.sub(r"\s+", " ", cell.strip())
+    if not _CLASS_CELL.match(text) or text.startswith(_CLASS_HEAD):
+        return ""
+    return text
+
+
+def _letter_type(spot: float | str | None) -> bool:
+    return isinstance(spot, str) and bool(spot) and spot[-1].isalpha()
+
+
+def _is_dual_income_header(line: str) -> bool:
+    """`기본 | 주거급여수급자` 두 임대조건을 나란히 적은 표 머리글 — 기본(첫 묶음)만 대표로 쓴다."""
+    return "|" in line and "기본" in line and "주거급여" in line
 
 
 def _spot_key(spot: float | str) -> str:
@@ -135,29 +162,51 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     group = ""
     last_spot: float | str | None = None
+    dual_income = False
     for line in lines[anchor : anchor + 80]:
         if "|" not in line:
             label = _UNIT_LABEL.search(line)
             if label and len(line) < 40:
                 group = _group_name(label)
             continue
+        if _is_dual_income_header(line):
+            # 2026-12-20 lh:…1166 — `기본 | 주거급여수급자` 두 묶음 표. 주거급여 월세(200,000·225,000)를
+            #   대표 금액으로 읽으면 카드·표·계산기가 모두 다른 조건을 보여 준다. 기본 묶음만 쓴다.
+            dual_income = True
+            continue
         header = _UNIT_LABEL.search(line)
         cells = _cells(line)
         if len(cells) < 3:
             continue
-        # 주택형 칸은 보통 첫 칸 — 표가 어긋나 앞에 다른 칸이 있을 때만 앞 세 칸까지 본다
+        # 주택형 칸은 보통 첫 칸 — 주소 칸이 앞에 붙은 표는 앞 다섯 칸까지 본다.
+        # `2형` 같은 작은 형 번호보다 전용면적(22.17)이 뒤에 있으면 면적을 고른다(1166 첫 행).
         spot: float | str | None = None
         offset = 0
-        for index in range(min(3, len(cells))):
-            spot = _type_label(cells[index]) or _area(cells[index])
-            if spot is not None:
-                offset = index
+        fallback_label: tuple[str, int] | None = None
+        for index in range(min(5, len(cells))):
+            label = _type_label(cells[index])
+            if label is not None:
+                number = int(label[:-1]) if label.endswith("형") and label[:-1].isdigit() else 0
+                if number >= 10:
+                    spot, offset = label, index
+                    break
+                if fallback_label is None:
+                    fallback_label = (label, index)
+            area = _area(cells[index])
+            if area is not None:
+                spot, offset = area, index
                 break
+        if spot is None and fallback_label is not None:
+            spot, offset = fallback_label
         if spot is None:
             # 주택형 칸이 없는 줄 — "「나」군 | 9,808,000 | 476,000 …" 는 바로 위 형의 다른 묶음이다
+            #   `21A` 표의 계층 줄(`청년 | 19,800,000 …`)도 바로 위 형의 다른 계층이다(2026-12-20 1228)
             carried = _group_cell(cells[0])
+            class_cell = _class_cell(cells[0]) if _letter_type(last_spot) else ""
             if carried and last_spot is not None:
                 spot, explicit, rest = last_spot, carried, cells[1:]
+            elif class_cell and last_spot is not None:
+                spot, explicit, rest = last_spot, class_cell, cells[1:]
             elif header and len(line) < 60:
                 # 표 머리줄 — "공급형별 (㎡) | 가군 | 나군"
                 group = _group_name(header)
@@ -167,12 +216,20 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
         else:
             explicit = _group_cell(cells[offset + 1]) if len(cells) > offset + 1 else ""
             rest = cells[offset + 2 :] if explicit else cells[offset + 1 :]
+            # `21A | 대학생 | 18,700,000 …` — 형 옆 칸이 계층 이름이면 구분으로 둔다
+            if not explicit and _letter_type(spot) and rest:
+                class_cell = _class_cell(rest[0])
+                if class_cell:
+                    explicit, rest = class_cell, rest[1:]
         amounts = [v for v in (_money(c) for c in rest) if v is not None]
         if len(amounts) < 2:
             continue
         # 한 묶음은 (보증금, 계약금, 잔금, 월세) 4칸 — 8칸이면 가군·나군 두 묶음
         picks: list[tuple[str, int, int]] = []
-        if explicit:
+        if dual_income and len(amounts) >= 4:
+            # [기본 보증금, 기본 월세, 주거급여 보증금, 주거급여 월세] — 기본(앞 두 칸)만
+            picks.append((group or "", amounts[0], amounts[1]))
+        elif explicit:
             # 적용 구분(「가」군…)이 있는 표는 `주택형 | 구분 | 임대보증금 | 월임대료 …` 순서다.
             # 보증금 | 계약금 | 잔금 | 월세 순서로 적은 표는 계약금+잔금=보증금인지로 알아본다
             if len(amounts) >= 4 and amounts[1] + amounts[2] == amounts[0]:
@@ -194,12 +251,14 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
             if monthly <= 0 or monthly > 10_000_000:
                 continue
             # 임대보증금과 월세의 비율이 상식 밖이면 다른 표(전환보증금·할증 등)를 잘못 읽은 것이다 — 버린다
-            if not (deposit * 0.002 <= monthly <= deposit * 0.12):
+            # 2026-12-20 lh:…1166: 집주인 임대주택 기본 조건은 보증금 238만원·월 34만원(14.3%) 처럼
+            #   저보증금·고월세라 12% 상한에 걸리고 있었다. 20% 로 넓힌다.
+            if not (deposit * 0.002 <= monthly <= deposit * 0.2):
                 continue
             rows.append(
                 {
                     "spot": spot,
-                    "group": name[:4],
+                    "group": name[:20],
                     "deposit": _won_text(deposit),
                     "monthly": _won_text(monthly),
                 }
@@ -226,7 +285,7 @@ def _households(lines: list[str], anchor: int) -> dict[str, int]:
     return out
 
 
-def parse_units(text: str, limit: int = 8) -> list[dict[str, Any]]:
+def parse_units(text: str, limit: int = 12) -> list[dict[str, Any]]:
     """공고문 → 주택형별 임대조건 행 목록 (면적·세대수·보증금·월세)."""
     if not text:
         return []

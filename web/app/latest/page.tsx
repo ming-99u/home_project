@@ -4,12 +4,11 @@
  */
 import { Breadcrumbs, BreadcrumbItem } from "@astryxdesign/core/Breadcrumbs";
 import type { Metadata } from "next";
-import { Badge } from "@astryxdesign/core/Badge";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
 import { Text } from "@astryxdesign/core/Text";
 import Link from "next/link";
-import ProgramCard from "@/components/ProgramCard";
+import MoreGrid from "@/components/MoreGrid";
 import AdGate from "@/components/AdGate";
 import NoAds from "@/components/NoAds";
 import { listLatestAndClosing } from "@/lib/db";
@@ -73,11 +72,8 @@ export default async function LatestPage() {
           )}
         </Text>
         {closing.length ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {closing.map((p) => (
-              <ProgramCard key={p.id} data={p} /> /* D-day 는 카드가 이미 보여 준다 */
-            ))}
-          </div>
+          /* 2026-12-20: 첫 12장만 서버 HTML 에 그리고 나머지는 '더 보기'(MoreGrid) */
+          <MoreGrid items={closing} />
         ) : (
           <Card elevation="low" padding={6}>
             <Text as="p" display="block" justify="center" color="secondary">7일 안에 신청이 끝나는 공고가 없어요.</Text>
@@ -102,16 +98,7 @@ export default async function LatestPage() {
           <strong>새로 정리</strong>는 원문은 전부터 있었지만 이번 주에 내용을 정리해 올린 공고예요.
         </Text>
         {fresh.length ? (
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            {fresh.map((p) => (
-              <div key={p.id} className="relative">
-                <span className="absolute -top-2 right-3 z-10">
-                  <Badge variant={p.kind === "new" ? "info" : "neutral"} label={p.kind === "new" ? "새 공고" : "새로 정리"} />
-                </span>
-                <ProgramCard data={p} />
-              </div>
-            ))}
-          </div>
+          <MoreGrid items={fresh} freshBadge />
         ) : (
           <Card elevation="low" padding={6}>
             <Text as="p" display="block" justify="center" color="secondary">

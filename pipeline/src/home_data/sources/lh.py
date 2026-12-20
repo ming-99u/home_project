@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import html as html_lib
 import json
 import re
@@ -331,6 +332,19 @@ def _schedule(text: str) -> dict[str, str]:
     for labels, key, blocked in patterns:
         if key in out:
             continue
+        if key == "계약":
+            # 2026-12-20 lh:…1166 — 상세의 `계약기간 : 2027.01.26 ~ 2030.12.31` 은 모집 일정의 계약 체결
+            #   기간이 아니라 집주인-LH 임대차 계약기간이다(다음 줄 `임대기간 2년`). 여러 해에 걸친 기간은
+            #   일정으로 쓰지 않는다.
+            raw = re.search(r"계약기간[ \t]*[:：][ \t]*([^\n]{0,60})", text)
+            days = normalize.all_dates(raw.group(1)) if raw else []
+            if len(days) >= 2:
+                try:
+                    span = (dt.date.fromisoformat(days[-1]) - dt.date.fromisoformat(days[0])).days
+                except ValueError:
+                    span = 0
+                if span > 366:
+                    continue
         for label in labels:
             value = normalize.schedule_cell(text, label, blocked_before=blocked)
             # 날짜가 없는 값(다음 줄 라벨·`~`)은 일정이 아니다 (2026-12-07)

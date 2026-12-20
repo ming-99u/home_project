@@ -444,17 +444,19 @@ def target_labels(
     """
     body = str(text or "")
     scope = ""
+    # 창 끝에서 낱말이 잘리면 안 된다 — `일반조건` 이 `일반` 으로만 잘려 뒤의 `조건` 이 창 밖으로
+    #   나가면서 계층 이름으로 잡혔다(lh:…1228, 2026-12-20). 끝에 여유를 둔다.
     for header in headers:
         index = body.find(header)
         if index >= 0:
-            scope = body[index : index + window]
+            scope = body[index : index + window + 16]
             break
     # 자격 열거 자리 — 머리글 첫 자리가 머리말에 걸렸을 때를 메운다
     enumerated = ""
     for mark in TARGET_ENUM_MARKS:
         index = body.find(mark)
         if index >= 0:
-            enumerated += body[index : index + window]
+            enumerated += body[index : index + window + 16]
     named = {label for label in labels if label in str(title or "")}
     found = {label for label in labels if _label_found(label, scope) or _label_found(label, enumerated)}
     # 무주택세대구성원 — 자격 표기 자체라 문서 어디에 적혔든 "대상"이다 (2026-12-19 sh:315082)

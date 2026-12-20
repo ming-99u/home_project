@@ -584,6 +584,88 @@ def all_dates(value: object) -> list[str]:
     return out
 
 
+# ── 일정 원문 대조 (2026-12-20 lh:…1170) ────────────────────────
+# LH 상세의 공급일정 표와 첨부 공고문의 같은 발표일이 다를 때가 있다 (1170: 상세 2027.04.23 · 공고문 2027.04.30).
+#   상세 표의 날짜가 공고문 어디에도 없으면 공고문의 같은 라벨 옆 날짜를 찾아 그것으로 맞춘다.
+_SCHEDULE_NOTICE_LABELS: dict[str, tuple[str, ...]] = {
+    "당첨자발표": (
+        "당첨자발표일", "당첨자 발표일", "당첨자발표", "당첨자 발표",
+        "예비입주자 발표", "예비입주자발표", "예비자 발표", "발표일",
+    ),
+    "서류제출대상자발표": ("서류제출대상자 발표", "서류제출 대상자 발표", "서류제출대상자발표", "서류심사대상자 발표"),
+    "서류제출": ("서류제출기간", "서류 제출 기간", "서류제출", "서류 제출"),
+    "접수": ("신청기간", "신청 기간", "접수기간", "접수 기간"),
+    "계약": ("계약체결일", "계약 체결일", "계약체결", "계약 체결"),
+}
+# 네 자리 연도와 `'27.04.30` 같은 두 자리 연도 표기 — 공고문은 두 자리 연도를 흔히 쓴다
+_NOTICE_DATE = re.compile(r"(?:(20\d{2})|['‘’]?(\d{2}))\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})")
+
+
+def _notice_iso(match: re.Match[str]) -> str | None:
+    year = int(match.group(1)) if match.group(1) else 2000 + int(match.group(2))
+    if not plausible_year(year):
+        return None
+    try:
+        return dt.date(year, int(match.group(3)), int(match.group(4))).isoformat()
+    except ValueError:
+        return None
+
+
+def notice_dates(text: object) -> set[str]:
+    """공고문 글 속 날짜(네 자리 연도 + `'27.04.30` 같은 두 자리 연도) → ISO 집합."""
+    body = str(text or "")
+    out: set[str] = set()
+    for match in _DATE.finditer(body):
+        try:
+            out.add(dt.date(*(int(part) for part in match.groups())).isoformat())
+        except ValueError:
+            continue
+    for match in _NOTICE_DATE.finditer(body):
+        day = _notice_iso(match)
+        if day:
+            out.add(day)
+    return out
+
+
+def notice_schedule_date(text: object, key: str) -> str | None:
+    """공고문에서 일정 라벨(`당첨자발표일`·`발표일`…) 바로 뒤 같은 줄에 적힌 날짜 하나 (ISO)."""
+    body = str(text or "")
+    for label in _SCHEDULE_NOTICE_LABELS.get(key, ()):
+        for found in re.finditer(re.escape(label), body):
+            line_end = body.find("\n", found.end())
+            tail = body[found.end() : (line_end if line_end != -1 else len(body))][:48]
+            match = _NOTICE_DATE.search(tail)
+            if match:
+                day = _notice_iso(match)
+                if day:
+                    return day
+    return None
+
+
+def reconcile_schedule_with_notice(notice: object, schedule: dict[str, str]) -> dict[str, str]:
+    """상세 표에서 읽은 일정 날짜가 첨부 공고문 어디에도 없으면 공고문의 같은 라벨 날짜로 바꾼다.
+
+    2026-12-20 lh:…1170: LH 상세 공급일정은 `당첨자발표일 : 2027.04.23` 인데 공고문·해설(4.30)과
+    달랐다. 상세 표의 날짜가 공고문에 없을 때만 바꾸고, 공고문에 있으면 건드리지 않는다.
+    """
+    if not isinstance(schedule, dict) or not schedule:
+        return schedule
+    known = notice_dates(notice)
+    if not known:
+        return schedule
+    fixed = dict(schedule)
+    changed = False
+    for key, value in schedule.items():
+        days = sorted(notice_dates(value))
+        if not days or any(day in known for day in days):
+            continue
+        found = notice_schedule_date(notice, key)
+        if found and found not in days:
+            fixed[key] = found.replace("-", ".")
+            changed = True
+    return fixed if changed else schedule
+
+
 # '접수기간' 앞에 붙어 있으면 신청 기간이 아닌 말 — 매입임대 공고는 접수기간이 비어 있고
 #   '서류접수기간 : 2026. 12. 04. ~ 12. 09.' 만 적혀 있어, 그것을 신청 기간으로 읽으면
 #   마감된 공고가 "D-5 신청 가능"으로 보인다 (2026-12-04 lh-2015122300021072 에서 발견)
@@ -1106,6 +1188,10 @@ def _tonghap_sido(district: str) -> str:
     return "광주"
 
 
+# 시군구 칸에 남는 꼬리말 — 시·군·구 이름이 아니다 (2026-12-20 lh:…1186 '대전광역시 외')
+VAGUE_DISTRICT = {"외", "외 지역", "외지역", "전역", "일원", "일대", "인근", "전 지역", "전지역"}
+
+
 def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     """'서울특별시 중랑구' · '경기도 안양시' · '안양시' → (시도 약칭, 시군구).
 
@@ -1119,6 +1205,10 @@ def normalize_region(raw: object, fallback: str = "전국") -> tuple[str, str]:
     for alias, short in sorted(aliases_flat, key=lambda pair: -len(pair[0])):
         if text.startswith(alias):
             district = text[len(alias) :].strip(" ,·/()")
+            # 2026-12-20 lh:…1186 — LH 목록의 지역 칸이 `대전광역시 외`(복수 지역)라 시군구에 '외'가
+            #   그대로 남아 상세 '지역: 대전 외'로 나갔다. 시군구 이름이 아닌 꼬리말은 버린다.
+            if district in VAGUE_DISTRICT:
+                district = ""
             if alias == TONGHAP_ALIAS:
                 short = _tonghap_sido(district)
             return short, district
@@ -1681,6 +1771,14 @@ def _amount_is_example(tail: str, head: str = "") -> bool:
 TRANSITION_EXAMPLE_DEPOSIT = 3_000_000
 # 예시의 월임대료 증감액 — 15,000원(증액 6%)·8,750원(감액 3.5%)과 해설이 '1만원'으로 줄여 적은 값
 TRANSITION_EXAMPLE_RENTS = (8_750, 10_000, 15_000)
+# 2026-12-20 lh:…1154·1186 — 매입임대 공고문의 임대보증금은 1순위 100만원·2·3순위 200만원이고,
+#   월임대료는 '시중 시세 40~50%(주택별 별도)'다. 같은 공고문의 전환 예시
+#   "임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소" 의 15,000원이 월임대료로 굳어
+#   (보증금 100만원~200만원, 월 1만 5,000원) 카드·JSON-LD·계산기 딥링크까지 퍼졌다.
+#   보증금이 100·200만원 조합이고 월임대료가 15,000원 하나면 그 전환 예시로 본다.
+#   (100만~200만원 / 월 1만원 은 실제 임대조건으로 보는 기존 test_1215_transition_example 와 충돌하지 않게 15,000원만 본다)
+TRANSITION_EXAMPLE_RANK_DEPOSITS = (1_000_000, 2_000_000)
+TRANSITION_EXAMPLE_RANK_RENTS = (15_000,)
 
 
 def is_purchase_lease(category: object = None) -> bool:
@@ -1703,13 +1801,16 @@ def is_transition_example_rent(
     allow_missing_monthly : 월임대료가 비어 있어도 보증금 300만원 하나면 예시로 본다 — 해설(guide.rent)처럼
         사람이 쓴 글을 읽는 자리에서만 켠다. 공고문 표에서 읽은 300만원은 실제 임대조건일 수 있다(전세형).
     """
-    if deposit != (TRANSITION_EXAMPLE_DEPOSIT, TRANSITION_EXAMPLE_DEPOSIT):
-        return False
-    if not rent[0]:
-        return allow_missing_monthly
-    if rent[0] != rent[1]:
-        return False
-    return rent[0] in TRANSITION_EXAMPLE_RENTS
+    if deposit == (TRANSITION_EXAMPLE_DEPOSIT, TRANSITION_EXAMPLE_DEPOSIT):
+        if not rent[0]:
+            return allow_missing_monthly
+        if rent[0] != rent[1]:
+            return False
+        return rent[0] in TRANSITION_EXAMPLE_RENTS
+    # 매입임대 보증금 100·200만원 조합 + 월 15,000원 — 전환 예시 금액 (2026-12-20 lh:…1154·1186)
+    if deposit[0] in TRANSITION_EXAMPLE_RANK_DEPOSITS and deposit[1] in TRANSITION_EXAMPLE_RANK_DEPOSITS:
+        return bool(rent[0]) and rent[0] == rent[1] and rent[0] in TRANSITION_EXAMPLE_RANK_RENTS
+    return False
 
 
 def drop_transition_example(
@@ -1994,6 +2095,9 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
     for index, line in enumerate(lines):
         if not _ROW_HEADER.search(line) or "전환" in line:
             continue
+        # `기본 | 주거급여수급자` 두 임대조건을 나란히 적은 표 머리글(2026-12-20 lh:…1166) —
+        #   행마다 [기본 보증금, 기본 월세, 주거급여 보증금, 주거급여 월세] 네 칸이므로 기본(앞 두 칸)만 쓴다.
+        dual_income = any("기본" in prev and "주거급여" in prev for prev in lines[max(0, index - 4) : index])
         for row in lines[index + 1 : index + 80]:  # 표가 끝나는 줄에서 break 한다
             amounts = [int(token.replace(",", "")) for token in _ROW_MONEY.findall(row)]
             if not amounts and _ROW_GROUP.match(row):
@@ -2003,16 +2107,25 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
                 if deposits:
                     break
                 continue
-            # 한 줄에 두 호실이 나란히 적힌 표도 있다 — `202 33.89 3,000,000 381,000 203 35.00 3,000,000 543,000`
-            pairs = [
-                (value, rent)
-                for position, value in enumerate(amounts)
-                if 1_000_000 <= value <= 900_000_000
-                for rent in [next((other for other in amounts[position + 1 :] if 10_000 <= other <= 3_000_000), None)]
-                if rent
-            ]
+            if dual_income:
+                pairs = [
+                    (amounts[start], amounts[start + 1])
+                    for start in range(0, len(amounts) - 3, 4)
+                    if 1_000_000 <= amounts[start] <= 900_000_000 and 10_000 <= amounts[start + 1] <= 3_000_000
+                ]
+            else:
+                # 한 줄에 두 호실이 나란히 적힌 표도 있다 — `202 33.89 3,000,000 381,000 203 35.00 3,000,000 543,000`
+                pairs = [
+                    (value, rent)
+                    for position, value in enumerate(amounts)
+                    if 1_000_000 <= value <= 900_000_000
+                    for rent in [next((other for other in amounts[position + 1 :] if 10_000 <= other <= 3_000_000), None)]
+                    if rent
+                ]
             if not pairs:
-                if deposits:
+                # 금액이 없는 단지 묶음 줄(`경기 시흥시 | … | 1형`)은 같은 표가 이어진다는 표시 — 계속 읽는다
+                # (2026-12-20 lh:…1166). 금액이 있는데 유효한 쌍이 없는 줄은 다른 표라 표를 닫는다.
+                if deposits and amounts:
                     break
                 continue
             for deposit, rent in pairs:

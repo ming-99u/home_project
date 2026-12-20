@@ -11,11 +11,11 @@ import { db, publicDb, sanitizeSearchTerm, PUBLIC_REVALIDATE } from "./supabase"
 import { countReviewsByProgram } from "./community";
 import { countFieldTips } from "./reviews";
 import { DETAIL_STATUS, VISIBLE_STATUS } from "./program-status";
-import { normalizeSido, sidoAliases } from "./regions";
+import { districtLabel, normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
 import { daysUntil, deadlineEnd, isPastEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
-import { rentalLine, stripTransitionExampleLead } from "./rental-terms";
+import { dropTransitionExampleTerms, rentalLine, stripTransitionExampleLead } from "./rental-terms";
 import { MAX_PROGRAM_PAGE_SIZE } from "./program-page";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
@@ -203,6 +203,13 @@ export function isEnterpriseOnlyTitle(name?: string | null): boolean {
 }
 
 export function toProgramRecord(row: ProgramRow): ProgramRecord {
+  // 2026-12-20 lh:…1154·1186 — 보증금 100·200만원 + 월 15,000원(전환 예시) 조합이면 월세를 비운다.
+  const terms = dropTransitionExampleTerms({
+    depositMin: row.deposit_min,
+    depositMax: row.deposit_max,
+    rentMin: row.rent_min,
+    rentMax: row.rent_max,
+  });
   return {
     id: row.id,
     // 접수 기간은 fields(화면 어댑터) 밖에 둔다 — 화면이 쓰는 한글 칸과 섞지 않고 API 가 이름 그대로 싣는다
@@ -214,25 +221,19 @@ export function toProgramRecord(row: ProgramRow): ProgramRecord {
       지원대상: row.target ?? "",
       // 금액 칸이 비어도 숫자(보증금·월세)가 있으면 카드에 그 값을 적는다 — 2026-12-06 라이브
       // (`lh:2015122300021166` 은 amount 가 빈칸인데 보증금·월세 숫자가 있어 카드가 금액을 못 보여 줬다)
-      지원금액:
-        (row.amount ?? "") ||
-        rentalLine({
-          depositMin: row.deposit_min,
-          depositMax: row.deposit_max,
-          rentMin: row.rent_min,
-          rentMax: row.rent_max,
-        }),
+      지원금액: (row.amount ?? "") || rentalLine(terms),
       요약: cardSummary(row.summary, row.target) || undefined,
       신청방법: row.apply_method ?? undefined,
       마감일: row.deadline ?? undefined,
       공식URL: row.url ?? undefined,
       슬러그: row.slug ?? undefined,
       시도: row.region ?? undefined,
-      시군구: row.district ?? undefined,
+      // 2026-12-20 lh:…1186 — LH 목록의 `대전광역시 외` 에서 남은 시군구 '외' 는 시군구가 아니다
+      시군구: districtLabel(row.district),
       공사: row.provider_name ?? undefined,
       단지: row.complex_name ?? undefined,
-      보증금: row.deposit_min ?? undefined,
-      월세: row.rent_min ?? undefined,
+      보증금: terms.depositMin ?? undefined,
+      월세: terms.rentMin ?? undefined,
       본문HTML:
         stripTransitionExampleLead(row.content_html, {
           category: row.category,
@@ -1262,30 +1263,86 @@ export async function saveRules(body: string, version: string, note: string, cre
 
 // ── 운영자 화면용 집계 (쓰기 없음, 캐시 없는 db() — 운영자는 최신 숫자를 봐야 한다) ──
 
+/** 수집·적재 실행 한 줄 — `home_collect_runs` (파이프라인이 collect·apply-refined 뒤에 남긴다) */
+export interface CollectRunRow {
+  source: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  inserted: number | null;
+  updated: number | null;
+  unchanged: number | null;
+  errors: number | null;
+  note: string | null;
+}
+
 export interface AdminOverview {
   programs: { visible: number; refined: number; withGuide: number; closingSoon: number; byCategory: Record<string, number> };
-  staging: { bySourceStage: Record<string, Record<string, number>>; total: number };
-  sync: { source: string; last_success: string | null; last_error: string | null }[];
+  collect: CollectRunRow[];
   members: { total: number; withProfile: number; emailNotify: number };
   rules: { version: string; created_at: string } | null;
   recentChanges: { program_id: string; name: string | null; field: string; changed_at: string }[];
 }
 
+/**
+ * 운영자 홈 집계. 2026-12-20 점검에서 두 가지를 고쳤다:
+ *  · 공개 수가 라이브(47건)와 다른 49건이었다 — 목록과 같은 기준(마감 지난 글 제외 + `extra.superseded_by` 제외 +
+ *    정정공고 합치기)을 여기에도 적용한다. 상태만 세면 정정 원문 1건과 대체된 옛 공고 sh:314244 가 남는다.
+ *  · 수집 기록이 늘 비어 있었다 — 파이프라인이 쓰지 않는 옛 표(home_program_staging·home_sync_state) 대신
+ *    실제로 쓰는 `home_collect_runs` 를 읽는다.
+ */
 export async function getAdminOverview(): Promise<AdminOverview> {
   const d = db();
   const today = new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
   const weekLater = new Date(Date.now() + 9 * 3600e3 + 7 * 864e5).toISOString().slice(0, 10);
-  const [programs, staging, sync, members, profiles, notify, rules, changes] = await Promise.all([
-    d.from("home_programs").select("category,summary,guide,apply_end,deadline").in("status", VISIBLE_STATUS).limit(5000),
-    d.from("home_program_staging").select("source,stage").limit(20000),
-    d.from("home_sync_state").select("source,last_success,last_error"),
+  const [programs, collect, members, profiles, notify, rules, changes] = await Promise.all([
+    d
+      .from("home_programs")
+      .select("id,name,slug,region,district,complex_name,provider_name,category,summary,guide,apply_end,deadline,extra")
+      .in("status", VISIBLE_STATUS)
+      .limit(5000),
+    d
+      .from("home_collect_runs")
+      .select("source,started_at,finished_at,inserted,updated,unchanged,errors,note")
+      .order("started_at", { ascending: false })
+      .limit(8),
     d.from("home_members").select("id", { count: "exact", head: true }),
     d.from("home_user_profiles").select("member_id", { count: "exact", head: true }),
     d.from("home_members").select("id", { count: "exact", head: true }).eq("email_notify", true),
     d.from("home_refine_rules").select("version,created_at").eq("is_current", true).maybeSingle(),
     d.from("home_program_changes").select("program_id,field,changed_at,home_programs(name)").order("changed_at", { ascending: false }).limit(8),
   ]);
-  const rows = (programs.data ?? []) as { category: string | null; summary: string | null; guide: unknown; apply_end: string | null; deadline: string | null }[];
+  type AdminProgramRow = {
+    id: string;
+    name: string | null;
+    slug: string | null;
+    region: string | null;
+    district: string | null;
+    complex_name: string | null;
+    provider_name: string | null;
+    category: string | null;
+    summary: string | null;
+    guide: unknown;
+    apply_end: string | null;
+    deadline: string | null;
+    extra: unknown;
+  };
+  const allRows = (programs.data ?? []) as unknown as AdminProgramRow[];
+  // 목록과 같은 기준 — 마감 지난 글·대체된 옛 글 제외, 정정공고 한 장으로 합치기
+  const liveRows = allRows.filter((r) => !isPastEnd(r.apply_end, r.deadline) && !supersededBy(r.extra));
+  const collapsed = collapseAmendments(
+    liveRows.map((r) => ({
+      id: r.id,
+      fields: {
+        사업명: r.name ?? "",
+        시도: r.region ?? undefined,
+        시군구: districtLabel(r.district),
+        단지: r.complex_name ?? undefined,
+        공사: r.provider_name ?? undefined,
+      },
+    })),
+  );
+  const visibleIds = new Set(collapsed.map((c) => c.id));
+  const rows = liveRows.filter((r) => visibleIds.has(r.id));
   const byCategory: Record<string, number> = {};
   let closingSoon = 0;
   for (const r of rows) {
@@ -1293,15 +1350,16 @@ export async function getAdminOverview(): Promise<AdminOverview> {
     const end = deadlineEnd(r.apply_end, r.deadline);
     if (end && end >= today && end <= weekLater) closingSoon += 1;
   }
-  const bySourceStage: Record<string, Record<string, number>> = {};
-  for (const s of (staging.data ?? []) as { source: string; stage: string }[]) {
-    (bySourceStage[s.source] ??= {})[s.stage] = (bySourceStage[s.source][s.stage] ?? 0) + 1;
-  }
   type ChangeRow = { program_id: string; field: string; changed_at: string; home_programs: { name: string | null } | { name: string | null }[] | null };
   return {
-    programs: { visible: rows.length, refined: rows.filter((r) => r.summary).length, withGuide: rows.filter((r) => r.guide).length, closingSoon, byCategory },
-    staging: { bySourceStage, total: (staging.data ?? []).length },
-    sync: (sync.data ?? []) as AdminOverview["sync"],
+    programs: {
+      visible: rows.length,
+      refined: rows.filter((r) => r.summary).length,
+      withGuide: rows.filter((r) => r.guide).length,
+      closingSoon,
+      byCategory,
+    },
+    collect: (collect.data ?? []) as CollectRunRow[],
     members: { total: members.count ?? 0, withProfile: profiles.count ?? 0, emailNotify: notify.count ?? 0 },
     rules: (rules.data as AdminOverview["rules"]) ?? null,
     recentChanges: ((changes.data ?? []) as unknown as ChangeRow[]).map((c) => ({
