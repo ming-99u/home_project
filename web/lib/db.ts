@@ -1284,9 +1284,25 @@ export interface AdminOverview {
 }
 
 /**
- * 운영자 홈 집계. 2026-12-20 점검에서 두 가지를 고쳤다:
- *  · 공개 수가 라이브(47건)와 다른 49건이었다 — 목록과 같은 기준(마감 지난 글 제외 + `extra.superseded_by` 제외 +
- *    정정공고 합치기)을 여기에도 적용한다. 상태만 세면 정정 원문 1건과 대체된 옛 공고 sh:314244 가 남는다.
+ * 운영자 집계에 남길 공개 글 — 라이브 목록과 같은 기준으로 기업 전용(기업체 기숙사)·마감 지난 글·대체된 옛 글을 뺀다.
+ *
+ * 2026-12-20: getAdminOverview 가 기업 전용 필터(isEnterpriseOnlyTitle)를 빠뜨려 라이브 목록 47건과
+ * 운영자 홈 공개 수 48건이 어긋났다(gh:811 연천BIX 경기행복주택 기업체 기숙사). 목록 쿼리의
+ * dropEnterpriseOnly 와 같은 제목 기준을 여기서도 적용한다.
+ */
+export function adminLiveProgramRows<
+  T extends { name?: string | null; apply_end?: string | null; deadline?: string | null; extra?: unknown },
+>(rows: T[]): T[] {
+  return rows.filter(
+    (r) => !isEnterpriseOnlyTitle(r.name) && !isPastEnd(r.apply_end, r.deadline) && !supersededBy(r.extra),
+  );
+}
+
+/**
+ * 운영자 홈 집계. 2026-12-20 점검에서 고친 것:
+ *  · 공개 수가 라이브(47건)와 다른 49건이었다 — 목록과 같은 기준(기업 전용 제외 + 마감 지난 글 제외 +
+ *    `extra.superseded_by` 제외 + 정정공고 합치기)을 여기에도 적용한다. 상태만 세면 정정 원문 1건,
+ *    대체된 옛 공고 sh:314244, 기업체 기숙사 gh:811 이 남는다.
  *  · 수집 기록이 늘 비어 있었다 — 파이프라인이 쓰지 않는 옛 표(home_program_staging·home_sync_state) 대신
  *    실제로 쓰는 `home_collect_runs` 를 읽는다.
  */
@@ -1327,8 +1343,8 @@ export async function getAdminOverview(): Promise<AdminOverview> {
     extra: unknown;
   };
   const allRows = (programs.data ?? []) as unknown as AdminProgramRow[];
-  // 목록과 같은 기준 — 마감 지난 글·대체된 옛 글 제외, 정정공고 한 장으로 합치기
-  const liveRows = allRows.filter((r) => !isPastEnd(r.apply_end, r.deadline) && !supersededBy(r.extra));
+  // 목록과 같은 기준 — 기업 전용·마감 지난 글·대체된 옛 글 제외, 정정공고 한 장으로 합치기
+  const liveRows = adminLiveProgramRows(allRows);
   const collapsed = collapseAmendments(
     liveRows.map((r) => ({
       id: r.id,
