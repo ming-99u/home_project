@@ -162,8 +162,8 @@ assert.equal(R.stripTransitionExampleLead("", { category: PURCHASE }), null);
 const page = read("app/post/[slug]/page.tsx");
 assert.match(
   page,
-  /termsFromGuideRent\(guide\?\.rent, \{ category: program\.category \}\)/,
-  "해설 폴백에 유형을 넘겨 예시를 거른다",
+  /termsFromGuideRent\(guide\?\.rent, \{ category: program\.category(?:, context: rentContext)? \}\)/,
+  "해설 폴백에 유형(과 전환 예시 문맥)을 넘겨 예시를 거른다",
 );
 assert.match(
   page,

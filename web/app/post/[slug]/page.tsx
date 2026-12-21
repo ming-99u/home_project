@@ -51,6 +51,7 @@ import {
   conversionRate,
   dropTransitionExampleTerms,
   mergeTerms,
+  rentGuideContext,
   rentalLine,
   stripTransitionExampleLead,
   termsFromGuideRent,
@@ -208,6 +209,9 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
     // 확인일 = 마지막으로 다시 본 때 — 2차 가공 반영(refined_at)과 수집(collected_at) 중 늦은 쪽
     const latestCheckedAt = laterIso(program.refined_at, program.collected_at);
     const guide = parseGuide(program.guide);
+    // 전환 예시 문맥 — 해설의 전환 설명 글에 "추가 납부할 경우 월임대료 15,000원 감소" 같은 예시 문장이
+    // 있으면 그 금액을 월세로 쓰지 않는다 (2026-12-21 lh:…1150). 숫자 조합은 실제 조건과 겹칠 수 있다.
+    const rentContext = rentGuideContext(guide);
     // 요약 한 값만 정리해 화면(리드·카드)·메타설명·JSON-LD 가 같은 문장을 쓰게 한다 (2026-12-12).
     // 메타설명만 원본 summary 를 쓰면 <meta name="description">·og·twitter·JSON-LD 에
     // "□ LH에서는 마이홈센터… 상담을 실시하고 있습니다." 안내문이 그대로 남는다
@@ -227,8 +231,9 @@ const getPost = cache(async (rawSlug: string): Promise<{ data: PostData; source:
           rentMin: program.rent_min,
           rentMax: program.rent_max,
         },
-        termsFromGuideRent(guide?.rent, { category: program.category }),
+        termsFromGuideRent(guide?.rent, { category: program.category, context: rentContext }),
       ),
+      { context: rentContext },
     );
     // 공고문에서 읽은 확정 금액(DB 칸)이 있는가 — 있으면 본문 요약은 손대지 않는다
     const 금액확정 = !!(program.deposit_min || program.deposit_max || program.rent_min || program.rent_max);

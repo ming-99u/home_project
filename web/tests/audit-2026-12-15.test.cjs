@@ -46,7 +46,11 @@ assert.match(facts, /termsRange\(terms\?\.rentMin, terms\?\.rentMax\)/, "DB 칸�
 assert.ok(!/tidyAmountText\(rent\?\.deposit\)|tidyAmountText\(rent\?\.monthly\)/.test(facts), "해설(guide.rent) 금액을 그대로 찍지 않는다");
 
 const page = read("app/post/[slug]/page.tsx");
-assert.match(page, /termsFromGuideRent\(guide\?\.rent, \{ category: program\.category \}\)/, "유형을 넘겨 예시를 거른다");
+assert.match(
+  page,
+  /termsFromGuideRent\(guide\?\.rent, \{ category: program\.category(?:, context: rentContext)? \}\)/,
+  "유형(과 전환 예시 문맥)을 넘겨 예시를 거른다",
+);
 assert.match(page, /<RentalFacts[\s\S]{0,200}terms=\{post\.임대조건\}/, "합쳐 둔 임대조건을 카드에 넘긴다");
 assert.match(page, /const amountFallback = rentalLine\(post\.임대조건\)/, "'한눈에 보기' 금액도 같은 값으로 만든다");
 

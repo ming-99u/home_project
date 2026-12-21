@@ -15,7 +15,7 @@ import { districtLabel, normalizeSido, sidoAliases } from "./regions";
 import { DB_CATEGORY_VALUES, canonicalCategory, categoryDbValues } from "./constants";
 import { daysUntil, deadlineEnd, isPastEnd, kstDate } from "./deadline";
 import { keywordsFromText, rankRelated, sameRegion } from "./related";
-import { dropTransitionExampleTerms, rentalLine, stripTransitionExampleLead } from "./rental-terms";
+import { dropTransitionExampleTerms, rentGuideContext, rentalLine, stripTransitionExampleLead } from "./rental-terms";
 import { MAX_PROGRAM_PAGE_SIZE } from "./program-page";
 
 // 어떤 상태를 보여 주는지는 lib/program-status.ts 가 정한다. 마감 정리가 내린 글(status='expired')은
@@ -204,12 +204,17 @@ export function isEnterpriseOnlyTitle(name?: string | null): boolean {
 
 export function toProgramRecord(row: ProgramRow): ProgramRecord {
   // 2026-12-20 lh:…1154·1186 — 보증금 100·200만원 + 월 15,000원(전환 예시) 조합이면 월세를 비운다.
-  const terms = dropTransitionExampleTerms({
-    depositMin: row.deposit_min,
-    depositMax: row.deposit_max,
-    rentMin: row.rent_min,
-    rentMax: row.rent_max,
-  });
+  // 2026-12-21 lh:…1150 — 숫자 조합과 겹치는 월세(60만원+15,000원)는 해설 문맥의 전환 예시 문장으로 가른다.
+  const transitionContext = rentGuideContext(row.guide);
+  const terms = dropTransitionExampleTerms(
+    {
+      depositMin: row.deposit_min,
+      depositMax: row.deposit_max,
+      rentMin: row.rent_min,
+      rentMax: row.rent_max,
+    },
+    { context: transitionContext },
+  );
   return {
     id: row.id,
     // 접수 기간은 fields(화면 어댑터) 밖에 둔다 — 화면이 쓰는 한글 칸과 섞지 않고 API 가 이름 그대로 싣는다

@@ -234,30 +234,94 @@ const TRANSITION_EXAMPLE_RENTS = [8_750, 10_000, 15_000];
 const TRANSITION_EXAMPLE_RANK_DEPOSITS = [1_000_000, 2_000_000];
 const TRANSITION_EXAMPLE_RANK_RENTS = [15_000];
 
+// ── 첨부 문맥으로 거르는 전환 예시 월세 (2026-12-21 lh:…1150) ────────────────
+// 매입임대 공고문은 실제 월세 대신 전환 **예시**를 적는다.
+//   "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소"
+// lh:…1150 은 보증금 60만원 + 월 15,000원이었는데, 15,000원은 이 예시 문장에만 나오는 금액이고
+// 실제 월세는 "시중 시세 40% 수준(주택별 별도)"다. 보증금 60만원/월 1만원 같은 실제 임대조건과
+// 숫자 조합이 겹치므로, **그 금액이 예시 문장에만 등장하는지**를 글 문맥에서 확인한다.
+// 파이프라인(normalize.py `is_transition_example_rent_in_text`)과 같은 규칙이다.
+const CONTEXT_CHANGE_VERB = /(?:더\s*내면|추가\s*납부|낮출\s*경우|낮추면|올리면|올릴\s*경우|증액|감액|전환)/;
+const CONTEXT_CHANGE_DIR = /(?:감소|증가|줄어|늘어|줄고|늘고|낮아|높아)/;
+const CONTEXT_MONTHLY = /(?:월\s*임대료|월\s*세)/;
+const CONTEXT_DEPOSIT_OR_EXAMPLE = /(?:임대\s*)?보증금|예시|☞/;
+const CONTEXT_WON_TOKEN = /(?:\d[\d,]*\s*억\s*)?(?:\d[\d,]*\s*만\s*)?(?:\d[\d,]*\s*)?원/g;
+
+function isTransitionRentSentence(sentence: string): boolean {
+  return (
+    CONTEXT_CHANGE_VERB.test(sentence) &&
+    CONTEXT_CHANGE_DIR.test(sentence) &&
+    CONTEXT_MONTHLY.test(sentence) &&
+    CONTEXT_DEPOSIT_OR_EXAMPLE.test(sentence)
+  );
+}
+
+/**
+ * 월세 금액이 **전환 예시 문장에만** 등장하는가 — 첨부·해설 글 문맥 판정.
+ * 문장 중 하나라도 전환 예시가 아니면(실제 임대조건을 적은 문장이면) false.
+ */
+export function isTransitionExampleRentInText(amount: number | null | undefined, context?: string | null): boolean {
+  const value = Number(amount);
+  if (!Number.isFinite(value) || value <= 0 || !context) return false;
+  const sentences = String(context)
+    .split(/\n+/)
+    .flatMap((line) => line.split(/(?<=[.?!])\s+/))
+    .map((sentence) => sentence.trim())
+    .filter(Boolean);
+  let seen = false;
+  for (const sentence of sentences) {
+    const values: number[] = [];
+    for (const match of sentence.matchAll(CONTEXT_WON_TOKEN)) {
+      const parsed = wonValue(match[0]);
+      if (parsed !== null) values.push(parsed);
+    }
+    if (!values.includes(value)) continue;
+    seen = true;
+    if (!isTransitionRentSentence(sentence)) return false;
+  }
+  return seen;
+}
+
+/** 해설(guide)의 임대조건 글을 문맥 판정에 넘길 한 덩이로 — guide.rent 의 설명 문장들 */
+export function rentGuideContext(guide: unknown): string {
+  const rent = (guide as { rent?: { deposit?: string; monthly?: string; conversion?: string; note?: string } } | null)
+    ?.rent;
+  if (!rent) return "";
+  return [rent.conversion, rent.monthly, rent.deposit, rent.note]
+    .filter((value): value is string => typeof value === "string" && !!value.trim())
+    .join(" ");
+}
+
 export function isTransitionExampleRent(
   rent?: { deposit?: string; monthly?: string } | null,
-  options?: { allowMissingMonthly?: boolean },
+  options?: { allowMissingMonthly?: boolean; context?: string | null },
 ): boolean {
   if (!rent) return false;
   const [depositMin, depositMax] = wonRange(rent.deposit);
   const [rentMin, rentMax] = wonRange(rent.monthly);
+  let numeric = false;
   if (depositMin === TRANSITION_EXAMPLE_DEPOSIT && depositMax === TRANSITION_EXAMPLE_DEPOSIT) {
     // 월임대료 칸이 빈 경우 — 해설을 읽는 자리에서만 예시로 본다 (1157)
-    if (rentMin === null) return options?.allowMissingMonthly === true;
-    if (rentMin !== rentMax) return false;
-    return TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+    if (rentMin === null) numeric = options?.allowMissingMonthly === true;
+    else numeric = rentMin === rentMax && TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+  } else {
+    const rankDeposit =
+      depositMin !== null &&
+      depositMax !== null &&
+      TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
+      TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
+    numeric = rankDeposit && rentMin !== null && rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin);
   }
-  const rankDeposit =
-    depositMin !== null &&
-    depositMax !== null &&
-    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
-    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
-  if (!rankDeposit) return false;
-  return rentMin !== null && rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin);
+  if (numeric) return true;
+  // 첨부 문맥 — 그 월세 금액이 전환 예시 문장에만 나오면 예시다 (lh:…1150 보증금 60만원 + 월 15,000원)
+  return rentMin !== null && rentMin === rentMax && isTransitionExampleRentInText(rentMin, options?.context);
 }
 
 /** 숫자(DB 칸)로 들어온 임대조건이 상호전환 예시 조합인가 — 월세 칸을 비우는 판정 */
-export function isTransitionExampleTerms(terms?: RentalTerms | null): boolean {
+export function isTransitionExampleTerms(
+  terms?: RentalTerms | null,
+  options?: { context?: string | null },
+): boolean {
   if (!terms) return false;
   const depositMin = terms.depositMin ?? null;
   const depositMax = terms.depositMax ?? terms.depositMin ?? null;
@@ -265,21 +329,25 @@ export function isTransitionExampleTerms(terms?: RentalTerms | null): boolean {
   const rentMax = terms.rentMax ?? terms.rentMin ?? null;
   if (rentMin === null) return false;
   if (depositMin === TRANSITION_EXAMPLE_DEPOSIT && depositMax === TRANSITION_EXAMPLE_DEPOSIT) {
-    return rentMin === rentMax && TRANSITION_EXAMPLE_RENTS.includes(rentMin);
+    if (rentMin === rentMax && TRANSITION_EXAMPLE_RENTS.includes(rentMin)) return true;
+  } else {
+    const rankDeposit =
+      depositMin !== null &&
+      depositMax !== null &&
+      TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
+      TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
+    if (rankDeposit && rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin)) return true;
   }
-  const rankDeposit =
-    depositMin !== null &&
-    depositMax !== null &&
-    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMin) &&
-    TRANSITION_EXAMPLE_RANK_DEPOSITS.includes(depositMax);
-  if (!rankDeposit) return false;
-  return rentMin === rentMax && TRANSITION_EXAMPLE_RANK_RENTS.includes(rentMin);
+  return rentMin === rentMax && isTransitionExampleRentInText(rentMin, options?.context);
 }
 
 /** 임대조건이 전환 예시 조합이면 월세 칸을 비운다 (DB 교정 전에도 화면·JSON-LD·딥링크가 맞게) */
-export function dropTransitionExampleTerms(terms?: RentalTerms | null): RentalTerms {
+export function dropTransitionExampleTerms(
+  terms?: RentalTerms | null,
+  options?: { context?: string | null },
+): RentalTerms {
   if (!terms) return {};
-  if (!isTransitionExampleTerms(terms)) return terms;
+  if (!isTransitionExampleTerms(terms, options)) return terms;
   const out: RentalTerms = {};
   if (terms.depositMin !== null && terms.depositMin !== undefined) out.depositMin = terms.depositMin;
   if (terms.depositMax !== null && terms.depositMax !== undefined) out.depositMax = terms.depositMax;
@@ -304,12 +372,16 @@ function isPurchaseLeaseCategory(category?: string | null): boolean {
  */
 export function termsFromGuideRent(
   rent?: { deposit?: string; monthly?: string } | null,
-  options?: { category?: string | null },
+  options?: { category?: string | null; context?: string | null },
 ): RentalTerms {
   if (!rent) return {};
   // 해설(guide.rent)은 AI 가 공고문을 줄여 적은 글이라, 매입임대에서 보증금 300만원만 덩그러니 남으면
   // 그건 전환 예시를 옮겨 적은 것이다(1157 — 실제 임대조건은 "주택별로 계약 안내 시").
-  if (isPurchaseLeaseCategory(options?.category) && isTransitionExampleRent(rent, { allowMissingMonthly: true })) return {};
+  if (
+    isPurchaseLeaseCategory(options?.category) &&
+    isTransitionExampleRent(rent, { allowMissingMonthly: true, context: options?.context })
+  )
+    return {};
   const [depositMin, depositMax] = wonRange(rent.deposit);
   const [rentMin, rentMax] = wonRange(rent.monthly);
   const depositOk = (v: number | null) => (v !== null && v >= 100_000 && v <= 2_000_000_000 ? v : null);

@@ -227,6 +227,8 @@ class RuleDraftUnchangedTest(unittest.TestCase):
         links = [{"name": name, "url": f"https://x/{name}"} for name, _ in FILES]
         before = _program(attachment_text=old_rule_text(FILES), attachments=links)
         pipeline._refresh_money(before)
+        # 2026-12-21: GH 도 첨부 공고문의 자격 칸에서 대상 계층을 다시 잡는다 (gh:930 고령자 오태깅)
+        pipeline._refresh_target(before)
         expected = refine.refine_program(before)
         self.assertEqual({k: v for k, v in row["guide"].items() if k != "attachment_hash"}, expected["guide"])
         self.assertEqual(row["pitfalls"], expected["pitfalls"])

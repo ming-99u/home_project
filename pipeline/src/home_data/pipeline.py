@@ -495,8 +495,22 @@ def _refresh_schedule(program: NormalizedProgram) -> None:
     하루 뒤로 옮긴다(1210 은 그게 맞았다 — 공고문도 다음 날부터). 1215 는 공고문이
     `인터넷: 27.01.18(월) 16:00 ~ 27.01.22(금) 16:00` 으로 발표일 당일 16:00 부터 받는다고
     적었다 — 첨부를 읽은 뒤 그런 문장이 확인되면 시작일을 발표일로 되돌린다.
+
+    2026-12-21: GH 상세 표의 `현장접수기간` 은 일반 접수 기간을 그대로 적는다 — 공고문의 현장접수
+    사전예약 기간(gh:930 `‘26.12.16.~12.17.`)으로 바로잡는다.
     """
-    if program.source != "lh" or not program.attachment_text:
+    if not program.attachment_text:
+        return
+    if program.source == "gh":
+        from .sources import gh as gh_source
+
+        schedule = program.extra.get("schedule")
+        if isinstance(schedule, dict) and schedule:
+            fixed = gh_source.reconcile_schedule_with_notice(program.attachment_text, schedule)
+            if fixed != schedule:
+                program.extra["schedule"] = fixed
+        return
+    if program.source != "lh":
         return
     schedule = program.extra.get("schedule")
     # 상세 표의 일정 날짜가 공고문에 없으면 공고문의 같은 라벨 날짜로 맞춘다 (2026-12-20 lh:…1170)
@@ -524,10 +538,11 @@ def _refresh_target(program: NormalizedProgram) -> None:
     고령자, 일반, 무주택세대구성원"이 함께 붙었다. 공고문의 '입주자격·공급대상' 칸에서
     확인된 계층이 있으면 그것으로 바로잡는다 — 확인된 자리가 없으면 원래 값을 둔다.
     """
+    from .sources import gh as gh_source
     from .sources import lh as lh_source
     from .sources import sh as sh_source
 
-    module = {"lh": lh_source, "sh": sh_source}.get(program.source)
+    module = {"lh": lh_source, "sh": sh_source, "gh": gh_source}.get(program.source)
     if module is None or not program.attachment_text:
         return
     target = module.target_from_attachment(program.attachment_text, program.name)
@@ -546,7 +561,15 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.deposit_min, program.deposit_max = deposit
     if rent[0]:
         program.rent_min, program.rent_max = rent
-    elif _deposit_copied_as_rent(program):
+    if program.rent_min and normalize.is_transition_example_rent(
+        (program.deposit_min, program.deposit_max),
+        (program.rent_min, program.rent_max),
+        text=program.attachment_text,
+    ):
+        # 전환 예시 문장에만 나오는 월세는 구조화 칸에 남기지 않는다 (2026-12-21 lh:…1150)
+        program.rent_min = None
+        program.rent_max = None
+    if not program.rent_min and _deposit_copied_as_rent(program):
         # 공고문은 월세를 주택별·별도로 정한다고 적었는데 월세가 보증금과 같은 값이다 —
         # 상세 본문 문장에서 보증금을 월세로 옮겨 담은 값이라 지운다(2026-12-19 lh:…1216)
         program.rent_min = None
@@ -555,7 +578,9 @@ def _refresh_money(program: NormalizedProgram) -> None:
         program.amount = fill_amount((program.deposit_min, program.deposit_max), (program.rent_min, program.rent_max))
     # 어느 경로에서 왔든 전환 예시 금액은 `amount` 로 두지 않는다 — 카드 요약·본문 한 줄로 그대로 나간다
     if normalize.is_transition_example_amount(
-        program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)
+        program.amount,
+        allow_missing_monthly=normalize.is_purchase_lease(program.category),
+        context=program.attachment_text,
     ):
         program.amount = normalize.strip_transition_example_amount(
             program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)
@@ -563,11 +588,13 @@ def _refresh_money(program: NormalizedProgram) -> None:
     # 신청 방법 — 공고문(첨부)에 우편·이메일·현장 접수 안내가 있으면 그것을 먼저 쓴다 (2026-12-10, 2026-12-16)
     #   lh:…1213 은 "입주 신청은 우편접수만 가능합니다" 인데 화면·API 에 온라인 접수로 적혔다.
     #   sh:314905 는 이메일 접수만 받는데 SH 기본값이 그대로 나갔다.
-    if program.source in ("lh", "sh") and program.attachment_text:
+    #   2026-12-21: gh:930 — PC 전용 인터넷 접수·현장 사전예약 안내를 반영한다.
+    if program.source in ("lh", "sh", "gh") and program.attachment_text:
+        from .sources import gh as gh_source
         from .sources import lh as lh_source
         from .sources import sh as sh_source
 
-        module = {"lh": lh_source, "sh": sh_source}[program.source]
+        module = {"lh": lh_source, "sh": sh_source, "gh": gh_source}[program.source]
         evidence = module.apply_method(program.attachment_text, default="")
         if evidence:
             program.apply_method = evidence
@@ -913,8 +940,22 @@ def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], c
     if saved("rent_min"):
         example_deposit = (saved("deposit_min"), saved("deposit_max") or saved("deposit_min"))
         example_rent = (saved("rent_min"), saved("rent_max") or saved("rent_min"))
-        if normalize.is_transition_example_rent(example_deposit, example_rent):
-            if db.patch_program(str(row.get("id") or ""), {"rent_min": None, "rent_max": None}, content_hash=stored_hash):
+        # 2026-12-21 lh:…1150 — 보증금 60만원 + 월 15,000원. 숫자 조합으로는 실제 조건과 겹쳐
+        # 가를 수 없으니 첨부 본문에서 그 금액이 전환 예시 문장에만 나오는지도 본다.
+        saved_text = str(row.get("attachment_text") or "")
+        if normalize.is_transition_example_rent(example_deposit, example_rent, text=saved_text):
+            fields: dict[str, Any] = {"rent_min": None, "rent_max": None}
+            saved_amount = str(saved("amount") or "")
+            if "월" in saved_amount:
+                # 금액 한 줄에도 예시 월세가 붙어 있으면 보증금만 남긴다
+                from .sources.base import fill_amount
+
+                only_deposit = fill_amount(
+                    (example_deposit[0] or 0, example_deposit[1] or 0), (None, None)
+                )
+                if only_deposit and only_deposit != saved_amount:
+                    fields["amount"] = only_deposit
+            if db.patch_program(str(row.get("id") or ""), fields, content_hash=stored_hash):
                 counts["patched"] = counts.get("patched", 0) + 1
             return
 
@@ -951,6 +992,148 @@ def _reconcile_money(db: Supabase, row: dict[str, Any], state: dict[str, Any], c
             fields["amount"] = amount
     if db.patch_program(str(row.get("id") or ""), fields, content_hash=stored_hash):
         counts["patched"] = counts.get("patched", 0) + 1
+
+
+_TABLE_ROW_LOCATION = re.compile(r"\d+\s*(?:\||\s).*소재|\|")
+
+
+def tidy_guide_schedule(row: dict[str, Any], guide: dict[str, Any]) -> dict[str, Any]:
+    """AI 가 쓴 guide.schedule 을 첨부 공고문 기준으로 정리한다 (2026-12-21).
+
+    · 라벨 접두·자리표시 날짜(`9999.01.01`)가 남은 값을 걷어 낸다 — lh:…1105
+    · 접수 기간은 apply_start·apply_end 와 맞춘다
+    · GH 현장접수는 공고문의 사전예약 기간으로 맞춘다 — gh:930
+    """
+    if not isinstance(guide, dict):
+        return guide
+    schedule = guide.get("schedule")
+    if not isinstance(schedule, dict) or not schedule:
+        return guide
+    out: dict[str, str] = {}
+    for key, value in schedule.items():
+        cleaned = normalize.schedule_value(value)
+        if cleaned:
+            out[str(key)] = cleaned
+    start, end = row.get("apply_start"), row.get("apply_end")
+    if start and end:
+        span = f"{str(start).replace('-', '.')} ~ {str(end).replace('-', '.')}"
+        aligned = normalize.aligned_period(out.get("접수") or span, start, end)
+        if aligned:
+            out["접수"] = aligned
+    if str(row.get("source") or "") == "gh" and row.get("attachment_text"):
+        from .sources import gh as gh_source
+
+        out = gh_source.reconcile_schedule_with_notice(row.get("attachment_text"), out)
+    if out == schedule:
+        return guide
+    updated = dict(guide)
+    if out:
+        updated["schedule"] = out
+    else:
+        updated.pop("schedule", None)
+    return updated
+
+
+def tidy_guide_location(row: dict[str, Any], guide: dict[str, Any]) -> dict[str, Any]:
+    """guide.location 이 공고문 표 한 줄(`강동구 10 서울시 강동구 소재`)이면 공고문 기준으로 고친다.
+
+    2026-12-21 lh:…1105: 모집지역 표의 첫 줄이 위치 칸에 그대로 들어가 금천구·은평구가 빠지고
+    모집세대수(10)가 섞였다 — `units.parse_location` 이 모집지역 표를 `강동구·금천구·은평구` 로 읽는다.
+    """
+    if not isinstance(guide, dict):
+        return guide
+    text = str(row.get("attachment_text") or "")
+    if not text:
+        return guide
+    from . import units
+
+    parsed = units.parse_location(text)
+    if not parsed:
+        return guide
+    current = str(guide.get("location") or "").strip()
+    if current == parsed:
+        return guide
+    if not current or _TABLE_ROW_LOCATION.search(current):
+        updated = dict(guide)
+        updated["location"] = parsed
+        return updated
+    return guide
+
+
+def tidy_guide_from_attachment(row: dict[str, Any], guide: dict[str, Any]) -> dict[str, Any]:
+    """AI 해설의 기계 칸 일정·위치를 첨부 공고문과 어긋나지 않게 정리한다 — ai_refine.build_guide 가 쓴다."""
+    return tidy_guide_location(row, tidy_guide_schedule(row, guide))
+
+
+def attachment_fields(row: dict[str, Any]) -> dict[str, Any]:
+    """이미 저장된 행의 기계 칸(대상·신청방법·임대조건)을 첨부 공고문 기준으로 다시 잡는다 (2026-12-21).
+
+    원문이 바뀌어 AI 대기열로 다시 올라온 글은 수집 upsert 를 거치지 않아 저장된 target·apply_method·
+    rent 가 옛 추출값 그대로 남는다(`lh:…1105` 의 '청년, 한부모가족, 일반' · `gh:930` 의 '고령자').
+    `ai_refine.apply` 가 다시 가공된 글을 반영할 때 이 값을 함께 PATCH 한다.
+    """
+    source = str(row.get("source") or "")
+    text = str(row.get("attachment_text") or "")
+    if source not in ("lh", "sh", "gh") or not text:
+        return {}
+    from .sources import gh as gh_source
+    from .sources import lh as lh_source
+    from .sources import sh as sh_source
+
+    module = {"lh": lh_source, "sh": sh_source, "gh": gh_source}[source]
+    fields: dict[str, Any] = {}
+    target = module.target_from_attachment(text, str(row.get("name") or ""))
+    if target and target != str(row.get("target") or "").strip():
+        fields["target"] = target
+    method = module.apply_method(text, default="")
+    if method and method != str(row.get("apply_method") or "").strip():
+        fields["apply_method"] = method
+    deposit = (row.get("deposit_min"), row.get("deposit_max") or row.get("deposit_min"))
+    rent = (row.get("rent_min"), row.get("rent_max") or row.get("rent_min"))
+    if rent[0] and normalize.is_transition_example_rent(deposit, rent, text=text):
+        fields["rent_min"] = None
+        fields["rent_max"] = None
+        saved_amount = str(row.get("amount") or "")
+        if "월" in saved_amount:
+            from .sources.base import fill_amount
+
+            only_deposit = fill_amount((deposit[0] or 0, deposit[1] or 0), (None, None))
+            if only_deposit:
+                fields["amount"] = only_deposit
+    return fields
+
+
+def _reconcile_target(
+    db: Supabase, row: dict[str, Any], state: dict[str, Any], counts: dict[str, int]
+) -> None:
+    """upsert 가 'unchanged' 로 빠져도 첨부 공고문에서 확인한 지원대상은 맞춘다 (2026-12-21).
+
+    home_upsert_program 의 unchanged 경로는 target·amount 를 덮지 않는다. 첨부가 그대로인 글에서
+    규칙이 바뀐 뒤(`lh:…1105` 의 '청년, 한부모가족, 일반' 오태깅) 다음 수집이 와도 target 이 옛 값으로
+    남았다 — 출처 모듈이 첨부에서 확인한 값과 같을 때만 그 칸을 PATCH 한다.
+    """
+    if not state:
+        return
+    stored_hash = str(state.get("content_hash") or row.get("content_hash") or "")
+    if not stored_hash:
+        return
+    target = str(row.get("target") or "").strip()
+    saved = str(state.get("target") or "").strip()
+    if not target or target == saved:
+        return
+    source = str(row.get("source") or "")
+    text = str(row.get("attachment_text") or "")
+    if source not in ("lh", "sh", "gh") or not text:
+        return
+    from .sources import gh as gh_source
+    from .sources import lh as lh_source
+    from .sources import sh as sh_source
+
+    module = {"lh": lh_source, "sh": sh_source, "gh": gh_source}[source]
+    attached = module.target_from_attachment(text, str(row.get("name") or ""))
+    if attached and attached == target:
+        if db.patch_program(str(row.get("id") or ""), {"target": target}, content_hash=stored_hash):
+            counts["patched"] = counts.get("patched", 0) + 1
 
 
 def apply_rows(
@@ -1028,6 +1211,8 @@ def apply_rows(
             _reconcile_open_state(db, row, state or {}, counts)
             # 요약에만 금액이 있는 글은 구조화 칸(임대조건)도 맞춘다 — 화면이 '공고문 확인'으로 비지 않게(2026-12-12)
             _reconcile_money(db, row, state or {}, counts)
+            # 첨부 공고문에서 확인한 지원대상은 unchanged 경로에서도 맞춘다 (2026-12-21 lh:…1105)
+            _reconcile_target(db, row, state or {}, counts)
         refined = refined_payload(row)
         if keep_ai:
             # AI 가 쓴 해설·함정·서류를 규칙 초안으로 덮어쓰지 않는다 — 확인 시각(refined_at)만 찍는다.
