@@ -1791,6 +1791,7 @@ def is_transition_example_rent(
     rent: tuple[int | None, int | None],
     *,
     allow_missing_monthly: bool = False,
+    text: object = None,
 ) -> bool:
     """보증금·월임대료 **숫자**가 상호전환 예시인가 (화면 `isTransitionExampleRent` 와 같은 규칙).
 
@@ -1798,27 +1799,45 @@ def is_transition_example_rent(
     실제 임대조건이 300만원대인 공고가 흔하므로(60만원/60만원, 60만원/1만원, 100만~200만원/1만원,
     238만~1,700만원/20~22만원, 5,500만원, 영구임대 293만~410만원) **조합**으로만 판정한다.
 
+    2026-12-21 (`lh:…1150`): 보증금 60만원 + 월 15,000원 조합은 숫자로는 실제 조건(보증금 60만원/월 1만원)과
+    구별되지 않는다. `text`(첨부 공고문 본문)를 주면 그 월세 금액이 **전환 예시 문장에만**
+    ("임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소") 등장하는지로 한 번 더 가른다.
+
     allow_missing_monthly : 월임대료가 비어 있어도 보증금 300만원 하나면 예시로 본다 — 해설(guide.rent)처럼
         사람이 쓴 글을 읽는 자리에서만 켠다. 공고문 표에서 읽은 300만원은 실제 임대조건일 수 있다(전세형).
+    text : 첨부 공고문 본문 — 주면 문맥 판정(예시 문장에만 나온 금액)도 함께 본다.
     """
+    numeric = False
     if deposit == (TRANSITION_EXAMPLE_DEPOSIT, TRANSITION_EXAMPLE_DEPOSIT):
         if not rent[0]:
-            return allow_missing_monthly
-        if rent[0] != rent[1]:
-            return False
-        return rent[0] in TRANSITION_EXAMPLE_RENTS
+            numeric = allow_missing_monthly
+        elif rent[0] == rent[1] and rent[0] in TRANSITION_EXAMPLE_RENTS:
+            numeric = True
     # 매입임대 보증금 100·200만원 조합 + 월 15,000원 — 전환 예시 금액 (2026-12-20 lh:…1154·1186)
-    if deposit[0] in TRANSITION_EXAMPLE_RANK_DEPOSITS and deposit[1] in TRANSITION_EXAMPLE_RANK_DEPOSITS:
-        return bool(rent[0]) and rent[0] == rent[1] and rent[0] in TRANSITION_EXAMPLE_RANK_RENTS
+    elif deposit[0] in TRANSITION_EXAMPLE_RANK_DEPOSITS and deposit[1] in TRANSITION_EXAMPLE_RANK_DEPOSITS:
+        numeric = bool(rent[0]) and rent[0] == rent[1] and rent[0] in TRANSITION_EXAMPLE_RANK_RENTS
+    if numeric:
+        return True
+    if text and rent[0] and rent[0] == rent[1] and is_transition_example_rent_in_text(rent[0], text):
+        return True
     return False
 
 
 def drop_transition_example(
-    deposit: tuple[int | None, int | None], rent: tuple[int | None, int | None]
+    deposit: tuple[int | None, int | None],
+    rent: tuple[int | None, int | None],
+    *,
+    text: object = None,
 ) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
-    """전환 예시로 판정된 금액은 임대조건에서 뺀다 — DB 금액 칸·`amount`·요약으로 굳지 않게."""
+    """전환 예시로 판정된 금액은 임대조건에서 뺀다 — DB 금액 칸·`amount`·요약으로 굳지 않게.
+
+    숫자 조합이 예시(보증금 300만원 등)면 보증금·월세를 둘 다 비운다. `text` 문맥으로만 예시로
+    판정된 경우(`lh:…1150` 보증금 60만원 + 예시 월 15,000원)는 **월세만** 비운다 — 보증금은 실제 조건이다.
+    """
     if is_transition_example_rent(deposit, rent):
         return (None, None), (None, None)
+    if text and is_transition_example_rent(deposit, rent, text=text):
+        return deposit, (None, None)
     return deposit, rent
 
 
@@ -1842,11 +1861,14 @@ def _segment_money(segment: str, labels: tuple[str, ...]) -> tuple[int | None, i
     return None
 
 
-def is_transition_example_amount(text: object, *, allow_missing_monthly: bool = False) -> bool:
+def is_transition_example_amount(
+    text: object, *, allow_missing_monthly: bool = False, context: object = None
+) -> bool:
     """한 줄에 적힌 금액이 전환 예시인가 — "보증금 300만원", "보증금 300만원 · 월 1만원".
 
     `amount`(fill_amount 결과)·요약 한 줄처럼 **글자로** 남은 금액을 가른다(숫자 판정은
     is_transition_example_rent). 이름표가 붙은 덩이만 읽고, 보증금을 못 찾으면 False.
+    context(첨부 본문)를 주면 그 월세가 전환 예시 문장에만 나오는지도 본다 (2026-12-21).
     """
     deposit: tuple[int | None, int | None] | None = None
     rent: tuple[int | None, int | None] = (None, None)
@@ -1863,7 +1885,9 @@ def is_transition_example_amount(text: object, *, allow_missing_monthly: bool = 
             rent = found
     if deposit is None:
         return False
-    return is_transition_example_rent(deposit, rent, allow_missing_monthly=allow_missing_monthly)
+    return is_transition_example_rent(
+        deposit, rent, allow_missing_monthly=allow_missing_monthly, text=context
+    )
 
 
 def strip_transition_example_amount(text: object, *, allow_missing_monthly: bool = False) -> str:
@@ -1892,6 +1916,80 @@ def _is_example_money_segment(segment: str, *, allow_missing_monthly: bool = Fal
     if value is None:
         return False
     return value in (TRANSITION_EXAMPLE_DEPOSIT, *TRANSITION_EXAMPLE_RENTS)
+
+
+# ── 첨부 문맥으로 거르는 전환 예시 월세 (2026-12-21 lh:…1150) ────────────────
+# 매입임대 공고문은 실제 월세 대신 전환 **예시**를 적는다.
+#     "☞ (예시) 임대보증금을 300만원 추가 납부할 경우 월임대료 15,000원 감소"
+# lh:…1150 은 보증금 60만원 + 월 15,000원이었는데, 15,000원은 이 예시 문장에만 나오는 금액이고
+# 실제 월세는 "시중 시세 40% 수준(주택별 별도)"다. 보증금 60만원/월 1만원 같은 실제 임대조건도
+# 있어 숫자 조합만으로 넓히면 오탐이 나므로, **그 금액이 예시 문장에만 등장하는지**를 첨부 본문
+# 전체에서 확인한다. 화면(lib/rental-terms.ts `isTransitionExampleRentInText`)도 같은 규칙이다.
+_AMOUNT_WON_TOKEN = re.compile(r"(?:\d[\d,]*\s*억\s*)?(?:\d[\d,]*\s*만\s*)?(?:\d[\d,]*\s*)?원")
+_TRANSITION_CHANGE_VERB = re.compile(r"(?:더\s*내면|추가\s*납부|낮출\s*경우|낮추면|올리면|올릴\s*경우|증액|감액|전환)")
+_TRANSITION_CHANGE_DIR = re.compile(r"(?:감소|증가|줄어|늘어|줄고|늘고|낮아|높아)")
+_MONTHLY_WORD = re.compile(r"(?:월\s*임대료|월\s*세)")
+_DEPOSIT_OR_EXAMPLE = re.compile(r"(?:임대\s*)?보증금|예시|☞")
+
+
+def _text_sentences(text: object) -> list[str]:
+    """줄바꿈과 문장부호로 나눈 문장 조각 — 날짜의 마침표(`12. 22.`)는 문장 끝이 아니다."""
+    out: list[str] = []
+    for line in str(text or "").splitlines():
+        if not line.strip():
+            continue
+        start = 0
+        for end in sentence_ends(line):
+            piece = line[start:end].strip()
+            if piece:
+                out.append(piece)
+            start = end
+        tail = line[start:].strip()
+        if tail:
+            out.append(tail)
+    return out
+
+
+def _transition_rent_sentence(sentence: str) -> bool:
+    """"보증금을 더 내면 월임대료가 줄어든다" 꼴의 전환 예시 문장인가."""
+    text = str(sentence or "")
+    return bool(
+        _TRANSITION_CHANGE_VERB.search(text)
+        and _TRANSITION_CHANGE_DIR.search(text)
+        and _MONTHLY_WORD.search(text)
+        and _DEPOSIT_OR_EXAMPLE.search(text)
+    )
+
+
+def _won_tokens(text: str) -> list[int]:
+    values: list[int] = []
+    for match in _AMOUNT_WON_TOKEN.finditer(text):
+        value = won(match.group(0))
+        if value:
+            values.append(value)
+    return values
+
+
+def is_transition_example_rent_in_text(amount: object, text: object) -> bool:
+    """월세 금액이 **전환 예시 문장에만** 등장하는가 — 첨부 공고문 문맥 판정 (2026-12-21).
+
+    본문에서 그 금액이 나오는 문장을 모두 찾아, 하나라도 전환 예시 문장이 아니면(실제 임대조건을
+    적은 문장이면) False. 예시 문장에만 나오면 True. 금액이 아예 없으면 False.
+    """
+    try:
+        value = int(amount or 0)
+    except (TypeError, ValueError):
+        return False
+    if value <= 0 or not text:
+        return False
+    seen = False
+    for sentence in _text_sentences(text):
+        if value not in _won_tokens(sentence):
+            continue
+        seen = True
+        if not _transition_rent_sentence(sentence):
+            return False
+    return seen
 
 
 # ── 문장 하나가 상호전환 예시인 경우 (2026-12-15) ──────────────────
@@ -2058,6 +2156,7 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         *drop_transition_example(
             (deposit[0] or fallback_deposit[0], deposit[1] or fallback_deposit[1]),
             (rent[0] or fallback_rent[0], rent[1] or fallback_rent[1]),
+            text=text,
         ),
         text,
     )

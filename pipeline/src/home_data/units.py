@@ -132,8 +132,56 @@ def _spot_key(spot: float | str) -> str:
     return spot if isinstance(spot, str) else f"{spot:g}"
 
 
+# 모집지역이 여러 자치구에 걸친 표 — "모집지역 및 모집세대수" / "대상주택 소재지"
+#   1 모집지역 및 모집세대수 : 총 110세대
+#   구분 | 1인 가구(1형) | 대상주택 소재지
+#   강동구 | 10 | 서울시 강동구 소재
+#   금천구 | 10 | 서울시 금천구 소재
+#   은평구 | 90 | 서울시 은평구 소재
+# PDF 글자는 칸 구분자(`|`) 없이 "강동구 10 서울시 강동구 소재" 한 줄로 풀린다(2026-12-21 lh:…1105).
+_REGION_AREA = ("모집지역", "대상주택 소재지", "공급지역")
+_REGION_LINE_PIPE = re.compile(
+    r"^\s*([가-힣]{2,6}?(?:구|시|군))\s*\|\s*[\d,]+\s*\|\s*([^|\n]*)\s*$"
+)
+_REGION_LINE_TEXT = re.compile(
+    r"^\s*([가-힣]{2,6}?(?:구|시|군))\s+[\d,]+\s+(?:[가-힣]+\s+)*([가-힣]{2,6}?(?:구|시|군))\s*소재\s*$"
+)
+
+
+def _multi_region_location(text: str) -> str:
+    """여러 자치구에 걸친 모집지역 표 → "강동구·금천구·은평구".
+
+    2026-12-21 lh:…1105: 고령자 매입임대가 강동 10·금천 10·은평 90세대로 세 자치구에 걸쳤는데
+    `parse_location` 이 PDF 글자의 "강동구 10 서울시 강동구 소재" 한 줄을 첫 주소로 집어, 단지 위치가
+    강동구만 보였다. 모집지역·대상주택 소재지 표가 확인되면 구 이름만 모아 돌려준다.
+    """
+    body = text or ""
+    anchor = -1
+    for word in _REGION_AREA:
+        anchor = body.find(word)
+        if anchor >= 0:
+            break
+    if anchor < 0:
+        return ""
+    block = body[anchor : anchor + 800]
+    regions: list[str] = []
+    for line in block.splitlines():
+        pipe = _REGION_LINE_PIPE.match(line)
+        if pipe and "소재" in pipe.group(2):
+            regions.append(pipe.group(1))
+            continue
+        plain = _REGION_LINE_TEXT.match(line)
+        if plain and plain.group(1) == plain.group(2):
+            regions.append(plain.group(1))
+    regions = list(dict.fromkeys(regions))
+    return "·".join(regions) if regions else ""
+
+
 def parse_location(text: str) -> str:
     """공고문 첫머리의 건설위치·소재지 → 주소 한 줄."""
+    regions = _multi_region_location(text or "")
+    if regions:
+        return regions
     for match in _LOCATION.finditer(text or ""):
         value = re.sub(r"^[\s\-–—•·■◽□]+", "", match.group(1)).strip()
         value = _LOCATION_TAIL.sub("", value).strip()

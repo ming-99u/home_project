@@ -265,6 +265,8 @@ def build_guide(item: dict[str, Any], row: dict[str, Any], *, now: dt.datetime |
         guide["mistakes"] = refine.tidy_mistakes(guide.get("mistakes"))
     if "pitfalls" in guide:
         guide["pitfalls"] = refine.tidy_pitfalls(guide.get("pitfalls"))
+    # 일정·위치 기계 칸이 첨부 공고문과 어긋나지 않게 — 자리표시 날짜·GH 현장접수 사전예약 (2026-12-21)
+    guide = pipeline.tidy_guide_from_attachment(row, guide)
     return guide, quality.check(guide)
 
 
@@ -310,6 +312,9 @@ def apply(db: Any, payload: dict[str, Any], *, dry_run: bool = False, now: dt.da
                 report["stale" if result == "stale" else "missing"].append(program_id)
                 continue
             fields: dict[str, Any] = {}
+            # 첨부 공고문에서 확인한 대상·신청방법·임대조건을 함께 맞춘다 — 원문 변경으로만 다시
+            # 올라온 글은 수집 upsert 를 거치지 않아 옛 기계 값이 남는다 (2026-12-21 lh:…1105·gh:930)
+            fields.update(pipeline.attachment_fields(row))
             summary = normalize.strip_boilerplate_lead(str(item.get("summary") or "").strip())
             if summary:
                 fields["summary"] = summary[:300]

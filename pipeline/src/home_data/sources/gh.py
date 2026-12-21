@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import html as html_lib
 import re
 import urllib.parse
@@ -30,6 +31,7 @@ from .base import (
     fill_amount,
     is_attachment_name,
     is_result_notice,
+    target_labels,
 )
 
 BASE = "https://apply.gh.or.kr"
@@ -163,10 +165,10 @@ class GhSource:
             agency=self.agency,
             complex_name=detail.supply.get("단지", "") or _complex_name(entry.title),
             contact=detail.contact or "GH 대표전화 1588-0466",
-            target=_target_text(text),
+            target=_target_text(text, entry.title),
             amount=fill_amount(deposit, rent),
             summary=_summary(text, entry.title),
-            apply_method="GH청약센터 온라인 접수 또는 현장 접수",
+            apply_method=DEFAULT_APPLY_METHOD,
             apply_start=start,
             apply_end=end or deadline,
             deadline=deadline,
@@ -240,6 +242,76 @@ def _schedule(text: str) -> dict[str, str]:
     return out
 
 
+# 현장접수 사전예약 기간 — "▪ 현장접수 예약기간 : ‘26.12.16.(수) ~ 12.17.(목) 10:00~17:00"
+_ONSITE_RESERVATION = re.compile(r"현장(?:방문|청약)?\s*접수\s*예약\s*기간\s*[:：]?\s*([^\n]{6,60})")
+_DATE_PART = re.compile(r"(\d{2,4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})")
+_SHORT_DATE_PART = re.compile(r"(?<!\d)(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?!\d)")
+
+
+def _reservation_period(value: str) -> tuple[str, str] | None:
+    """'‘26.12.16.(수) ~ 12.17.(목) 10:00~17:00' → ('2026-12-16', '2026-12-17')."""
+    first = _DATE_PART.search(value or "")
+    if not first:
+        return None
+    year = int(first.group(1))
+    if year < 100:
+        year += 2000
+    try:
+        start = dt.date(year, int(first.group(2)), int(first.group(3)))
+    except ValueError:
+        return None
+    end = start
+    tail = value[first.end() :]
+    tilde = re.search(r"[~∼]", tail)
+    if tilde:
+        rest = tail[tilde.end() :]
+        full = _DATE_PART.search(rest)
+        short = _SHORT_DATE_PART.search(rest)
+        if full and (not short or full.start() <= short.start()):
+            end_year = int(full.group(1))
+            if end_year < 100:
+                end_year += 2000
+            try:
+                end = dt.date(end_year, int(full.group(2)), int(full.group(3)))
+            except ValueError:
+                end = start
+        elif short:
+            try:
+                end = dt.date(year, int(short.group(1)), int(short.group(2)))
+            except ValueError:
+                end = start
+    return start.isoformat(), end.isoformat()
+
+
+def onsite_reservation_period(text: object) -> tuple[str, str] | None:
+    """공고문에 적힌 현장접수 사전예약 기간 — GH 상세 표의 `현장접수기간` 은 일반 접수 기간을 적는다."""
+    match = _ONSITE_RESERVATION.search(normalize.clean(text))
+    if not match:
+        return None
+    return _reservation_period(match.group(1))
+
+
+def reconcile_schedule_with_notice(notice: object, schedule: dict[str, str]) -> dict[str, str]:
+    """공고문의 현장접수 예약기간에 맞춰 상세 표의 현장접수 일정을 바로잡는다 (2026-12-21 gh:930).
+
+    GH 상세 화면의 `현장접수기간 : 2026.12.21 10:00 ~ 2026.12.24 16:00` 은 실제 현장 접수가 아니라
+    일반 접수 기간을 그대로 적은 값이다. 공고문은 현장접수를 고령자·장애인 사전 예약자에 한하며
+    예약기간은 따로(`‘26.12.16.~12.17.`) 받는다고 적는다.
+    """
+    if not isinstance(schedule, dict) or not schedule:
+        return schedule
+    period = onsite_reservation_period(notice)
+    if not period:
+        return schedule
+    start, end = period
+    current = str(schedule.get("현장접수") or "")
+    if start in normalize.all_dates(current) or end in normalize.all_dates(current):
+        return schedule
+    fixed = dict(schedule)
+    fixed["현장접수"] = f"{start.replace('-', '.')} ~ {end.replace('-', '.')} (사전예약)"
+    return fixed
+
+
 def _contact(text: str) -> str:
     phone = re.search(r"전화번호\s*[:：]?\s*([0-9]{2,4}-[0-9]{3,4}-[0-9]{4})", text)
     if phone:
@@ -247,10 +319,48 @@ def _contact(text: str) -> str:
     return ""
 
 
-def _target_text(text: str) -> str:
-    labels = ("대학생", "청년", "신혼부부", "한부모가족", "고령자", "주거급여수급자", "무주택세대구성원", "일반공급")
-    found = [label for label in labels if label in text[:8000]]
-    return ", ".join(dict.fromkeys(found))
+# 공고 대상 계층 낱말 — 표기 순서대로
+GH_TARGET_LABELS = (
+    "대학생", "청년", "신혼부부", "한부모가족", "고령자", "장애인", "주거급여수급자",
+    "무주택세대구성원", "일반",
+)
+
+# 신청 방법 기본값 — 공고문에 PC 전용·현장 사전예약 안내가 없을 때만 쓴다
+DEFAULT_APPLY_METHOD = "GH청약센터 온라인 접수 또는 현장 접수"
+
+
+def _target_text(text: str, title: str = "") -> str:
+    """지원 대상 — 제목이 말한 유형 + 공고문 '입주자격·공급대상' 칸 근처에서만 (2026-12-21).
+
+    예전에는 본문 첫 8000자의 계층 낱말을 모두 붙여, gh:930(힐스테이트 구리역 장기전세 일반공급)에
+    현장접수 편의 대상인 '고령자'가 대상 계층으로 새어 들어갔다("고령자, 무주택세대구성원").
+    LH·SH 와 같은 `target_labels` 규칙으로 제목·자격 칸에서 확인된 계층만 남긴다.
+    """
+    return target_labels(text, labels=GH_TARGET_LABELS, title=title)
+
+
+def target_from_attachment(text: object, title: str = "") -> str:
+    """공고문(첨부)의 자격 칸에서 읽은 대상 — 상세 페이지의 편의 대상 안내로 붙은 값을 바로잡는다."""
+    return _target_text(str(text or ""), title)
+
+
+def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
+    """신청 방법 — GH 공고문의 접수 안내를 따른다 (2026-12-21 gh:930).
+
+    GH 공고문은 "GH주택청약센터를 통한 인터넷 청약 신청을 원칙으로 합니다 (※모바일청약 불가)"처럼
+    **PC 전용 인터넷 접수**임을 밝히고, 현장 접수는 만 65세 이상 고령자·장애인 등 **사전 예약자**에
+    한한다. 기본값("온라인 접수 또는 현장 접수")은 모바일·당일 현장 방문도 된다는 오해를 남긴다.
+    """
+    body = normalize.clean(text)
+    if not body:
+        return default
+    pc_only = "모바일" in body and "불가" in body and ("GH주택청약센터" in body or "인터넷 청약" in body or "인터넷청약" in body)
+    reserved = bool(re.search(r"예약자에\s*한(?:하여|해)|사전\s*(?:예약|예약자)|전화\s*예약", body)) and "현장" in body
+    if pc_only and reserved:
+        return "GH주택청약센터 PC 접수(현장은 사전예약)"
+    if pc_only:
+        return "GH주택청약센터 PC 접수"
+    return default
 
 
 def _complex_name(title: str) -> str:
