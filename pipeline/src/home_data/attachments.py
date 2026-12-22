@@ -8,6 +8,8 @@
   PDF   = pypdf 가 있으면 정확히 읽는다. 없으면 내장 추출기(압축 스트림 + 텍스트 연산자).
   HWP   = 옛 바이너리(OLE). hwp5 모듈의 olefile 레코드 파서가 본문과 **표 내용까지** 읽는다.
           OLE 구조가 깨졌으면 UTF-16 조각을 긁는 예비 경로로 떨어진다(부분 추출).
+  XLSX  = ZIP + SpreadsheetML(XML). 행마다 `값 | 값` 으로 펼친다(openpyxl 없이 zipfile+ElementTree).
+          LH 매입임대 `공급주택목록.xlsx` 처럼 보증금·월세가 엑셀에만 있는 표를 읽는다 (2026-12-22).
 
 추출에 실패해도 예외를 던지지 않고 warnings 에 이유를 남긴다 — 수집 전체가 멈추지 않게.
 이 모듈은 다른 프로젝트 모듈에 기대지 않는 순수 파서다 — gov_project·biz_project 가 같은 파일을
@@ -92,7 +94,10 @@ def extract_text(filename: str, data: bytes, *, max_chars: int = MAX_TEXT_CHARS)
     elif kind == "hwp":
         result = extract_hwp(data)
     elif kind == "ooxml":
-        return Extraction(warnings=[f"공고문이 아닌 문서 형식입니다(엑셀·워드·PPT): {filename}"])
+        if (filename or "").lower().endswith(".xlsx") or _ooxml_is_xlsx(data):
+            result = extract_xlsx(data)
+        else:
+            return Extraction(warnings=[f"공고문이 아닌 문서 형식입니다(엑셀·워드·PPT): {filename}"])
     else:
         return Extraction(warnings=[f"지원하지 않는 형식입니다: {filename or '(이름 없음)'}"])
     if len(result.text) > max_chars:
@@ -277,6 +282,83 @@ def _render_hwpx(element, blocks: list[str]) -> int:
     for child in element:
         tables += _render_hwpx(child, blocks)
     return tables
+
+
+# ── XLSX (SpreadsheetML) ────────────────────────────────────
+_XLSX_NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+
+
+def _ooxml_is_xlsx(data: bytes) -> bool:
+    """OOXML ZIP 안에 xl/ 시트가 있는가 — 이름이 .xlsx 가 아니어도 엑셀이면 읽는다."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            return any(name.startswith("xl/") for name in archive.namelist())
+    except zipfile.BadZipFile:
+        return False
+
+
+def extract_xlsx(data: bytes) -> Extraction:
+    """엑셀(xlsx) — sharedStrings 와 시트 XML 만 읽어 행마다 `값 | 값` 줄로 펼친다.
+
+    2026-12-22 lh:…1231(경남 4차 신혼·신생아 매입임대Ⅰ): 보증금·월세는 첨부
+    `공급주택목록(정정).xlsx` 에만 있었는데 ooxml 로 분류돼 통째로 버려졌다.
+    외부 라이브러리(openpyxl) 없이 zipfile+ElementTree 로 읽는다 — HWPX 파서와 같은 방식.
+    """
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile:
+        return Extraction(warnings=["XLSX 압축을 열지 못했습니다."])
+    names = archive.namelist()
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in names:
+        try:
+            root = ElementTree.fromstring(archive.read("xl/sharedStrings.xml"))
+            for item in root.findall(f"{_XLSX_NS}si"):
+                shared.append("".join(node.text or "" for node in item.iter(f"{_XLSX_NS}t")))
+        except ElementTree.ParseError:
+            pass
+    sheets = sorted(name for name in names if re.match(r"xl/worksheets/sheet\d+\.xml$", name))
+    if not sheets:
+        return Extraction(warnings=["XLSX 안에 시트 XML 이 없습니다."])
+
+    blocks: list[str] = []
+    failures = 0
+    for name in sheets:
+        try:
+            root = ElementTree.fromstring(archive.read(name))
+        except ElementTree.ParseError:
+            failures += 1
+            continue
+        for row in root.findall(f".//{_XLSX_NS}sheetData/{_XLSX_NS}row"):
+            cells: list[str] = []
+            for cell in row.findall(f"{_XLSX_NS}c"):
+                kind = cell.get("t")
+                value_node = cell.find(f"{_XLSX_NS}v")
+                if kind == "inlineStr":
+                    value = "".join(node.text or "" for node in cell.iter(f"{_XLSX_NS}t"))
+                elif value_node is not None and value_node.text is not None:
+                    value = value_node.text
+                    if kind == "s":
+                        try:
+                            value = shared[int(value)]
+                        except (ValueError, IndexError):
+                            continue
+                    elif kind == "b":
+                        value = "TRUE" if value == "1" else "FALSE"
+                else:
+                    continue
+                value = _clean_line(re.sub(r"\s+", " ", str(value)))
+                if value:
+                    cells.append(value)
+            if cells:
+                blocks.append(" | ".join(cells))
+    text = _join(blocks)
+    warnings: list[str] = []
+    if failures:
+        warnings.append(f"XLSX 시트 {failures}개를 읽지 못했습니다.")
+    if not text:
+        warnings.append("XLSX 에서 텍스트를 찾지 못했습니다.")
+    return Extraction(text=text, method="xlsx", warnings=warnings, tables=len(blocks))
 
 
 # ── HWPML (옛 한글 XML) ──────────────────────────────

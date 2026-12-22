@@ -547,6 +547,11 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
     # 2026-12-18: 만 없이 '현장 방문 접수'까지 잡았더니 MyMy 안내문 "…현장 방문 접수 또는 우편
     # 접수를 이용해 주세요"가 현장 접수로 읽혔다(lh:…1215) — '만'·'로만'이 붙은 문장만 신호로 쓴다.
     only_on_site = _ONSITE_ONLY.search(body)
+    # 2026-12-22 lh:…1233(충주 국민(매입)임대): 접수처 표(`단지명 | … | 접수처`)·`신청장소` 표에
+    # 적힌 단지·동·호를 먼저 쓴다 — 본문의 '행정복지센터'는 임신진단서 발급처였다.
+    site_places = _onsite_site_places(body) if (only_on_site or _ONSITE_SIGNAL.search(body)) else []
+    if site_places:
+        place = " · ".join(site_places)
     if only_on_site and not place:
         # 접수 장소 라벨이 없는 공고문 — 본문에 적힌 현장 접수처 이름을 찾는다 (1105: 주민등록지 행정복지센터)
         mention = _ONSITE_PUBLIC.search(body) or _ONSITE_MENTION.search(body)
@@ -554,9 +559,29 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
             place = normalize.clean(mention.group(0))
     if only_on_site:
         return f"현장 접수 — {place}" if place else "현장 접수"
-    if place and any(word in place for word in _ONSITE_PLACES):
+    if place and (site_places or any(word in place for word in _ONSITE_PLACES)):
         return f"현장 접수 — {place}"
     return default
+
+
+# 접수처 표·문단의 표시 — 이 근처에서 단지·동·호를 찾는다
+_ONSITE_SIGNAL = re.compile(r"현장\s*(?:접수|방문)|방문\s*접수")
+_ONSITE_SITE_MARK = re.compile(r"접수처|신청장소|현장\s*방문\s*신청\s*장소|접수\s*장소\s*[:：]")
+# `충주더푸른리버뷰 101동 215호` — 공고문 표에서 단지 이름 바로 뒤에 동·호가 붙는다
+_ONSITE_SITE_UNIT = re.compile(r"([가-힣][가-힣A-Za-z0-9]{1,19})\s*(\d{1,3}\s*동)\s*(\d{1,4}\s*호)")
+
+
+def _onsite_site_places(text: str) -> list[str]:
+    """접수처·신청장소 표에 적힌 현장 접수처(`단지 101동 215호`) — 없으면 빈 목록."""
+    out: list[str] = []
+    for mark in _ONSITE_SITE_MARK.finditer(text):
+        window = text[mark.end() : mark.end() + 800]
+        for match in _ONSITE_SITE_UNIT.finditer(window):
+            name = normalize.clean(match.group(1))
+            place = f"{name} {normalize.clean(match.group(2))} {normalize.clean(match.group(3))}"
+            if place not in out:
+                out.append(place)
+    return out
 
 
 def _email_place(text: str) -> str:

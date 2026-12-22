@@ -11,6 +11,30 @@ export const revalidate = false; // 배포 때 만든 안내문을 그대로 (�
 // 와서, 이 안내문을 복사한 에이전트가 빈 응답을 받았다(2026-12-14 점검, `?cat=%EA%B5%AD…` 는 200).
 const CAT_EXAMPLE = encodeURIComponent("국민임대");
 
+// 대표 질문 — 2026-12-22 새로 올라온 공고 가운데 많이 찾는 것. 지금 목록에 남아 있는 공고만 싣는다.
+const FEATURED_QUESTIONS: { q: string; a: string; slug: string }[] = [
+  {
+    q: "제52차 장기전세주택 접수 일정은? (순위별)",
+    a: "1순위 2027년 1월 14~15일, 2순위 1월 18일, 3·4순위 1월 19일에 SH 인터넷청약시스템(i-sh.co.kr/app)에서 순위별로 접수합니다. 전세금은 1억 5,600만원~13억 8,840만원이고 월세는 없습니다.",
+    slug: "sh-315155",
+  },
+  {
+    q: "제9차 장기전세주택2(미리내집) 신청 자격과 출산 혜택은?",
+    a: "공고일 현재 서울시에 거주하는 무주택세대구성원인 신혼부부(혼인 7년 이내)·예비신혼부부가 대상입니다. 접수는 2027년 1월 4~6일이고 전세금은 2억 5,506만원~13억 8,840만원, 출산 가구는 거주기간 연장(최대 20년)·보증금 할인 등의 혜택이 있습니다.",
+    slug: "sh-315160",
+  },
+  {
+    q: "충주 더푸른 리버뷰·호암부강 동호지정 접수는 언제 어디서 하나요?",
+    a: "2026년 12월 29일(더푸른 리버뷰 101동 215호)·12월 30일(호암부강 101동 217호) 10:00~15:00 현장 접수만 받습니다. 선착순 동호지정 후 당일 계약이며 보증금 215만원~687만원·월 3만원~8만원입니다.",
+    slug: "lh-2015122300021233",
+  },
+  {
+    q: "경남 4차 신혼·신생아 매입임대Ⅰ 87호는 어느 지역 주택인가요?",
+    a: "창원 25호, 진주 2호, 사천 5호, 김해 50호, 양산 5호로 9개 주택군 87호입니다. 접수는 2026년 12월 28~30일 LH청약플러스에서 받고 보증금 462만 5,000원~1,363만원·월 6만 7,910원~33만 4,390원입니다.",
+    slug: "lh-2015122300021231",
+  },
+];
+
 export async function GET() {
   const [programs, stats] = await Promise.all([
     listProgramsForLlms().catch(() => []),
@@ -21,6 +45,8 @@ export async function GET() {
     if (sido) acc[sido] = (acc[sido] ?? 0) + (Number(row.cnt) || 0);
     return acc;
   }, {});
+  const listedSlugs = new Set(programs.map((p) => p.slug));
+  const featured = FEATURED_QUESTIONS.filter((item) => listedSlugs.has(item.slug));
   const lines: string[] = [
     `# ${SITE_NAME}`,
     "",
@@ -41,6 +67,17 @@ export async function GET() {
     `- [공고문·서식 안내](${SITE_URL}/post/{슬러그}/download?i=0): 파일이 어느 공고의 무엇인지, 준비 서류와 함께 안내한 뒤 공사 원문으로 연결`,
     `- [청약 팁·경험](${SITE_URL}/community): 청약해 본 사람의 팁과 건의`,
     "",
+    ...(featured.length
+      ? [
+          "## 대표 질문",
+          "",
+          ...featured.flatMap((item) => [
+            `### ${item.q}`,
+            `${item.a} → ${SITE_URL}/post/${encodeURIComponent(item.slug)}`,
+            "",
+          ]),
+        ]
+      : []),
     "## 계산기 (주소에 조건을 실어 바로 계산할 수 있습니다)",
     "",
     `### 보증금 ↔ 월세 전환 계산기 — ${SITE_URL}/calculator/deposit`,
