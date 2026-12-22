@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import html as html_lib
 import json
 import re
@@ -28,6 +29,8 @@ from .base import (
     Attachment,
     Detail,
     ListEntry,
+    _label_all_confirmed,
+    _label_found,
     clean_lines,
     extract_attachments,
     fill_amount,
@@ -43,8 +46,13 @@ BRD_ID = "GS0401"
 DEFAULT_APPLY_METHOD = "SH 인터넷청약시스템 또는 현장 접수"
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _POSTAL = re.compile(r"우편\s*(?:으로\s*)?(?:접수|신청)")
+# `등기우편 접수만 인정`(서류 제출)은 신청 방법이 아니다 — '등기우편'은 뺀다
+_POSTAL_ONLY = re.compile(r"(?<!등기)우편\s*(?:으로\s*)?(?:접수|신청)\s*(?:만|밖에)|우편\s*으로\s*만\s*(?:접수|신청)")
 _ONSITE = re.compile(r"현장\s*(?:접수|방문)|방문\s*접수")
-_ONLINE = re.compile(r"인터넷\s*청약|온라인\s*청약|SH\s*인터넷|청약\s*시스템|모바일\s*앱")
+_ONLINE = re.compile(
+    r"인터넷\s*청약|온라인\s*청약|SH\s*인터넷|청약\s*시스템|모바일\s*앱"
+    r"|(?:인터넷|온라인|모바일)\s*(?:또는\s*(?:인터넷|온라인|모바일)\s*)?청약\s*신청"
+)
 
 
 def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
@@ -64,10 +72,13 @@ def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
         around = body[max(0, match.start() - 40) : match.start()]
         if "이메일" in around or "메일" in around:
             return f"이메일 접수 — {match.group(0)}"
-    if _POSTAL.search(body):
+    # 온라인 청약이 원칙인 공고는 `서류제출(우편접수)` 같은 서류 제출 문구를 신청 방법으로 보지 않는다
+    # (2026-12-22 sh:315160·315155 — 접수는 SH 인터넷청약시스템인데 '우편 접수'로 나갔다)
+    online = bool(_ONLINE.search(body))
+    if _POSTAL_ONLY.search(body) or (_POSTAL.search(body) and not online):
         return "우편 접수"
     # '현장 접수'만 있고 온라인 청약 안내가 없는 글 — 인터넷 접수를 권하면 사실과 다르다
-    if _ONSITE.search(body) and not _ONLINE.search(body):
+    if _ONSITE.search(body) and not online:
         return "현장 접수"
     return default
 
@@ -79,6 +90,7 @@ TARGET_LABELS = (
     "대학생",
     "청년",
     "신혼부부",
+    "예비신혼부부",
     "한부모가족",
     "고령자",
     "장애인",
@@ -228,7 +240,9 @@ class ShSource:
         text = detail.body_text + "\n" + _collect_text(detail)
         region, district = normalize.normalize_region(entry.region_raw, fallback="서울")
         start, end = _apply_period(text, reference=entry.posted_at)
-        deadline = entry.deadline or normalize.parse_deadline(text) or end
+        # 접수 기간에서 읽은 끝(end)이 있으면 그게 마감일이다 — 본문의 다른 '~까지' 문장
+        # (예: "당첨자 발표 14일 전인 2027.07.02.까지 수정 가능")을 마감일로 잡지 않게 (2026-12-22 sh:315155)
+        deadline = entry.deadline or end or normalize.parse_deadline(text)
         category = normalize.classify(entry.title, text, default=self.default_category)
         deposit, rent = normalize.rent_money(text)
         amount = fill_amount(deposit, rent)
@@ -300,8 +314,96 @@ def _downlist_files(html: str) -> list[Attachment]:
     return out
 
 
+# ── 순위별 접수 일정 (SH 장기전세) ─────────────────────────────────────
+#   2026-12-22 sh:315155(제52차 장기전세): 본문은 `○ [1순위] 2027. 1. 14.(목) 10:00 ~ 2027. 1. 15.(금) 17:00`
+#   꼴이고, 공고문은 표지에 `1순위 접수기간 ’27.01.14.(목) ~01.15.(금) / 2순위 접수기간 ’27.01.18.(월) /
+#   3·4순위 접수기간 ’27.01.19.(화)` 처럼 연도에 따옴표(’27)를 붙여 적는다. 기존 규칙은 4자리 연도만
+#   읽고 '접수' 라벨을 요구해 둘 다 놓쳤고, 마감일이 "당첨자 발표 14일 전" 수정 문장의 2027-07-02 로 잡혔다.
+_RANK_MARK = re.compile(
+    r"\[\s*\d(?:\s*[·,.\-]\s*\d)?\s*순위\s*\]"
+    r"|\d(?:\s*[·,.\-]\s*\d)?\s*순위\s*접수\s*기간"
+)
+_RANK_DATE = re.compile(r"(?:[’'‘]\s*)?(20\d{2}|\d{2})\s*[.]\s*(\d{1,2})\s*[.]\s*(\d{1,2})\.?")
+_RANK_RANGE = re.compile(
+    r"(?:[’'‘]\s*)?(20\d{2}|\d{2})\s*[.]\s*(\d{1,2})\s*[.]\s*(\d{1,2})\.?"
+    r"\s*(?:\([^)]{0,8}\))?\s*(?:\d{1,2}\s*:\s*\d{2})?\s*[~∼]\s*"
+    r"(?:[’'‘]\s*)?(?:(\d{2,4})\s*[.]\s*)?(\d{1,2})\s*[.]\s*(\d{1,2})"
+)
+
+
+def _rank_year(token: str) -> int | None:
+    year = int(token) if len(token) == 4 else 2000 + int(token)
+    return year if normalize.plausible_year(year) else None
+
+
+def _rank_segment_period(segment: str) -> tuple[dt.date, dt.date] | None:
+    """순위 하나의 접수 기간 조각(‘1순위’ 다음 ~ 다음 순위 앞) → (시작, 끝)."""
+    text = re.sub(r"\s+", " ", segment or "").strip()
+    first = _RANK_DATE.search(text)
+    if not first:
+        return None
+    ranged = _RANK_RANGE.search(text)
+    try:
+        if ranged and ranged.start() == first.start():
+            start_year = _rank_year(ranged.group(1))
+            if start_year is None:
+                return None
+            start = dt.date(start_year, int(ranged.group(2)), int(ranged.group(3)))
+            end_year = _rank_year(ranged.group(4)) if ranged.group(4) else start_year
+            if end_year is None:
+                return None
+            end = dt.date(end_year, int(ranged.group(5)), int(ranged.group(6)))
+            if not ranged.group(4) and end < start:
+                end = dt.date(end_year + 1, int(ranged.group(5)), int(ranged.group(6)))
+            return start, end
+        year = _rank_year(first.group(1))
+        if year is None:
+            return None
+        day = dt.date(year, int(first.group(2)), int(first.group(3)))
+        return day, day
+    except ValueError:
+        return None
+
+
+def _rank_apply_period(text: str) -> tuple[str | None, str | None]:
+    """`1순위/2순위/3·4순위` 접수 패턴에서 가장 이른 시작·가장 늦은 끝을 뽑는다.
+
+    한 묶음(마커 간격 500자 안)의 순위 날짜가 시간 순으로 늘어서고 한 달 안에 모여 있을 때만 쓴다 —
+    세로로 풀린 표에서 날짜가 다른 칸에 붙어 순서가 어긋난 묶음은 버린다.
+    """
+    body = str(text or "")
+    marks = list(_RANK_MARK.finditer(body))
+    if len(marks) < 2:
+        return None, None
+    groups: list[list[re.Match[str]]] = []
+    for mark in marks:
+        if groups and mark.start() - groups[-1][-1].start() < 500:
+            groups[-1].append(mark)
+        else:
+            groups.append([mark])
+    for group in groups:
+        if len(group) < 2:
+            continue
+        periods: list[tuple[dt.date, dt.date]] = []
+        for index, mark in enumerate(group):
+            end_pos = group[index + 1].start() if index + 1 < len(group) else min(len(body), mark.end() + 120)
+            found = _rank_segment_period(body[mark.end() : end_pos])
+            if found is None:
+                break
+            periods.append(found)
+        else:
+            starts = [period[0] for period in periods]
+            ends = [period[1] for period in periods]
+            if any(starts[i] > starts[i + 1] for i in range(len(starts) - 1)):
+                continue
+            if (max(ends) - min(starts)).days > 21:
+                continue
+            return min(starts).isoformat(), max(ends).isoformat()
+    return None, None
+
+
 def _apply_period(text: str, *, reference: str | None = None) -> tuple[str | None, str | None]:
-    """SH 공고의 접수 기간 — 본문 → 모집일정 표 → 모집일정 블록 순으로 찾는다.
+    """SH 공고의 접수 기간 — 본문 → 순위별 접수 일정 → 모집일정 표 → 모집일정 블록 순으로 찾는다.
 
     2026-12-15 sh:314674: 공고문이 일정을 `26.12.14 26.12.14~26.12.15 26.12.16 ~ 개별안내`
     처럼 두 자리 연도로, 머리글과 다른 줄에 적어 접수 기간이 비었다(카드 '기간 확인',
@@ -309,6 +411,9 @@ def _apply_period(text: str, *, reference: str | None = None) -> tuple[str | Non
     모집일정 블록까지 읽는다.
     """
     start, end = normalize.parse_period(text)
+    if end:
+        return start, end
+    start, end = _rank_apply_period(text)
     if end:
         return start, end
     return normalize.recruit_period_from_table(text, reference=reference or None)
@@ -369,13 +474,54 @@ def _contact(text: str) -> str:
     return ""
 
 
+# 신청자격 문단을 끊는 다음 항목 표시 — `※ 상계장암지구는 …`, `○ 민법상 미성년자 …`
+_SH_SCOPE_BREAK = re.compile(r"\n\s*(?:※|○|■|□|▪|▶|➜)")
+
+
+def _eligibility_scope(text: str, *, window: int = 400) -> str:
+    """SH 공고문의 신청자격 문단 — `신청자격`·`입주자격` 뒤 `입주자 모집 공고일 …` 문장의 창.
+
+    2026-12-22:
+      · sh:315160(미리내집) — 자격 문단의 `(예비)신혼부부`가 첫 머리글 창 밖(목차·머리말
+        '입주대상자 확정을 목적으로…')에 있어 '무주택세대구성원'만 붙었다.
+      · sh:315155(제52차 장기전세) — 우선공급 가점표의 '우선공급계층'을 '공급계층' 머리글로
+        읽어 가점 항목인 수급자·차상위가 지원대상에 붙었다.
+
+    창은 다음 항목 표시(※·○·■ …)가 시작되는 곳에서 멈춘다 — 미성년자 예외 안내
+    (`③ … 한부모가족`) 같은 뒤 문단까지 대상 계층으로 삼지 않게.
+    """
+    parts: list[str] = []
+    for match in re.finditer(r"(?:신청\s*자격|입주\s*자격)", text):
+        head = text[match.start() : match.start() + 120]
+        if not re.search(r"입주자\s*모집\s*공고일", head):
+            continue
+        segment = text[match.start() : match.start() + window]
+        stop = _SH_SCOPE_BREAK.search(segment, 20)
+        if stop:
+            segment = segment[: stop.start()]
+        parts.append(segment)
+    return " ".join(parts)
+
+
 def _target_text(text: str, title: str = "") -> str:
     """지원 대상 — 제목이 말한 유형 + 공고문 '입주대상자·신청자격' 칸 근처에서만 (2026-12-15).
 
     예전에는 본문 첫 6000자에 있는 계층 낱말을 모두 붙였다. SH 상세 페이지는 본문 앞이
     **사이트 전체 메뉴**라, `sh:314674`(청년 특화형 매입임대)에 메뉴의 "장애인 생산품"이,
     `sh:314144` 에 "무주택세대·1~2인가구·장애인·수급자"가 함께 붙었다.
+
+    2026-12-22: 자격 문단(`신청자격 … 입주자 모집 공고일 …`)을 먼저 찾으면 그 창에서만 계층을
+    읽는다 — 문단 밖 가점표·우선공급 표의 계층은 대상이 아니다. 자격 문단을 못 찾은 글은
+    기존 `target_labels` 규칙 그대로 본다.
     """
+    body = str(text or "")
+    scope = _eligibility_scope(body)
+    if scope:
+        named = {label for label in TARGET_LABELS if label in str(title or "")}
+        found = {label for label in TARGET_LABELS if _label_found(label, scope)}
+        if _label_all_confirmed(TARGET_LABELS, body):
+            found.add("무주택세대구성원")
+        return ", ".join(label for label in TARGET_LABELS if label in named or label in found)
     return target_labels(text, labels=TARGET_LABELS, title=title)
 
 

@@ -41,10 +41,19 @@ const AMEND_TEST = /\[\s*(?:정정|재공고|변경)\s*(?:공고)?\s*\]|\(\s*(?:
  */
 const ROUND_SUFFIX = /\s*[\(\[]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}\s*(?:공고|모집)\s*[\)\]]\s*$/;
 
-/** 이름에서 정정·재공고 표시와 끝의 게시일 병기를 뗀 기본 이름 */
+/**
+ * 정정판 제목에만 덧붙는 자격 수식어 — 파이프라인 normalize.AMENDMENT_MODIFIER 와 같은 규칙.
+ * 2026-12-22 충주: 원 공고 `… 국민(매입)임대주택 입주자 모집 공고('26.12.18)` 와 정정판
+ * `[정정공고]… 국민(매입)임대주택 자격완화 입주자 모집 공고('26.12.18)` 이 '자격완화' 한 낱말
+ * 차이로 다른 묶음이 되어 목록에 두 장으로 남았다.
+ */
+const AMENDMENT_MODIFIER = /(?:입주\s*)?자격\s*완화/g;
+
+/** 이름에서 정정·재공고 표시, 자격완화 수식어, 끝의 게시일 병기를 뗀 기본 이름 */
 export function baseName(name: string): string {
   return (name || "")
     .replace(AMEND_MARK, " ")
+    .replace(AMENDMENT_MODIFIER, " ")
     .replace(ROUND_SUFFIX, "")
     .replace(/\s{2,}/g, " ")
     .trim();

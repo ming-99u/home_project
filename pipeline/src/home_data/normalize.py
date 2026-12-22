@@ -71,6 +71,11 @@ CATEGORY_TITLE_PATTERNS: dict[str, re.Pattern[str]] = {
 # 제목 표시를 떼고 같은 공고인지 비교하고(amendment_key), 표시가 두 번 붙은 제목은 한 번으로 줄인다
 # (2026-12-05: `(정정공고)(정정공고)대전광역시 유성구…` — 같은 표시가 두 번 붙어 화면·llms.txt에 나왔다).
 AMENDMENT_MARK = re.compile(r"[\[\(]\s*(?:정정|재공고|변경)\s*(?:공고)?\s*[\]\)]|(?:정정|변경)\s*공고|재공고")
+# 정정판 제목에만 덧붙는 자격 수식어 — 원 공고와 같은 공고로 묶는 기준에서 뺀다.
+#   2026-12-22 충주: 원 공고 `충주시지역 국민(매입)임대주택 입주자 모집 공고('26.12.18)` 와
+#   정정판 `[정정공고]충주시지역 국민(매입)임대주택 자격완화 입주자 모집 공고('26.12.18)` 이
+#   '자격완화' 한 낱말 차이로 다른 묶음이 되어 정정 승계(lh:…1229→1233)가 돌지 않았다.
+AMENDMENT_MODIFIER = re.compile(r"(?:입주\s*)?자격\s*완화")
 
 
 def is_amendment(name: object) -> bool:
@@ -86,8 +91,10 @@ ROUND_SUFFIX = re.compile(r"\s*[\(\[]\s*\d{1,2}\s*[.\-/]\s*\d{1,2}\s*(?:공고|�
 
 
 def amendment_base_name(name: object) -> str:
-    """제목에서 정정·재공고 표시와 끝의 게시일 병기를 뗀 기본 이름 — 같은 공고를 묶는 기준."""
-    return clean(ROUND_SUFFIX.sub("", clean(AMENDMENT_MARK.sub(" ", clean(name)))))
+    """제목에서 정정·재공고 표시, 자격완화 수식어, 끝의 게시일 병기를 뗀 기본 이름 — 같은 공고를 묶는 기준."""
+    text = AMENDMENT_MARK.sub(" ", clean(name))
+    text = AMENDMENT_MODIFIER.sub(" ", text)
+    return clean(ROUND_SUFFIX.sub("", text))
 
 
 def normalized_title(name: object) -> str:
@@ -695,10 +702,14 @@ def parse_period(text: object) -> tuple[str | None, str | None]:
 
 def parse_deadline(text: object) -> str | None:
     body = clean(text)
-    match = _DEADLINE.search(body)
-    if not match:
-        return None
-    return ymd(match.group(1) or match.group(2) or "")
+    for match in _DEADLINE.finditer(body):
+        around = body[max(0, match.start() - 40) : match.end() + 24]
+        # "당첨자 발표 14일 전인 2027.07.02. 00:00까지 수정 가능" — 인적사항 수정 기한은 접수 마감이 아니다
+        # (2026-12-22 sh:315155: 이 문장이 접수 마감으로 잡혀 D-192·7월 2일까지로 보였다)
+        if re.search(r"수정\s*가능|변경\s*가능|수정\s*기한|14\s*일\s*전", around):
+            continue
+        return ymd(match.group(1) or match.group(2) or "")
+    return None
 
 
 # 공고문 표에서 신청 접수를 가리키는 칸 — `청약신청 | 12.14(월) 10:00 ~ …`, `신청접수 (PC,모바일)`
@@ -1425,7 +1436,7 @@ def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[in
         r"((?:[\d,]+\s*억\s*)?(?:[\d,]+\s*만\s*)?(?:[\d,]+\s*)?원?)"
         r"(?:\s*[~∼\-–]\s*((?:[\d,]+\s*억\s*)?(?:[\d,]+\s*만\s*)?(?:[\d,]+\s*)?원?))?",
         100_000,
-        900_000_000,
+        DEPOSIT_MAX,
     )
     rent = find(
         r"(?:매월|월\s*임대료|월세|월)\s*(?:은|는|이|가)?\s*([\d,]+\s*만?\s*원)(?:\s*[~∼\-–]\s*([\d,]+\s*만?\s*원))?",
@@ -1617,15 +1628,22 @@ def deposit_unit(text: str, pos: int, *, window: int = 3000) -> int | None:
     return 1 if last_won > last_cheon else 1000
 
 
+# 보증금 상한 — 장기전세는 13억~14억대 전세금이 나온다(sh:315160 은 13억 8,840만원 = 1,388,400천원).
+#   9억 상한이면 이 행이 통째로 버려져 최대 보증금이 잘렸다(2026-12-22).
+DEPOSIT_MAX = 2_000_000_000
+# 천원 표기의 상한 — 20억원 = 2,000,000천원
+DEPOSIT_MAX_CHEON = DEPOSIT_MAX // 1_000
+
+
 def _deposit_value(value: int, unit: int | None) -> int | None:
     """보증금 칸 숫자 → 원. 머리글 단위를 먼저 따르고, 맞지 않으면 크기로 판단한다(예전 규칙 그대로)."""
-    if unit == 1 and 100_000 <= value <= 900_000_000:
+    if unit == 1 and 100_000 <= value <= DEPOSIT_MAX:
         return value
-    if unit == 1000 and 5_000 <= value <= 400_000:
+    if unit == 1000 and 5_000 <= value <= DEPOSIT_MAX_CHEON:
         return value * 1_000
-    if 5_000 <= value <= 400_000:
+    if 5_000 <= value <= DEPOSIT_MAX_CHEON:
         return value * 1_000
-    if 5_000_000 <= value <= 900_000_000:
+    if 5_000_000 <= value <= DEPOSIT_MAX:
         return value
     return None
 
@@ -1644,6 +1662,66 @@ def _numbers(text: str) -> list[int]:
     return [value for _, value in _number_spans(text)]
 
 
+# ── `전세금액(천원)` 표 — 월임대료 칸이 없이 전세금·계약금·잔금만 있는 표 (SH 장기전세) ──
+#   2026-12-22 sh:315160(제9차 미리내집)·sh:315155(제52차 장기전세):
+#   표 머리글은 `전세금액(천원) | 계약금(10%) | 잔금(90%) | 면적…` 이다. money_table 이 네 번째 숫자
+#   (다음 행의 전세금)를 월임대료로 읽어 rent 255,840·37,362·563,940 을 만들었고, 13억 8,840만원은
+#   9억 상한에 걸려 잘렸다. 전세금 표는 월세표로 읽지 않고 jeonse_table 이 따로 읽는다.
+_JEONSE_HEADER = re.compile(r"전세\s*금액|전세\s*금")
+_PRICE_COLUMN = re.compile(r"월\s*임대료|임대료|월\s*세")
+_TABLE_HEADER_KW = re.compile(r"전세\s*금액|전세\s*금|임대\s*보증금|월\s*임대료|월\s*세|보증금|임대료")
+
+
+def _is_jeonse_table(text: str, pos: int, *, window: int = 6000) -> bool:
+    """pos 앞쪽에서 가장 가까운 표 머리글이 `전세금액`(월임대료 칸 없음) 표인가."""
+    head = text[max(0, pos - window) : pos]
+    last = None
+    for match in _TABLE_HEADER_KW.finditer(head):
+        last = match
+    if last is None or not _JEONSE_HEADER.fullmatch(last.group(0)):
+        return False
+    # 머리글 뒤에 월임대료·임대료 칸이 있으면 월세표다 — 가드하지 않는다
+    return not _PRICE_COLUMN.search(head[last.end() :])
+
+
+def jeonse_table(text: str) -> tuple[int | None, int | None]:
+    """`전세금액(천원)` 표의 보증금(전세금) 범위 — 계약금+잔금=전세금인 행만 읽는다(월세 없음).
+
+    한 줄에 두 주택형이 붙는 행(`… 84 일반 6 1,388,400 138,840 1,249,560 …`)도 있어
+    숫자를 하나씩 넘기며 합이 맞는 세 칸을 찾는다. 단위는 머리글의 `(천원)`/`(원)`을 따른다.
+    """
+    lines = str(text or "").splitlines()
+    deposits: list[int] = []
+    unit = 1_000
+    active_until = -1
+    for index, line in enumerate(lines):
+        if _JEONSE_HEADER.search(line) and not _PRICE_COLUMN.search(line):
+            window = "\n".join(lines[index : index + 15])
+            unit = 1 if re.search(r"[\(\[（]\s*원\s*[\)\]）]", window) else 1_000
+            active_until = index + 120
+            continue
+        if index > active_until:
+            continue
+        values = [(match.start(), int(match.group(0).replace(",", ""))) for match in _NUM.finditer(line)]
+        if len(values) < 3:
+            continue
+        position = 0
+        while position < len(values) - 2:
+            total, contract, balance = values[position][1], values[position + 1][1], values[position + 2][1]
+            tolerance = max(3, total * 0.02)
+            if (
+                5_000 <= total <= DEPOSIT_MAX_CHEON
+                and 0 < contract < total
+                and 0 < balance < total
+                and abs((contract + balance) - total) <= tolerance
+            ):
+                deposits.append(total * unit)
+                position += 3
+            else:
+                position += 1
+    return money_range(deposits)
+
+
 def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
     """임대조건 표의 (보증금 천원, 계약금, 잔금, 월임대료 원) 네 칸을 찾아 범위를 만든다.
 
@@ -1656,6 +1734,9 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
     for i in range(len(values) - 3):
         pos, n1 = values[i]
         n2, n3, n4 = values[i + 1][1], values[i + 2][1], values[i + 3][1]
+        # `전세금액(천원)` 표는 월세표가 아니다 — 넷째 숫자가 다음 행의 전세금일 뿐이다
+        if _is_jeonse_table(text, pos):
+            continue
         # 네 칸은 한 행 안에 있어야 한다 — 행이 줄바꿈으로 나뉘는 공고(표를 좁게 인쇄)도 있어
         # 줄바꿈만으로 끊지 않고, 사이에 다음 행의 주택형(74형)이 나오면 다른 행으로 본다
         # (2026-12-11 하남 장기전세: 74형 328,776 과 84형 372,448 을 이어 붙여 보증금·월세를 만들었다)
@@ -1715,7 +1796,7 @@ def deposit_only_table(text: str) -> tuple[int | None, int | None]:
             if abs((raw_contract + raw_balance) - raw_total) > max(3, raw_total * 0.02):
                 continue
             total = _deposit_value(raw_total, unit)
-            if total is None or not (100_000 <= total <= 900_000_000):
+            if total is None or not (100_000 <= total <= DEPOSIT_MAX):
                 continue
             deposits.append(total)
     return money_range(deposits)
@@ -2130,7 +2211,7 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
         # "100만원 단위로"·"300만원 추가 납부할 경우"·"(예시) … 300만원 낮출 경우" 처럼 금액이 아닌 문장은 건너뛴다
         if not _amount_is_example(body[match.end(): match.end() + 12], body[max(0, match.start() - 40): match.start()])
         for value in [won(match.group(1))]
-        if value is not None and 100_000 <= value <= 900_000_000
+        if value is not None and 100_000 <= value <= DEPOSIT_MAX
     ]
     rent_values = [
         value
@@ -2146,6 +2227,9 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
     if not (deposit[0] or fallback_deposit[0]):
         # 월임대료 칸이 없는 표(임대보증금만 있는 장기전세) — 보증금만이라도 읽는다
         fallback_deposit = deposit_only_table(text)
+        if not fallback_deposit[0]:
+            # SH 장기전세의 `전세금액(천원)` 표 — 계약금+잔금=전세금인 행에서 보증금 범위를 읽는다
+            fallback_deposit = jeonse_table(text)
     fallback_rent = money_range(rent_values)
     if not rent[0] and not fallback_rent[0]:
         # 마지막 그물 — '보증금 · 임대료' 머리글 아래 한 줄에 금액이 나란히 있는 표 (2026-12-15 sh:314674)
@@ -2210,14 +2294,14 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
                 pairs = [
                     (amounts[start], amounts[start + 1])
                     for start in range(0, len(amounts) - 3, 4)
-                    if 1_000_000 <= amounts[start] <= 900_000_000 and 10_000 <= amounts[start + 1] <= 3_000_000
+                    if 1_000_000 <= amounts[start] <= DEPOSIT_MAX and 10_000 <= amounts[start + 1] <= 3_000_000
                 ]
             else:
                 # 한 줄에 두 호실이 나란히 적힌 표도 있다 — `202 33.89 3,000,000 381,000 203 35.00 3,000,000 543,000`
                 pairs = [
                     (value, rent)
                     for position, value in enumerate(amounts)
-                    if 1_000_000 <= value <= 900_000_000
+                    if 1_000_000 <= value <= DEPOSIT_MAX
                     for rent in [next((other for other in amounts[position + 1 :] if 10_000 <= other <= 3_000_000), None)]
                     if rent
                 ]
