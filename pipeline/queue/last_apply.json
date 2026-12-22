@@ -1,10 +1,10 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-21T22:57:35+00:00",
+  "applied_at": "2026-12-22T22:55:49+00:00",
   "dry_run": false,
   "counts": {
-    "applied": 4,
-    "published": 4,
+    "applied": 3,
+    "published": 2,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
@@ -12,30 +12,23 @@
     "errors": 0
   },
   "applied": [
-    "sh:315160",
-    "sh:315155",
-    "lh:2015122300021231",
-    "lh:2015122300021233"
+    "lh:2015122300021142",
+    "lh:2015122300021143",
+    "lh:2015122300021186"
   ],
   "published": [
-    "sh:315160",
-    "sh:315155",
-    "lh:2015122300021231",
-    "lh:2015122300021233"
+    "lh:2015122300021142",
+    "lh:2015122300021143"
   ],
   "stale": [],
   "missing": [],
   "rejected": [],
   "skipped": [],
   "errors": [],
-  "supersede_log": [
-    "  정정공고 승계 — [정정공고][경남지역본부]26년 4차 신혼·신생아매입임대Ⅰ 예비입주자 모 로 1건 내림"
-  ],
-  "superseded": [
-    "lh:2015122300021217"
-  ],
+  "supersede_log": [],
+  "superseded": [],
   "indexnow": {
-    "submitted": 8,
+    "submitted": 4,
     "status": 200,
     "error": null
   }
