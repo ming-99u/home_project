@@ -67,6 +67,14 @@ assert.deepEqual(
 // LH 공고는 6%(증액)·3.5%(감액)인데 상세→계산기 링크가 이율을 싣지 않아 늘 기본값(3.5/7%)으로 계산됐다.
 assert.equal(R.conversionRate({ conversion: "(증액 전환이율) 연 6%" }), 6);
 assert.equal(R.conversionRate({ conversion: "(감액 전환이율) 연 3.5%" }), 3.5);
+// 2026-12-23 lh:…1186 — 전환이율 뒤에 조사(은·는·이·가)가 붙고 '전환 이율' 로 띄어 쓴 문장
+assert.equal(R.conversionRate({ conversion: "전환이율은 연 6%입니다" }), 6);
+assert.equal(R.conversionRate({ conversion: "전환 이율이 연 3.5% 적용" }), 3.5);
+// 전환이율 문장 뒤에 다른 비율(전환한도 60%)이 앞서 있어도 이율을 먼저 고른다
+assert.equal(
+  R.conversionRate({ conversion: "전환한도는 기본 월임대료의 최대 60%, 전환이율은 연 6%입니다" }),
+  6,
+);
 // 긴 문장은 증액 이율을 먼저 고른다 — 계산기 기본 모드(toMonthly)가 그 방향이다
 assert.equal(
   R.conversionRate({

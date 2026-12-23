@@ -154,6 +154,12 @@ export function conversionRate(rent?: { conversion?: string } | null): number | 
     const value = Number(raise[1]);
     if (rateOk(value)) return value;
   }
+  // "전환이율은 연 6%" 처럼 전환이율 뒤에 조사가 붙은 문장 — 2026-12-23 lh:…1186
+  const stated = text.match(/전환\s*이율[^0-9%]{0,8}(\d{1,2}(?:\.\d{1,2})?)\s*%/);
+  if (stated) {
+    const value = Number(stated[1]);
+    if (rateOk(value)) return value;
+  }
   for (const match of text.matchAll(/(\d{1,2}(?:\.\d{1,2})?)\s*%/g)) {
     const value = Number(match[1]);
     if (rateOk(value)) return value;
