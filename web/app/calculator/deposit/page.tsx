@@ -57,7 +57,16 @@ export default async function Page() {
           {checkedAt ? ` · 최근 공고 확인일 ${checkedAt}` : ""})
         </Text>
       </div>
-      <div id="calc-url-summary" className="mx-auto max-w-2xl px-4" />
+      {/* 엣지(web/worker.ts)가 주소 조건의 계산 요약을 이 자리에 넣는다. React 는 서버 HTML 에 없는
+          그 문단을 모르므로 빈 <div> 로 두면 하이드레이션이 어긋나(오류 #418) 요약이 지워진다.
+          dangerouslySetInnerHTML 로 '자식 없는 잎'을 선언해 하이드레이션이 안쪽을 건너뛰게 하고
+          suppressHydrationWarning 으로 innerHTML 차이 경고를 끄면, 넣은 요약이 그대로 남는다(2026-12-23). */}
+      <div
+        id="calc-url-summary"
+        className="mx-auto max-w-2xl px-4"
+        suppressHydrationWarning
+        dangerouslySetInnerHTML={{ __html: "" }}
+      />
       <DepositWithParams rules={rules} related={related} checkedAt={checkedAt} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">

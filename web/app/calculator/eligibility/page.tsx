@@ -55,7 +55,14 @@ export default async function Page() {
           공고마다 세부 기준이 다르니 마지막에는 공고문으로 확인하세요.
         </Text>
       </div>
-      <div id="calc-url-summary" className="mx-auto max-w-2xl px-4" />
+      {/* 엣지(web/worker.ts)가 주소 조건의 계산 요약을 이 자리에 넣는다 — 하이드레이션이 지우지 않게
+          deposit 계산기와 같은 잎 선언(2026-12-23, React #418). */}
+      <div
+        id="calc-url-summary"
+        className="mx-auto max-w-2xl px-4"
+        suppressHydrationWarning
+        dangerouslySetInnerHTML={{ __html: "" }}
+      />
       <EligibilityWithParams rules={rules} related={related} />
 
       <div className="mx-auto max-w-2xl px-4 pb-12">
