@@ -26,6 +26,7 @@ from .base import (
     Attachment,
     Detail,
     ListEntry,
+    clean_complex_name,
     clean_lines,
     extract_attachments,
     fill_amount,
@@ -364,8 +365,11 @@ def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
 
 
 def _complex_name(title: str) -> str:
-    match = re.match(r"^(.{2,30}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", title)
-    return normalize.clean(match.group(1)) if match else ""
+    # 연도·회차 접두(`2026년 3차 `)는 단지명이 아니다 — 단지명만 남기고, 유형 이름뿐이면 빈 값 (2026-12-24)
+    match = re.match(
+        r"^(.{2,30}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", str(title or "")
+    )
+    return clean_complex_name(match.group(1)) if match else ""
 
 
 def _summary(text: str, title: str) -> str:

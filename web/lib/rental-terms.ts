@@ -7,8 +7,10 @@ import { splitSentences } from "./text-fit";
  * 그대로 썼다. 그 칸이 비어 있는 공고(2026-12-05 기준 7/34)는 숫자(deposit_min…)만 있어 아무것도 못 보여 줬다.
  * 여기서 숫자 → 짧은 표기로 한 번만 만들어 llms.txt·JSON-LD 가 같은 말을 쓰게 한다.
  *
- * 표기 규칙은 pipeline/src/home_data/sources/base.py 의 `krw_text` 와 같다(내림).
- *   39,000,000 → "3,900만원" · 100,800,000 → "1억 80만원"
+ * 표기 규칙은 pipeline/src/home_data/sources/base.py 의 `krw_text` 와 같다.
+ *   39,000,000 → "3,900만원" · 100,800,000 → "1억 80만원" · 119,000 → "11만 9,000원"
+ * 2026-12-24: 만원 아래 나머지를 버리지 않는다 — 임대조건 블록·llms 가 '월 11만원~90만원'으로
+ *   실제 119,000원을 깎아 보여 주던 문제(sh:315316·lh:…1238).
  */
 
 export interface RentalTerms {
@@ -23,16 +25,23 @@ function comma(value: number): string {
   return String(Math.floor(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
-/** 39,000,000 → "3,900만원" (파이프라인 krw_text 와 같은 규칙 — 만원 미만은 버린다) */
+/** 39,000,000 → "3,900만원" · 119,000 → "11만 9,000원" (파이프라인 krw_text 와 같은 규칙 — 나머지 원 유지) */
 export function wonLabel(value?: number | null): string {
   const won = Number(value);
   if (!Number.isFinite(won) || won <= 0) return "";
   if (won >= 100_000_000) {
     const eok = Math.floor(won / 100_000_000);
-    const man = Math.floor((won % 100_000_000) / 10_000);
-    return man ? `${eok}억 ${comma(man)}만원` : `${eok}억원`;
+    const rest = Math.floor(won % 100_000_000);
+    const man = Math.floor(rest / 10_000);
+    const remainder = rest % 10_000;
+    if (man && remainder) return `${eok}억 ${comma(man)}만 ${comma(remainder)}원`;
+    if (man) return `${eok}억 ${comma(man)}만원`;
+    if (remainder) return `${eok}억 ${comma(remainder)}원`;
+    return `${eok}억원`;
   }
   const man = Math.floor(won / 10_000);
+  const remainder = Math.floor(won) % 10_000;
+  if (man && remainder) return `${comma(man)}만 ${comma(remainder)}원`;
   return man ? `${comma(man)}만원` : `${comma(won)}원`;
 }
 
