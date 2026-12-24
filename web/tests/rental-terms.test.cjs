@@ -7,12 +7,12 @@ const { lib } = require("./_load-ts.cjs");
 
 const R = lib("rental-terms");
 
-// ── 금액 표기 (pipeline krw_text 와 같은 규칙: 만원 미만 내림) ──────────
-assert.equal(R.wonLabel(19_445_000), "1,944만원");
+// ── 금액 표기 (pipeline krw_text 와 같은 규칙: 만원 아래 나머지는 원까지 유지) ──────────
+assert.equal(R.wonLabel(19_445_000), "1,944만 5,000원");
 assert.equal(R.wonLabel(31_940_000), "3,194만원");
 assert.equal(R.wonLabel(100_800_000), "1억 80만원");
 assert.equal(R.wonLabel(100_000_000), "1억원");
-assert.equal(R.wonLabel(147_210), "14만원");
+assert.equal(R.wonLabel(147_210), "14만 7,210원");
 assert.equal(R.wonLabel(9_000), "9,000원", "만원 미만은 원으로 적는다");
 assert.equal(R.wonLabel(0), "");
 assert.equal(R.wonLabel(null), "");
@@ -21,7 +21,7 @@ assert.equal(R.wonLabel(undefined), "");
 // ── 임대조건 한 줄 ─────────────────────────────────────────
 assert.equal(
   R.rentalLine({ depositMin: 19_445_000, depositMax: 31_940_000, rentMin: 147_210, rentMax: 210_000 }),
-  "보증금 1,944만원~3,194만원 · 월 14만원~21만원",
+  "보증금 1,944만 5,000원~3,194만원 · 월 14만 7,210원~21만원",
 );
 assert.equal(R.rentalLine({ depositMin: 39_900_000, depositMax: 39_900_000, rentMin: 150_000, rentMax: 150_000 }), "보증금 3,990만원 · 월 15만원");
 assert.equal(R.rentalLine({ rentMin: 150_000 }), "월 15만원", "보증금이 없어도 월세만 있으면 적는다");

@@ -31,6 +31,7 @@ from .base import (
     ListEntry,
     _label_all_confirmed,
     _label_found,
+    clean_complex_name,
     clean_lines,
     extract_attachments,
     fill_amount,
@@ -44,6 +45,9 @@ DOWNLOAD = BASE + "/main/com/file/innoFD.do"
 BRD_ID = "GS0401"
 # 접수처를 가리지 않고 읽을 때 쓰는 기본값 — 공고문에 다른 접수처가 없을 때만 쓴다
 DEFAULT_APPLY_METHOD = "SH 인터넷청약시스템 또는 현장 접수"
+# 공고문(첨부)에서 온라인 청약을 확인했을 때, 기본값 없이도 돌려줄 문구 — 게시판 본문에서 남은
+# '우편 접수'를 덮는다 (2026-12-24 sh:315316)
+ONLINE_APPLY_METHOD = "SH 인터넷청약시스템(www.i-sh.co.kr/app) 온라인 접수"
 _EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _POSTAL = re.compile(r"우편\s*(?:으로\s*)?(?:접수|신청)")
 # `등기우편 접수만 인정`(서류 제출)은 신청 방법이 아니다 — '등기우편'은 뺀다
@@ -80,6 +84,10 @@ def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
     # '현장 접수'만 있고 온라인 청약 안내가 없는 글 — 인터넷 접수를 권하면 사실과 다르다
     if _ONSITE.search(body) and not online:
         return "현장 접수"
+    if online:
+        # 첨부 공고문에서 온라인 청약을 확인했으면 빈 값으로 끝내지 않는다 — default="" 로 불리는
+        # pipeline._refresh_money 가 게시판 본문에서 넣은 '우편 접수'를 온라인 문구로 덮게 (2026-12-24 sh:315316)
+        return default or ONLINE_APPLY_METHOD
     return default
 
 
@@ -531,8 +539,12 @@ def target_from_attachment(text: object, title: str = "") -> str:
 
 
 def _complex_name(title: str) -> str:
-    match = re.match(r"^(?:\d{4}[-년]\s*\d*차?\s*)?(.{2,30}?(?:안심주택|행복주택|국민임대|영구임대|매입임대|전세임대|장기전세))", title)
-    return normalize.clean(match.group(1)) if match else ""
+    # 예전 정규식은 연도·회차 접두(`2026년 3차 `)를 반쪽만 먹고 백트래킹해 "차 행복주택"을 캡처했다
+    # (2026-12-24 sh:315316). 이제 앞머리를 통째로 캡처한 뒤 연도·회차를 떼어 낸다.
+    match = re.match(
+        r"^(.{2,30}?(?:안심주택|행복주택|국민임대|영구임대|매입임대|전세임대|장기전세))", str(title or "")
+    )
+    return clean_complex_name(match.group(1)) if match else ""
 
 
 def _summary(text: str, title: str) -> str:

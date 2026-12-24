@@ -6,6 +6,8 @@
  *
  * 규칙
  *  - 모르는 값·모양이 다른 값은 버리고 화면 기본값을 쓴다 (0원·음수·문자 섞인 금액으로 계산기를 깨뜨리지 않는다).
+ *    단, monthly=0 은 '월세 없음'이라는 뜻이다 — 버리면 화면 기본값 150,000원으로 덮여 엉뚱한 계산이 된다
+ *    (2026-12-24 lh:…1234·1235 매입임대 딥링크).
  *  - 금액은 숫자만 남기고 1조원을 넘으면 오타로 본다.
  *  - 전환이율은 0보다 크고 20% 이하만 받는다(연 이율).
  *  - 유형(cat)은 DB category 값과 같은 낱말만 받는다.
@@ -25,8 +27,11 @@ function first(value: string | string[] | undefined): string | undefined {
 
 const comma = (digits: string) => (digits ? Number(digits).toLocaleString("ko-KR") : "");
 
-/** 금액 파라미터 → "12,000,000" 모양. 없거나 0·음수·너무 크면 undefined */
-export function wonParam(value: string | string[] | undefined): string | undefined {
+/** 금액 파라미터 → "12,000,000" 모양. 없거나 0·음수·너무 크면 undefined (allowZero 면 0 → "0") */
+export function wonParam(
+  value: string | string[] | undefined,
+  options?: { allowZero?: boolean },
+): string | undefined {
   const raw = first(value);
   if (raw === undefined) return undefined;
   // 음수·소수는 금액이 아니다 ("-100" → 100 으로 읽지 않는다)
@@ -34,7 +39,8 @@ export function wonParam(value: string | string[] | undefined): string | undefin
   const digits = raw.replace(/[^0-9]/g, "");
   if (!digits) return undefined;
   const number = Number(digits);
-  if (!Number.isFinite(number) || number <= 0 || number > MAX_WON) return undefined;
+  if (!Number.isFinite(number) || number < 0 || number > MAX_WON) return undefined;
+  if (number === 0 && !options?.allowZero) return undefined;
   return comma(String(number));
 }
 
@@ -78,7 +84,8 @@ export function parseDepositParams(params: CalcSearchParams | undefined): Deposi
   const mode = first(p.mode);
   const initial: DepositInitial = {
     deposit: wonParam(p.deposit),
-    monthly: wonParam(p.monthly),
+    // 월세는 0을 허용한다 — `monthly=0` 딥링크(월세 없는 공고)가 기본값 150,000원으로 바뀌지 않게
+    monthly: wonParam(p.monthly, { allowZero: true }),
     move: wonParam(p.move),
     rate: rateParam(p.rate),
     limit: wonParam(p.limit),

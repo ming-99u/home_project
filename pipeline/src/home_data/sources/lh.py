@@ -32,6 +32,7 @@ from .base import (
     Attachment,
     Detail,
     ListEntry,
+    clean_complex_name,
     extract_attachments,
     fill_amount,
     is_attachment_name,
@@ -506,10 +507,19 @@ _ONSITE_MENTION = re.compile(
 #   lh:…1213 "입주 신청은 우편접수만 가능합니다"   → 우편 접수
 #   lh:…1200·1220·1211·1215·1178 "등기우편 접수" → 온라인 접수 기본값
 _POSTAL_ONLY = re.compile(
-    r"우편\s*(?:으로\s*)?(?:접수|신청)\s*(?:만|밖에|외에는)"
-    r"|우편\s*(?:으로\s*)?만\s*(?:접수|신청)"
-    r"|우편\s*으로\s*신청"
+    r"(?<!등기)(?<!등기 )우편\s*(?:으로\s*)?(?:접수|신청)\s*(?:만|밖에|외에는)"
+    r"|(?<!등기)(?<!등기 )우편\s*(?:으로\s*)?만\s*(?:접수|신청)"
+    r"|(?<!등기)(?<!등기 )우편\s*으로\s*신청"
     r"|(?:입주\s*)?(?:청약\s*)?신청은\s*우편"
+)
+# 온라인 청약을 운영한다는 안내 — 첨부 공고문에서 확인되면 빈 값으로 끝내지 않고 온라인 기본값을 돌려
+# 게시판 본문에서 남은 '우편 접수'를 덮는다 (2026-12-24 lh:…1185·1167).
+#   '인터넷 접수'(서류 제출)·'등기우편 접수'만 있는 서류 제출 안내는 청약 문구가 아니라 여기에 걸지 않는다.
+_ONLINE = re.compile(
+    r"LH\s*청약\s*플러스|청약\s*플러스"
+    r"|(?:인터넷|PC|모바일)[^\n]{0,20}청약\s*(?:신청|접수)"
+    r"|청약\s*(?:신청|접수)[^\n]{0,20}(?:인터넷|모바일)"
+    r"|인터넷\s*(?:및|이나|·|/)\s*모바일\s*(?:신청|청약|접수)"
 )
 # 우편 접수처 주소 — "- 주소 : 서울시 양천구 목동로1길 24 사회복지법인 프리웰"
 _POSTAL_ADDRESS = re.compile(r"주소\s*[:：]\s*([^\n]{4,80})")
@@ -561,6 +571,10 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
         return f"현장 접수 — {place}" if place else "현장 접수"
     if place and (site_places or any(word in place for word in _ONSITE_PLACES)):
         return f"현장 접수 — {place}"
+    if _ONLINE.search(body):
+        # 첨부 공고문에서 온라인 청약을 확인했으면 빈 값으로 끝내지 않는다 — default="" 로 불리는
+        # pipeline._refresh_money 가 저장된 '우편 접수'를 온라인 문구로 덮게 (2026-12-24 lh:…1185·1167)
+        return default or DEFAULT_APPLY_METHOD
     return default
 
 
@@ -645,8 +659,9 @@ def _complex_name(title: str) -> str:
     (2026-12-06: `lh:2015122300021075` 원 공고 + `lh:2015122300021111` 정정공고가 두 장).
     """
     base = normalize.amendment_base_name(title)
+    # 연도·회차 접두(`2026년 3차 `)는 단지명이 아니다 — 단지명만 남기고, 유형 이름뿐이면 빈 값 (2026-12-24)
     match = re.match(r"^(.{2,40}?(?:행복주택|국민임대|영구임대|매입임대|전세임대|안심주택))", base)
-    return normalize.clean(match.group(1)) if match else ""
+    return clean_complex_name(match.group(1)) if match else ""
 
 
 def _summary(text: str, title: str) -> str:

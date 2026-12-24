@@ -86,6 +86,20 @@ MAX_FILES = 12
 RULE_FILES = 3
 RULE_FILE_CHARS = 60_000
 
+# 단지명을 제목에서 뽑을 때 떼는 앞머리 — `2026년 3차 ` · `제52차 ` 같은 연도·회차.
+#   예전 SH 정규식은 이 접두를 반쪽만 먹고 백트래킹해 "차 행복주택"을 캡처했다 (2026-12-24 sh:315316).
+_COMPLEX_ROUND_PREFIX = re.compile(r"^(?:\d{4}\s*[-년]\s*)?(?:제?\s*\d+\s*차\s*)?")
+# 회차 접두를 떼고 남은 이름이 이런 임대 유형 이름뿐이면 단지명이 아니다 — 단지명 없음(빈 값).
+BARE_RENTAL_TYPES = frozenset(
+    {"안심주택", "행복주택", "국민임대", "영구임대", "매입임대", "전세임대", "장기전세", "청년안심주택"}
+)
+
+
+def clean_complex_name(raw: str) -> str:
+    """제목에서 캡처한 앞부분에서 연도·회차 접두를 떼고, 유형 이름만 남으면 빈 값으로 돌려준다."""
+    name = _COMPLEX_ROUND_PREFIX.sub("", normalize.clean(raw or "")).strip()
+    return "" if not name or name.replace(" ", "") in BARE_RENTAL_TYPES else name
+
 
 def pick_text_attachments(items: list[Attachment], *, limit: int | None = None) -> list[Attachment]:
     """본문을 뽑을 첨부 고르기 — 공고문(HWP/PDF)을 먼저, 안내문·서식은 뒤로."""
@@ -261,14 +275,27 @@ def extract_attachments(
 
 
 def krw_text(value: int | None) -> str:
-    """39000000 → '3,900만원' (카드·요약에 쓰는 짧은 표기)."""
+    """39000000 → '3,900만원' (카드·요약에 쓰는 짧은 표기).
+
+    만원 단위로 **버리지 않는다** — 나머지가 있으면 `11만 9,000원` · `37만 2,300원` 처럼
+    만 아래는 원 단위까지 남긴다 (2026-12-24 sh:315316 '월 11만원~90만원' 절사).
+    만원 미만은 `9,680원`, 나머지가 없으면 기존처럼 `3,900만원`.
+    """
     if not value:
         return ""
     if value >= 100_000_000:
-        eok, man = divmod(value, 100_000_000)
-        man //= 10_000
-        return f"{eok}억 {man:,}만원" if man else f"{eok}억원"
-    man = value // 10_000
+        eok, rest = divmod(value, 100_000_000)
+        man, won = divmod(rest, 10_000)
+        if man and won:
+            return f"{eok}억 {man:,}만 {won:,}원"
+        if man:
+            return f"{eok}억 {man:,}만원"
+        if won:
+            return f"{eok}억 {won:,}원"
+        return f"{eok}억원"
+    man, won = divmod(value, 10_000)
+    if man and won:
+        return f"{man:,}만 {won:,}원"
     if man:
         return f"{man:,}만원"
     return f"{value:,}원"

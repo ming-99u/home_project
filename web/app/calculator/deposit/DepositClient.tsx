@@ -34,6 +34,8 @@ export default function DepositClient({
 }) {
   // 주소에 값이 실려 오면 그 값으로 시작한다 (lib/calc-params.ts 가 모양을 검사한다)
   const [deposit, setDeposit] = useState(initial.deposit ?? "190,000,000");
+  // `monthly=0`(월세 없는 공고 딥링크)은 '값 없음'이 아니라 0원이다 — ?? 로 기본 150,000원을 채우지 않는다.
+  // calc-params.ts 의 wonParam(p.monthly, { allowZero: true }) 가 "0" 을 살려 오고 여기서 그대로 쓴다 (2026-12-24).
   const [monthly, setMonthly] = useState(initial.monthly ?? "150,000");
   const [move, setMove] = useState(initial.move ?? "10,000,000");
   // 전환 방향마다 기준 이율이 다르다 — 보증금 → 월세 3.5%, 월세 → 보증금 7%(GH 2026 공고).
