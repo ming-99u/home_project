@@ -42,6 +42,9 @@ from . import config, http
 from .models import RULE_CHARS
 
 BLOG_API = "https://naverapihub.apigw.ntruss.com/search/v1/blog"
+# NAVER API HUB 검색 API 스펙 변경(2027-01-25 16:00 KST): display 최대 20 (넘으면 오류) · start 최대 181 · total 최대 200 · sort=date 없음.
+# 일 5,000건 · 초당 20건. start 는 쓰지 않고 sort 는 "sim"(기본)만 보낸다.
+MAX_DISPLAY = 20
 AUTH_ID_HEADER = "X-NCP-APIGW-API-KEY-ID"
 AUTH_SECRET_HEADER = "X-NCP-APIGW-API-KEY"
 WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
@@ -180,9 +183,11 @@ def clean_title(raw: str) -> str:
 def search_blog(query: str, display: int = 10, sort: str = "sim") -> list[dict[str, Any]]:
     """네이버 블로그 검색 — title, link, description, blogger, postdate(YYYYMMDD)."""
     cid, secret = _credentials()
+    if sort != "sim":
+        sort = "sim"  # sort=date 는 2027-01-25 부터 없다 — 정확도순(sim)만 보낸다
     data = http.get_json(
         BLOG_API,
-        {"query": query, "display": max(1, min(display, 100)), "sort": sort, "format": "json"},
+        {"query": query, "display": max(1, min(display, MAX_DISPLAY)), "sort": sort, "format": "json"},
         headers={AUTH_ID_HEADER: cid, AUTH_SECRET_HEADER: secret},
         timeout=20,
     )

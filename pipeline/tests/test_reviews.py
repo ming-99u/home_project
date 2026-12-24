@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import unittest
+from unittest import mock
 
 from home_data import reviews
 from home_data.reviews import TOPICS, collect_topic, topic_of
@@ -229,6 +230,34 @@ class ReviewQualityTests(unittest.TestCase):
         kept, dropped = reviews.dedupe_tips([one, same_source, near, other])
         self.assertEqual([item["headline"] for item in kept], ["A", "D"])
         self.assertEqual(len(dropped), 2)
+
+
+class NaverSpecTest(unittest.TestCase):
+    """NAVER API HUB 스펙(2027-01-25 16:00 KST~): display 최대 20 — 넘으면 오류, sort=date 없음."""
+
+    def _params(self, **kwargs):
+        seen: dict = {}
+
+        def fake_get_json(url, params=None, **rest):
+            seen.update(params or {})
+            return {"items": []}
+
+        with mock.patch.object(reviews.http, "get_json", fake_get_json), mock.patch.object(
+            reviews, "_credentials", return_value=("id", "secret")
+        ):
+            reviews.search_blog("행복주택 청약 후기", **kwargs)
+        return seen
+
+    def test_display_capped_at_20_and_sort_sim(self):
+        seen = self._params(display=50, sort="date")
+        self.assertEqual(seen["display"], 20)
+        self.assertEqual(seen["sort"], "sim")
+        self.assertNotIn("start", seen)
+
+    def test_default_display_unchanged(self):
+        seen = self._params()
+        self.assertEqual(seen["display"], 10)
+        self.assertEqual(seen["sort"], "sim")
 
 
 if __name__ == "__main__":
