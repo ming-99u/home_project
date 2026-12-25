@@ -31,6 +31,10 @@ GUIDE_VERSION = 1
 _SPACES = re.compile(r"[ \t\u00a0]+")
 _BULLET = re.compile(r"^(?:[○◦❍•·∙▶▷❏☞◇◆□■◈※*\-–—✔✓‣ㅁ]|[①-⑳]|[가-하][.)]|\d{1,2}[.)])\s*")
 _PAGE_NO = re.compile(r"^(?:-\s*\d+\s*-|\d+\s*/\s*\d+|page\s*\d+|\d{1,3})$", re.IGNORECASE)
+# 점선 목차·쪽번호 줄 — `3. 임대기간 및 임대조건 ........ 12` (2026-12-25 sh:315491 rent.note)
+_TOC_LINE = re.compile(r"(?:\.{3,}|·{3,}|…{2,})\s*\d*\s*$")
+# 절 머리글 끝에 쪽번호가 붙은 줄 — `임대기간 및 임대조건03`
+_HEADING_PAGE = re.compile(r"^[가-힣A-Za-z][가-힣A-Za-z\s·]{2,30}\s?\d{1,2}$")
 _PLACEHOLDER = {"첨부파일", "첨부파일없음", "첨부없음", "해당없음", "없음", "서식", "붙임", "별첨"}
 _FORM_EXT = (".hwp", ".hwpx", ".hml", ".pdf", ".docx", ".xlsx", ".pptx", ".zip", ".alz")
 
@@ -47,7 +51,7 @@ def _lines(text: str) -> list[str]:
     out: list[str] = []
     for raw in (text or "").splitlines():
         line = _clean(raw)
-        if not line or _PAGE_NO.match(line):
+        if not line or _PAGE_NO.match(line) or _TOC_LINE.search(line) or _HEADING_PAGE.match(line):
             continue
         # 원문 JS 조각(지도보기 함수 등)이 한 줄로 섞여 들어온 경우 — 해설 재료로 쓰지 않는다
         if normalize.looks_like_script(line):
@@ -124,6 +128,32 @@ def _first_match(text: str, pattern: str, *, limit: int = 160) -> str:
 
 # ── 원문에서 값 뽑기 ──────────────────────────────────────
 
+# 방향별 전환요율이 따로 적힌 공고 — SH 는 "전환요율"(요율)로 쓰고, 방향마다 이율이 다르다.
+#   월임대료를 보증금으로 전환 → 연 6.7% / 보증금을 월임대료로 전환 → 연 2.5% (sh:315491)
+# 계산기 기본 모드(toMonthly · 보증금 올리고 월세 낮추기)는 보증금→월세 이율을 쓴다 — 그 방향을 앞에 적는다.
+_RATE_VALUE = re.compile(
+    r"전환\s*(?:이율|요율)\s*(?:은|는|이|가)?\s*[:：]?\s*연?\s*(\d{1,2}(?:\.\d+)?)\s*%"
+)
+_DEPOSIT_TO_MONTHLY_HEAD = re.compile(r"보증금을\s*월\s*임대료로\s*전환")
+_MONTHLY_TO_DEPOSIT_HEAD = re.compile(r"월\s*임대료를\s*보증금으로\s*전환")
+
+
+def _directional_conversion(text: str) -> str:
+    """방향별 이율이 따로 적힌 전환 안내 — 보증금→월세(기본 모드)를 앞에 두고 두 이율을 함께."""
+    deposit_to_monthly = _DEPOSIT_TO_MONTHLY_HEAD.search(text)
+    monthly_to_deposit = _MONTHLY_TO_DEPOSIT_HEAD.search(text)
+    if not (deposit_to_monthly and monthly_to_deposit):
+        return ""
+    down = _RATE_VALUE.search(text, deposit_to_monthly.end(), deposit_to_monthly.end() + 600)
+    up = _RATE_VALUE.search(text, monthly_to_deposit.end(), monthly_to_deposit.end() + 600)
+    if not (down and up):
+        return ""
+    return (
+        f"보증금을 월임대료로 전환 시 전환요율 연 {down.group(1)}% · "
+        f"월임대료를 보증금으로 전환 시 전환요율 연 {up.group(1)}%"
+    )
+
+
 def _conversion_with_rate(text: str) -> str:
     """전환이율(%)이 적힌 문구 — 표 머리글과 안내가 한 줄에 붙어 있어도 이율 문장만 고른다.
 
@@ -131,17 +161,22 @@ def _conversion_with_rate(text: str) -> str:
     한 줄로 풀어 놓아, 줄이나 칸을 통째로 고르면 '월임대료의 최대 60%' 같은 다른 비율이 섞인다.
     그래서 '전환이율 … %' 구절만 잘라 낸다(2026-12-14 lh:…1105).
     """
+    # 2026-12-25 sh:315491 — 방향별 `전환요율`(연 6.7% / 2.5%)이 따로 있으면 두 값을 방향과 함께 적는다.
+    directional = _directional_conversion(text)
+    if directional:
+        return directional
     # 2026-12-23 lh:…1186 — "전환이율은 연 6%" 처럼 전환이율 뒤에 조사(은·는·이·가)가 붙고 '전환 이율' 로
     #   띄어 쓴 문장도 읽는다. 예전 패턴은 `전환이율\s*연?\s*\d` 만 허용해 조사가 끼면 이율 문장을 못 골랐다.
+    # 2026-12-25 — SH 공고문 표기 `전환요율 : 연 6.7%`(요율)도 같은 자리로 읽는다.
     phrase = re.compile(
-        r"\(?[^()|\-]{0,10}전환\s*이율\)?\s*(?:은|는|이|가)?\s*연?\s*\d{1,2}(?:\.\d+)?\s*%"
+        r"\(?[^()|\-]{0,10}전환\s*(?:이율|요율)\)?\s*(?:은|는|이|가)?\s*[:：]?\s*연?\s*\d{1,2}(?:\.\d+)?\s*%"
     )
     for line in _lines(text):
         if "전환" not in line or "%" not in line:
             continue
         match = phrase.search(line)
         if match:
-            return _clean(match.group(0))[:60]
+            return _clean(_strip_bullet(match.group(0)))[:80]
     return ""
 
 
@@ -160,6 +195,18 @@ def _single_deposit(text: str) -> str:
         if normalize.is_example_amount(head, tail):
             continue
         return _safe(match.group(1), limit=40)
+    return ""
+
+
+def _rent_note(text: str) -> str:
+    """임대조건 안내 한 줄 — 목차(`… 임대조건 ........ 12`)·표 머리글 조각은 남기지 않는다."""
+    for line in _lines(text):
+        plain = _strip_bullet(_plain_sentence(line))
+        if not plain.startswith("임대조건") or len(plain) < 12:
+            continue
+        if re.search(r"[%\d]\s*$", plain):  # `임대조건 시중 시세 60% 시중 시세 70%` 같은 표 머리글
+            continue
+        return plain[:220]
     return ""
 
 
@@ -190,6 +237,8 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
     if not sentence:
         sentence = _sentence_with(text, "전환", "이율", "%")
     if not sentence:
+        sentence = _sentence_with(text, "전환", "요율", "%")
+    if not sentence:
         sentence = _sentence_with(text, "전환", "이율")
     if not sentence:
         sentence = _sentence_with(text, "전환보증금")
@@ -208,7 +257,7 @@ def rent_facts(text: str, program: NormalizedProgram) -> dict[str, str]:
         if not out.get("monthly") and rent[0]:
             lo, hi = rent
             out["monthly"] = (krw_text(lo) if lo == hi else f"{krw_text(lo)} ~ {krw_text(hi)}") + " (월)"
-    note = _sentence_with(text, "임대조건")
+    note = _rent_note(text)
     if note:
         out["note"] = note
     return out

@@ -225,20 +225,18 @@ def _money_fields(row: dict[str, Any], summary: str) -> dict[str, Any]:
     if rent[0] and not row.get("rent_min"):
         fields["rent_min"] = rent[0]
         fields["rent_max"] = rent[1] or rent[0]
-    if fields and not str(row.get("amount") or "").strip():
+    # 구조값(있던 값 + 새로 채운 값)이 다 있으면 `amount` 를 다시 계산해 다르면 갱신한다 —
+    #   예전에는 amount 가 비었을 때만 만들어, 12-24 이전 `krw_text` 가 만원 아래를 버려 만든
+    #   "월 15만원~48만원"(lh:…1236·1237)이나 월세가 빠진 "보증금 100만원~200만원"(lh:…1203)이 그대로 남았다.
+    deposit_min = fields.get("deposit_min") or row.get("deposit_min") or 0
+    deposit_max = fields.get("deposit_max") or row.get("deposit_max") or 0
+    rent_min = fields.get("rent_min") or row.get("rent_min") or 0
+    rent_max = fields.get("rent_max") or row.get("rent_max") or 0
+    if deposit_min and deposit_max and rent_min and rent_max:
         from .sources.base import fill_amount
 
-        # 비어 있던 칸에 넣은 값이 바로 `fields` 에 있으니, 있으면 그것을, 없으면 DB 값을 쓴다
-        deposit_range = (
-            fields.get("deposit_min") or row.get("deposit_min") or 0,
-            fields.get("deposit_max") or row.get("deposit_max") or 0,
-        )
-        rent_range = (
-            fields.get("rent_min") or row.get("rent_min") or 0,
-            fields.get("rent_max") or row.get("rent_max") or 0,
-        )
-        amount = fill_amount(deposit_range, rent_range)
-        if amount:
+        amount = fill_amount((deposit_min, deposit_max), (rent_min, rent_max))
+        if amount and amount != str(row.get("amount") or "").strip():
             fields["amount"] = amount
     return fields
 

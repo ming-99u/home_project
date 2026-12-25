@@ -67,7 +67,8 @@ class GhSource:
     def list(self, *, size: int = 50) -> list[ListEntry]:
         self.notes = []
         try:
-            status, final, html = http.get_text_checked(BASE + LIST_PATH, timeout=self.timeout, retries=1)
+            # 2026-12-25 — 1회 재시도로는 일시 URLError(503·307 포함)에 GH 가 0건이 됐다. 백오프(1.5^n)로 3회.
+            status, final, html = http.get_text_checked(BASE + LIST_PATH, timeout=self.timeout, retries=3)
         except http.ApiError as error:
             self.notes.append(f"목록 요청 실패 — {error}")
             raise

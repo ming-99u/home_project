@@ -163,8 +163,20 @@ export function conversionRate(rent?: { conversion?: string } | null): number | 
     const value = Number(raise[1]);
     if (rateOk(value)) return value;
   }
+  // 2026-12-25 sh:315491 — SH 는 `전환요율`(요율) 표기이고 방향별 이율이 다르다(월세→보증금 6.7%, 보증금→월세 2.5%).
+  //   계산기 기본 모드(toMonthly · 보증금 올려 월세 낮추기)에 맞는 보증금→월세 이율을 먼저 고른다.
+  if (text.includes("전환요율")) {
+    const toMonthly = text.match(
+      /보증금[^0-9%]{0,12}월\s*임대료로\s*전환[^0-9%]{0,20}?전환\s*(?:이율|요율)[^0-9%]{0,8}(\d{1,2}(?:\.\d{1,2})?)\s*%/,
+    );
+    if (toMonthly) {
+      const value = Number(toMonthly[1]);
+      if (rateOk(value)) return value;
+    }
+  }
   // "전환이율은 연 6%" 처럼 전환이율 뒤에 조사가 붙은 문장 — 2026-12-23 lh:…1186
-  const stated = text.match(/전환\s*이율[^0-9%]{0,8}(\d{1,2}(?:\.\d{1,2})?)\s*%/);
+  // 2026-12-25 — `전환요율 : 연 6.7%` 도 같은 자리로 읽는다
+  const stated = text.match(/전환\s*(?:이율|요율)[^0-9%]{0,8}(\d{1,2}(?:\.\d{1,2})?)\s*%/);
   if (stated) {
     const value = Number(stated[1]);
     if (rateOk(value)) return value;
