@@ -1,36 +1,26 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-25T22:59:01+00:00",
+  "applied_at": "2026-12-25T23:06:16+00:00",
   "dry_run": false,
   "counts": {
-    "applied": 3,
-    "published": 3,
+    "applied": 0,
+    "published": 0,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
-    "skipped": 0,
+    "skipped": 1,
     "errors": 0
   },
-  "applied": [
-    "lh:2015122300021225",
-    "lh:2015122300021207",
-    "lh:2015122300021206"
-  ],
-  "published": [
-    "lh:2015122300021225",
-    "lh:2015122300021207",
-    "lh:2015122300021206"
-  ],
+  "applied": [],
+  "published": [],
   "stale": [],
   "missing": [],
   "rejected": [],
-  "skipped": [],
-  "errors": [],
-  "supersede_log": [],
-  "superseded": [],
-  "indexnow": {
-    "submitted": 6,
-    "status": 200,
-    "error": null
-  }
+  "skipped": [
+    {
+      "id": "sh:315476",
+      "reason": "주거 임대 공고가 아님 — 2027년 서울 매력일자리(홈코디 주거상담가 인큐베이팅) 채용 참여자 모집 공고"
+    }
+  ],
+  "errors": []
 }
