@@ -1610,7 +1610,14 @@ def unique(items: Iterable[str]) -> list[str]:
 # 2026-12-23 lh:…1142 — 면적 소수(`17.7678 | 18.4431 | 99.3180 | 92,000 …`)의 끝자리(7678·4431·3180)를
 # 정수로 읽어 보증금 767만원·월 9만원으로 오염시켰다(실제 3,365만원~9,200만원 · 월 12만6,190원~36만8,000원).
 # 앞뒤가 `.숫자` 로 이어진 조각은 소수부라 버린다 — `(?<![.\d])` 로 앞 소수점을, `(?!\.\d)` 로 뒤 소수점을 막는다.
-_NUM = re.compile(r"(?<![.\d])\d[\d,]{2,}(?!\.\d)")
+# 2026-12-25 sh:315491 — PDF 글자 추출이 쉼표 앞에 공백을 넣기도 한다(`37 ,620,000`). 그대로 두면
+#   `620,000` 만 읽어 숫자가 37배 작아진다 — 쉼표 앞뒤 공백(같은 줄 안)을 허용한다.
+_NUM = re.compile(r"(?<![.\d])(?:\d{1,3}(?:[ \t]*,[ \t]*\d{3})+|\d[\d,]{2,})(?!\.\d)")
+
+
+def _num_value(token: str) -> int:
+    """숫자 토큰 → 정수 — 쉼표와 쉼표 앞뒤의 공백을 뺀다(`37 ,620,000`)."""
+    return int(re.sub(r"[ \t,]", "", token))
 
 # 표 머리글의 단위 표기 — 영구임대는 보증금이 몇백만원이라 크기만으로는 원/천원을 가릴 수 없다.
 #   속초청초1(2026-12-05): "임대보증금(원)" 아래 `2,520,000 | 126,000 | 2,394,000 | 50,160` 인데,
@@ -1655,7 +1662,7 @@ def _number_spans(text: str) -> list[tuple[int, int]]:
     out: list[tuple[int, int]] = []
     for match in _NUM.finditer(text):
         try:
-            out.append((match.start(), int(match.group(0).replace(",", ""))))
+            out.append((match.start(), _num_value(match.group(0))))
         except ValueError:
             continue
     return out
@@ -1705,7 +1712,7 @@ def jeonse_table(text: str) -> tuple[int | None, int | None]:
             continue
         if index > active_until:
             continue
-        values = [(match.start(), int(match.group(0).replace(",", ""))) for match in _NUM.finditer(line)]
+        values = [(match.start(), _num_value(match.group(0))) for match in _NUM.finditer(line)]
         if len(values) < 3:
             continue
         position = 0
@@ -1730,7 +1737,12 @@ def money_table(text: str) -> tuple[tuple[int | None, int | None], tuple[int | N
 
     네 칸이 산술적으로 맞는 줄만 쓴다(계약금+잔금≈보증금, 월임대료는 원 단위 범위) —
     표가 두 칸씩 겹쳐 인쇄된 공고에서도 엉뚱한 숫자를 집지 않게.
+    SH 상세 공급주택목록의 8열 표(임대보증금(원)·임대료(원)·임대보증금(천원)·임대료(원) × 2)는
+    이 산술과 모양이 달라 전용 파서(`sh_detail_table`)로 먼저 읽는다.
     """
+    sh_deposit, sh_rent = sh_detail_table(text)
+    if sh_deposit[0] and sh_rent[0]:
+        return sh_deposit, sh_rent
     values = _number_spans(text)
     deposits: list[int] = []
     rents: list[int] = []
@@ -2259,7 +2271,59 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
 # 숫자가 이어지지 않아 라벨 규칙으로는 읽을 수 없으니, 머리글 아래 행에서 보증금·월임대료를 고른다.
 _ROW_HEADER = re.compile(r"보증금[^\n]{0,20}?임대료")
 # 금액만 — 호수(`501호`)·면적(`34.29`)은 금액이 아니다
-_ROW_MONEY = re.compile(r"\d{1,3}(?:,\d{3})+|\d{4,}")
+# 쉼표 앞뒤 공백(`37 ,620,000`)도 같은 금액이다 — PDF 추출이 띄어 놓은 줄(2026-12-25 sh:315491)
+_ROW_MONEY = re.compile(r"\d{1,3}(?:[ \t]*,[ \t]*\d{3})+|\d{4,}")
+# SH '상세' 공급주택목록 8열 표 — 임대보증금(원)·임대료(원)·임대보증금(천원)·임대료(원) 가 두 번(60%·70%)
+#   sh:315491: 한 행 `37 구로구 아이유하임 3A … 83,520,000 860,700 206,850 172,100 97,440,000 1,004,100 241,310 200,800`
+#   — 기본열(보증금 원·월세 원)은 1·2번째와 5·6번째, 3·7번째는 천원 단위 보증금(전세형 상한)이다.
+#   모든 숫자를 보증금 후보로 세면 70% 월세 1,004,100 을 보증금으로, 천원 보증금 241,310 을 월세로 오해한다.
+_SH_LABEL = re.compile(r"(임대\s*보증금|임대\s*료)\s*\(\s*(천\s*원|원)\s*\)")
+
+
+def _sh_basic_columns(header: str) -> list[int] | None:
+    """SH 8열 표 머리글에서 '기본' 열(보증금이 원 단위인 쌍)의 보증금 자리 번호(0·4)."""
+    labels = [(re.sub(r"\s+", "", match.group(1)), re.sub(r"\s+", "", match.group(2))) for match in _SH_LABEL.finditer(header)]
+    if len(labels) < 8:
+        return None
+    columns = [
+        index
+        for index in range(len(labels) - 1)
+        if labels[index] == ("임대보증금", "원") and labels[index + 1] == ("임대료", "원")
+    ]
+    return columns or None
+
+
+def sh_detail_table(text: object) -> tuple[tuple[int | None, int | None], tuple[int | None, int | None]]:
+    """SH 상세 공급주택목록 8열 표 — 60%·70% **기본열**(보증금 원·월세 원)만 읽는다."""
+    lines = str(text or "").splitlines()
+    deposits: list[int] = []
+    rents: list[int] = []
+    columns: list[int] | None = None
+    for line in lines:
+        if "임대보증금" in line and _SH_LABEL.search(line):
+            columns = _sh_basic_columns(line)
+            continue
+        if not columns:
+            continue
+        if not _ROW_NUMBER.match(line) or "※" in line:
+            continue
+        if not re.search(r"\d{1,2}[A-Z]\b", line) and not _ROW_UNIT.search(line):
+            continue
+        tokens = list(_ROW_MONEY.finditer(line))
+        if len(tokens) < 8:
+            continue
+        money = tokens[-8:]  # 앞의 호수(`0201`)·면적 조각을 뺀 마지막 8칸이 금액 열
+        for column in columns:
+            if column + 1 >= len(money):
+                continue
+            deposit = _num_value(money[column].group(0))
+            rent = _num_value(money[column + 1].group(0))
+            if 1_000_000 <= deposit <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
+                deposits.append(deposit)
+                rents.append(rent)
+    return money_range(deposits), money_range(rents)
+
+
 # 공급주택 표의 행은 주택형·호로 시작한다 (다른 표의 글·숫자를 임대조건으로 삼지 않게)
 _ROW_UNIT = re.compile(r"\d+\s*(?:호|형)")
 # 호·형 표기 없이 호실 번호로만 시작하는 행 — `201 26.59 3,000,000 308,000` (2026-12-16 sh:314905),
@@ -2285,7 +2349,7 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
         #   행마다 [기본 보증금, 기본 월세, 주거급여 보증금, 주거급여 월세] 네 칸이므로 기본(앞 두 칸)만 쓴다.
         dual_income = any("기본" in prev and "주거급여" in prev for prev in lines[max(0, index - 4) : index])
         for row in lines[index + 1 : index + 80]:  # 표가 끝나는 줄에서 break 한다
-            amounts = [int(token.replace(",", "")) for token in _ROW_MONEY.findall(row)]
+            amounts = [_num_value(token) for token in _ROW_MONEY.findall(row)]
             if not amounts and _ROW_GROUP.match(row):
                 continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)
             if not (_ROW_UNIT.search(row) or _ROW_NUMBER.match(row)):
@@ -2301,13 +2365,19 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
                 ]
             else:
                 # 한 줄에 두 호실이 나란히 적힌 표도 있다 — `202 33.89 3,000,000 381,000 203 35.00 3,000,000 543,000`
-                pairs = [
-                    (value, rent)
-                    for position, value in enumerate(amounts)
-                    if 1_000_000 <= value <= DEPOSIT_MAX
-                    for rent in [next((other for other in amounts[position + 1 :] if 10_000 <= other <= 3_000_000), None)]
-                    if rent
-                ]
+                # 보증금 후보를 잡으면 바로 다음 숫자를 월세로 **짝지어 소비**한다 — 예전처럼 후보마다
+                # 뒤쪽 어디서든 월세를 다시 찾으면, 이미 월세로 쓴 1,004,100 을 다음 후보의 보증금으로
+                # 다시 세어 천원 보증금 241,310 을 월세로 붙잡았다(2026-12-25 sh:315491).
+                pairs = []
+                position = 0
+                while position < len(amounts) - 1:
+                    value = amounts[position]
+                    rent = amounts[position + 1]
+                    if 1_000_000 <= value <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
+                        pairs.append((value, rent))
+                        position += 2
+                        continue
+                    position += 1
             if not pairs:
                 # 금액이 없는 단지 묶음 줄(`경기 시흥시 | … | 1형`)은 같은 표가 이어진다는 표시 — 계속 읽는다
                 # (2026-12-20 lh:…1166). 금액이 있는데 유효한 쌍이 없는 줄은 다른 표라 표를 닫는다.
