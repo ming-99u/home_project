@@ -1,11 +1,6 @@
 {
  "schema": "home-data/refined-ready@1",
  "items": [],
- "skipped": [
-  {
-   "id": "sh:315476",
-   "content_hash": "e4c4f315bc6b676957a70b742f3d0882",
-   "reason": "주거 임대 공고가 아님 — 2027년 서울 매력일자리(홈코디 주거상담가 인큐베이팅) 채용 참여자 모집 공고"
-  }
- ]
+ "skipped": [],
+ "note": "ai-apply 가 반영한 뒤 비웠습니다. 결과는 last_apply.json."
 }
