@@ -649,11 +649,97 @@ def notice_schedule_date(text: object, key: str) -> str | None:
     return None
 
 
+# 연도 없는 날짜 `1.11(월)` — lh:…1225 모집일정은 `1.4(월) ~ 1.6(수)`·`1.11(월) ~ 1.13(수)` 처럼 연도를 뺸다.
+_MONTH_DAY = re.compile(r"(?<![\d.])(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?!\d)(?!\.\d)")
+# 날짜 뒤 구간 연결(`1.11(월) ~ 1.13(수)` · `1.11.~1.13.`)
+_RANGE_AFTER = re.compile(r"^\s*(?:\([^)]{1,6}\))?\s*[~∼\-–—]\s*(?:\([^)]{1,6}\))?\s*")
+
+
+def _closest_date(month: int, day: int, anchor: dt.date) -> dt.date | None:
+    """연도 없는 `M.D` 를 기준 날짜와 가장 가까운 해로 (2026-12-24 공고의 `1.11` → 2027-01-11)."""
+    candidates: list[dt.date] = []
+    for year in (anchor.year - 1, anchor.year, anchor.year + 1):
+        try:
+            candidates.append(dt.date(year, month, day))
+        except ValueError:
+            continue
+    if not candidates:
+        return None
+    return min(candidates, key=lambda value: abs((value - anchor).days))
+
+
+def _tail_period(tail: str, anchor: dt.date | None) -> list[str]:
+    """라벨 뒤 같은 줄에서 날짜 하나만, `~` 로 이어졌으면 구간을 읽는다."""
+    first = _NOTICE_DATE.search(tail)
+    if first:
+        day = _notice_iso(first)
+        if day:
+            rest = tail[first.end() :]
+            joined = _RANGE_AFTER.match(rest)
+            if joined:
+                second = _NOTICE_DATE.search(rest, joined.end())
+                if second:
+                    end_day = _notice_iso(second)
+                    if end_day:
+                        return [day, end_day]
+            return [day]
+    if anchor is None:
+        return []
+    for match in _MONTH_DAY.finditer(tail):
+        got = _closest_date(int(match.group(1)), int(match.group(2)), anchor)
+        if not got:
+            continue
+        rest = tail[match.end() :]
+        joined = _RANGE_AFTER.match(rest)
+        if joined:
+            second = _MONTH_DAY.search(rest, joined.end())
+            if second:
+                end_date = _closest_date(int(second.group(1)), int(second.group(2)), anchor)
+                if end_date:
+                    return [got.isoformat(), end_date.isoformat()]
+        return [got.isoformat()]
+    return []
+
+
+def notice_schedule_period(text: object, key: str, *, anchor: object = None) -> str | None:
+    """공고문의 일정 라벨 바로 뒤 같은 줄에 적힌 날짜·구간 — `2027.01.11 ~ 2027.01.13` · `2027.04.30`.
+
+    2026-12-26 lh:…1225: 공고문은 `대상자 서류제출 | 1.11(월) ~ 1.13(수)` 인데 상세 표는 `2027.01.11 ~ 2027.11.13`
+    (1.13 → 11.13 오타)이었다. 예전 `notice_schedule_date` 는 연도가 붙은 날짜 하나만 읽어 이 구간을 못 고쳤다.
+    기준 날짜(anchor — 지금 일정 값의 첫 날)를 주면 연도 없는 `M.D` 도 가장 가까운 해로 붙여 읽는다.
+    """
+    body = str(text or "")
+    anchor_date: dt.date | None = None
+    if anchor:
+        try:
+            anchor_date = dt.date.fromisoformat(ymd(anchor) or "")
+        except ValueError:
+            anchor_date = None
+    for label in _SCHEDULE_NOTICE_LABELS.get(key, ()):
+        for found in re.finditer(re.escape(label), body):
+            line_end = body.find("\n", found.end())
+            tail = body[found.end() : (line_end if line_end != -1 else len(body))][:48]
+            # `서류제출 대상자 발표 | 1.8` 은 서류제출이 아니라 서류제출대상자발표 날짜다
+            if re.match(r"\s*대상자\s*(?:발표|선정)", tail):
+                continue
+            days = _tail_period(tail, anchor_date)
+            if not days:
+                continue
+            if len(days) == 1:
+                return days[0].replace("-", ".")
+            first, last = sorted(days)[:2]
+            return f"{first.replace('-', '.')} ~ {last.replace('-', '.')}"
+    return None
+
+
 def reconcile_schedule_with_notice(notice: object, schedule: dict[str, str]) -> dict[str, str]:
-    """상세 표에서 읽은 일정 날짜가 첨부 공고문 어디에도 없으면 공고문의 같은 라벨 날짜로 바꾼다.
+    """상세 표에서 읽은 일정 날짜가 첨부 공고문과 어긋나면 공고문의 같은 라벨 날짜·구간으로 바꾼다.
 
     2026-12-20 lh:…1170: LH 상세 공급일정은 `당첨자발표일 : 2027.04.23` 인데 공고문·해설(4.30)과
     달랐다. 상세 표의 날짜가 공고문에 없을 때만 바꾸고, 공고문에 있으면 건드리지 않는다.
+    2026-12-26 lh:…1225: `서류제출 2027.01.11 ~ 2027.11.13` 은 시작일만 공고문에 있고 종료일(11.13)이
+    틀렸다. 예전에는 날짜가 **하나라도** 공고문에 있으면 항목 전체를 건너뛰어 이 오타가 남았다 —
+    **모든** 날짜가 공고문에 있을 때만 건드리지 않고, 하나라도 어긋나면 공고문의 같은 라벨 구간을 쓴다.
     """
     if not isinstance(schedule, dict) or not schedule:
         return schedule
@@ -664,7 +750,19 @@ def reconcile_schedule_with_notice(notice: object, schedule: dict[str, str]) -> 
     changed = False
     for key, value in schedule.items():
         days = sorted(notice_dates(value))
-        if not days or any(day in known for day in days):
+        if not days or all(day in known for day in days):
+            continue
+        period = notice_schedule_period(notice, key, anchor=days[0])
+        if period:
+            period_days = sorted(notice_dates(period))
+            # 공고문이 구간을 주면 그 구간으로 맞춘다 — 날짜 하나만 줏었을 때는 예전처럼
+            # 이미 값에 있는 날짜면 건너뛴다(`2027.01.04부터 2027.01.06까지` 의 첫 날만 읽은 경우)
+            if period_days != days and not (len(period_days) == 1 and period_days[0] in days):
+                fixed[key] = period
+                changed = True
+            continue
+        # 공고문에 같은 라벨 구간이 없을 때는 예전 규칙 — 날짜가 하나도 공고문에 없을 때만 단일 날짜로 바꾼다
+        if any(day in known for day in days):
             continue
         found = notice_schedule_date(notice, key)
         if found and found not in days:
@@ -1547,6 +1645,9 @@ NON_HOUSING_DECISIVE: tuple[str, ...] = (
     "상가", "점포", "근린생활시설", "근생시설", "상업시설", "업무시설",
     "개찰", "낙찰", "유찰", "입찰", "투찰", "견적", "물품구매",
     "채용", "구인", "응시", "면접", "돌보미", "인력모집", "직원모집", "근로자모집",
+    # 서울형 일자리(매력일자리)·주거상담가 양성 같은 **참여자·인력 모집** — 2026-12-26 sh:315476
+    #   "2027년 매력일자리(홈코디 주거상담가 인큐베이팅) 신규 참여자 모집공고" 제목에는 '채용'이 없어 통과했다
+    "매력일자리", "인큐베이팅", "주거상담가",
     # 단지 안 복리시설의 운영자를 뽑는 공고 — 입주자 모집이 아니다
     #   2026-12-04 발견: "충북혁신도시 센텀클래스 10년공공임대리츠 가정어린이집 운영예정자 모집 공고"
     "어린이집", "운영예정자", "복리시설", "주민공동시설",
@@ -1563,6 +1664,10 @@ NON_HOUSING_CONDITIONAL: tuple[str, ...] = (
 )
 # 상가가 붙어 있어도 주거 공고인 말 — 판단 전에 "주택"으로 바꿔 둔다
 _HOUSING_EXEMPT = re.compile(r"상가\s*주택|주상복합|상가·주택|상가/주택")
+# 기관 이름 속 '주택' — `서울주택도시개발공사` 의 '주택'이 주거 표시로 걸려 본문 판정이 뚫렸다 (2026-12-26 sh:315476)
+_INSTITUTION_NAME = re.compile(
+    r"(?:서울\s*주택\s*도시\s*개발\s*공사|경기\s*주택\s*도시\s*공사|한국\s*토지\s*주택\s*공사|토지\s*주택\s*공사)"
+)
 
 
 def is_non_residential(title: object, body: object = "") -> bool:
@@ -1587,6 +1692,8 @@ def is_non_residential(title: object, body: object = "") -> bool:
     # 제목에 단서가 없을 때 — 본문에도 주거 표시가 없고 확정 신호만 있어야 비주거다
     #   (주거 공고 본문에는 "채용"처럼 걸리는 말이 섞일 수 있어 본문 하나로는 거르지 않는다)
     tail = clean(body)[:4000]
+    # 기관 이름(`서울주택도시개발공사`…)의 '주택'은 주거 표시가 아니다 — 걷어 내고 본다
+    tail = _INSTITUTION_NAME.sub(" ", tail)
     if not tail or any(word in tail for word in HOUSING_MARKERS):
         return False
     return any(word in tail for word in NON_HOUSING_BODY)
@@ -2348,7 +2455,12 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
         # `기본 | 주거급여수급자` 두 임대조건을 나란히 적은 표 머리글(2026-12-20 lh:…1166) —
         #   행마다 [기본 보증금, 기본 월세, 주거급여 보증금, 주거급여 월세] 네 칸이므로 기본(앞 두 칸)만 쓴다.
         dual_income = any("기본" in prev and "주거급여" in prev for prev in lines[max(0, index - 4) : index])
-        for row in lines[index + 1 : index + 80]:  # 표가 끝나는 줄에서 break 한다
+        # 2026-12-26 lh:…1206 — 87호짜리 표가 **80줄 상한**에 걸려 81~87호를 못 읽었다(최저 월세 122,950원이
+        #   86호에 있었다 — 라이브는 1~80호 최솟값 137,260원). 상한을 500줄로 늘리고, 표 안의 빈 줄은
+        #   같은 표가 이어지는 것으로 본다(추출본마다 빈 줄이 섞인다 — 예전에는 빈 줄에서 break 했다).
+        for row in lines[index + 1 : index + 500]:  # 표가 끝나는 줄에서 break 한다
+            if not row.strip():
+                continue  # 표 안의 빈 줄 — 같은 표가 이어진다(lh:…1206)
             amounts = [_num_value(token) for token in _ROW_MONEY.findall(row)]
             if not amounts and _ROW_GROUP.match(row):
                 continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)

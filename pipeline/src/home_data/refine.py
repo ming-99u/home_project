@@ -165,6 +165,12 @@ def _conversion_with_rate(text: str) -> str:
     directional = _directional_conversion(text)
     if directional:
         return directional
+    # 2026-12-26 lh:…1206 — LH Ⅰ형 안내는 증액·감액 두 전환이율을 나란히 적는다
+    #   (`(증액 전환이율) 연 6%` · `(감액 전환이율) 연 3.5%`). 예전에는 첫 일치(증액)만 돌려 감액이 빠졌다.
+    #   둘 다 있으면 함께 적고 증액을 앞에 -- 계산기 기본 모드(toMonthly · 월세 낮추기)가 증액 방향이다.
+    directed = _directed_rates(text)
+    if directed:
+        return directed
     # 2026-12-23 lh:…1186 — "전환이율은 연 6%" 처럼 전환이율 뒤에 조사(은·는·이·가)가 붙고 '전환 이율' 로
     #   띄어 쓴 문장도 읽는다. 예전 패턴은 `전환이율\s*연?\s*\d` 만 허용해 조사가 끼면 이율 문장을 못 골랐다.
     # 2026-12-25 — SH 공고문 표기 `전환요율 : 연 6.7%`(요율)도 같은 자리로 읽는다.
@@ -177,6 +183,22 @@ def _conversion_with_rate(text: str) -> str:
         match = phrase.search(line)
         if match:
             return _clean(_strip_bullet(match.group(0)))[:80]
+    return ""
+
+
+# LH Ⅰ형 안내의 증액·감액 전환이율 — `(증액 전환이율) 연 6%` · `(감액 전환이율) 연 3.5%` (2026-12-26 lh:…1206)
+_DIRECTED_RATE = re.compile(
+    r"(증액|감액)\s*전환\s*(?:이율|요율)\s*\)?\s*(?:은|는|이|가)?\s*[:：]?\s*연?\s*(\d{1,2}(?:\.\d+)?)\s*%"
+)
+
+
+def _directed_rates(text: str) -> str:
+    """증액·감액 두 전환이율이 한 공고문에 함께 있으면 둘 다 적는다 — 증액을 앞에."""
+    rates: dict[str, str] = {}
+    for match in _DIRECTED_RATE.finditer(text):
+        rates.setdefault(match.group(1), match.group(2))
+    if "증액" in rates and "감액" in rates:
+        return f"증액 전환이율 연 {rates['증액']}% · 감액 전환이율 연 {rates['감액']}%"
     return ""
 
 
