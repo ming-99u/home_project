@@ -1,10 +1,10 @@
 {
   "schema": "home-data/refine-queue@2",
-  "generated_at": "2026-12-25T23:06:25+00:00",
+  "generated_at": "2026-12-26T22:39:57+00:00",
   "counts": {
     "exported": 3,
     "new": 2,
-    "changed": 28,
+    "changed": 29,
     "upgrade": 0,
     "source_pending": 0
   },
@@ -112,7 +112,7 @@
         "rent": {
           "deposit": "549만원 ~ 4,458만 2,000원",
           "monthly": "10만 6,830원 ~ 29만 2,500원 (월)",
-          "conversion": "(증액 전환이율) 연 6%"
+          "conversion": "증액 전환이율 연 6% · 감액 전환이율 연 3.5%"
         },
         "forms": [
           {
