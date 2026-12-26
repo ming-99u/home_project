@@ -138,7 +138,8 @@ class ConversionRateTest(unittest.TestCase):
     def test_rate_sentence_is_preferred(self):
         program = NormalizedProgram(source="lh", source_id="x", name="t", url="")
         rent = refine.rent_facts(RENT_TABLE_1105, program)
-        self.assertEqual(rent.get("conversion"), "(증액 전환이율) 연 6%")
+        # 2026-12-26 — 증액·감액 전환이율이 함께 있는 공고문은 둘 다 적는다(증액 먼저 · 계산기 기본 모드)
+        self.assertEqual(rent.get("conversion"), "증액 전환이율 연 6% · 감액 전환이율 연 3.5%")
 
     def test_hwpx_one_line_row(self):
         # HWPX 는 표 한 행을 한 줄로 풀어 놓아 칸을 통째로 고르면 '최대 60%'가 섞인다
