@@ -6,7 +6,7 @@ GitHub App 권한상 이 저장소의 `.github/workflows/*.yml` 로 바로 push 
 | 파일 | 언제 | 하는 일 |
 |---|---|---|
 | `ci.yml` | push·PR | `tsc`, `eslint`, `npm test`, `pytest`, `ruff` |
-| `daily-collect.yml` | 매일 21:15 UTC (06:15 KST) | LH·SH·GH 수집 + 첨부 추출 + 규칙 가공(초안) + Supabase 반영(새 글은 비공개 `pending`, 마감 글 자동 내림) + 원문 다시 채우기(`source-refill`, 하루 10건) + AI 가공 대기열 내보내기 + 청약·입주 현장 후기 수집 |
+| `daily-collect.yml` | 손으로(dispatch)만 — 예약 크론 없음(2026-12-26) | LH·SH·GH 수집 + 첨부 추출 + 규칙 가공(초안) + Supabase 반영(새 글은 비공개 `pending`, 마감 글 자동 내림) + 원문 다시 채우기(`source-refill`, 하루 10건) + AI 가공 대기열 내보내기 + 청약·입주 현장 후기 수집 |
 | `ai-apply.yml` | 피클이 결과를 올리면(dispatch)·매일 09:20 KST 안전망·손으로 | 피클이 쓴 AI 2차 가공 결과를 검사·반영하고 **통과한 새 글을 공개**, 이어서 다음 묶음을 내보낸 뒤 공개·갱신분이 있으면 사이트를 다시 배포한다 — `docs/ai-refine.md` |
 | `refine.yml` | 손으로 | 다시 수집(본문 생략) → `refined.json` artifact |
 | `apply-refined.yml` | 손으로 | `refined.json` artifact → Supabase 반영 |
