@@ -1,6 +1,7 @@
 /**
- * NextAuth.js v5 설정 (Supabase members)
- * 이메일/비밀번호 + Google 소셜 로그인 지원
+ * NextAuth.js v5 설정 (Supabase home_members)
+ * 이메일/비밀번호 + 카카오·네이버·Google 소셜 로그인 (키가 설정된 것만 켠다)
+ * Google 콜백: https://home.mmooaa.com/api/auth/callback/google
  */
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
@@ -9,14 +10,15 @@ import Kakao from "next-auth/providers/kakao";
 import Naver from "next-auth/providers/naver";
 import bcrypt from "bcryptjs";
 import { isAdminEmail } from "./admin-email";
+import { authSecret, providerCredentials } from "./oauth-providers";
 import { findMemberByEmail, findMemberBySocial, findMemberById, createMember, touchMemberLogin } from "./db-member";
 
 /** 어떤 소셜이 켜져 있는지는 oauth-providers 가 정한다 (약관·방침 문구도 같은 값을 쓴다) */
 export { enabledProviders } from "./oauth-providers";
 
-function configured(idKey: string, secretKey: string): boolean {
-  return !!process.env[idKey] && !!process.env[secretKey];
-}
+const kakao = providerCredentials("kakao");
+const naver = providerCredentials("naver");
+const google = providerCredentials("google");
 
 const providers = [
   // 이메일 + 비밀번호 로그인
@@ -49,31 +51,18 @@ const providers = [
     },
   }),
 
-  // 소셜 — 키가 설정된 것만 켠다
-  ...(configured("KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET")
-    ? [Kakao({
-        clientId: process.env.KAKAO_CLIENT_ID!,
-        clientSecret: process.env.KAKAO_CLIENT_SECRET!,
-      })]
-    : []),
-  ...(configured("NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET")
-    ? [Naver({
-        clientId: process.env.NAVER_CLIENT_ID!,
-        clientSecret: process.env.NAVER_CLIENT_SECRET!,
-      })]
-    : []),
-  ...(configured("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET")
-    ? [Google({
-        clientId: process.env.GOOGLE_CLIENT_ID!,
-        clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
-      })]
-    : []),
+  // 소셜 — 키가 설정된 것만 켠다 (구글은 GOOGLE_OAUTH_* 공통 이름도 받는다)
+  ...(kakao ? [Kakao(kakao)] : []),
+  ...(naver ? [Naver(naver)] : []),
+  ...(google ? [Google(google)] : []),
 ];
 
 const SOCIAL_PROVIDERS = new Set(["kakao", "naver", "google"]);
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   providers,
+  // AUTH_SECRET 우선, NEXTAUTH_SECRET 폴백 (oauth-providers.authSecret)
+  secret: authSecret(),
   trustHost: true,
 
   callbacks: {

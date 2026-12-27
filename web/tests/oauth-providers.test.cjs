@@ -10,9 +10,15 @@ const code = ts.transpileModule(fs.readFileSync(path.join(__dirname, '../lib/oau
 }).outputText;
 const mod = { exports: {} };
 new Function('exports', 'require', 'module', code)(mod.exports, require, mod);
-const { PROVIDER_META, PROVIDER_ORDER, enabledProviders, enabledProviderNames } = mod.exports;
+const { PROVIDER_META, PROVIDER_ORDER, enabledProviders, enabledProviderNames, providerCredentials, authSecret } = mod.exports;
 
-const KEYS = ['KAKAO', 'NAVER', 'GOOGLE'].flatMap((k) => [`${k}_CLIENT_ID`, `${k}_CLIENT_SECRET`]);
+const KEYS = [
+  ...['KAKAO', 'NAVER', 'GOOGLE'].flatMap((k) => [`${k}_CLIENT_ID`, `${k}_CLIENT_SECRET`]),
+  'GOOGLE_OAUTH_CLIENT_ID',
+  'GOOGLE_OAUTH_CLIENT_SECRET',
+  'AUTH_SECRET',
+  'NEXTAUTH_SECRET',
+];
 
 /** env 를 그 조합으로 바꿔 놓고 fn 을 돌린다 — enabledProviders 는 부를 때마다 env 를 읽는다 */
 function inEnv(env, fn) {
@@ -43,7 +49,45 @@ inEnv({ NAVER_CLIENT_ID: 'x', NAVER_CLIENT_SECRET: 'y', KAKAO_CLIENT_ID: 'a', KA
 
 inEnv({ GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b' }, () => {
   assert.equal(enabledProviderNames(), '구글');
+  assert.deepEqual(providerCredentials('google'), { clientId: 'a', clientSecret: 'b' });
 });
+
+// 네 모아 사이트 공통 이름 GOOGLE_OAUTH_* 만 있어도 구글이 켜진다
+inEnv({ GOOGLE_OAUTH_CLIENT_ID: 'oa', GOOGLE_OAUTH_CLIENT_SECRET: 'ob' }, () => {
+  assert.deepEqual(enabledProviders(), ['google']);
+  assert.deepEqual(providerCredentials('google'), { clientId: 'oa', clientSecret: 'ob' });
+});
+
+// 공통 이름 쌍이 완성돼 있으면 기존 이름보다 먼저 쓴다
+inEnv(
+  {
+    GOOGLE_OAUTH_CLIENT_ID: 'oa',
+    GOOGLE_OAUTH_CLIENT_SECRET: 'ob',
+    GOOGLE_CLIENT_ID: 'a',
+    GOOGLE_CLIENT_SECRET: 'b',
+  },
+  () => assert.deepEqual(providerCredentials('google'), { clientId: 'oa', clientSecret: 'ob' })
+);
+
+// 공통 이름이 반쪽이면 기존 이름 쌍으로 떨어진다 — 이름이 다른 키를 섞지 않는다
+inEnv({ GOOGLE_OAUTH_CLIENT_ID: 'oa', GOOGLE_CLIENT_ID: 'a', GOOGLE_CLIENT_SECRET: 'b' }, () => {
+  assert.deepEqual(providerCredentials('google'), { clientId: 'a', clientSecret: 'b' });
+});
+inEnv({ GOOGLE_OAUTH_CLIENT_ID: 'oa', GOOGLE_CLIENT_SECRET: 'b' }, () => {
+  assert.equal(providerCredentials('google'), null);
+  assert.deepEqual(enabledProviders(), []);
+});
+
+// 카카오·네이버는 기존 이름만 — 공통 이름 별칭은 구글 전용이다
+inEnv({ KAKAO_CLIENT_ID: 'a', KAKAO_CLIENT_SECRET: 'b' }, () => {
+  assert.deepEqual(providerCredentials('kakao'), { clientId: 'a', clientSecret: 'b' });
+  assert.equal(providerCredentials('naver'), null);
+});
+
+// NextAuth 서명 키 — AUTH_SECRET 우선, NEXTAUTH_SECRET 폴백, 둘 다 없으면 undefined
+inEnv({}, () => assert.equal(authSecret(), undefined));
+inEnv({ NEXTAUTH_SECRET: 'old' }, () => assert.equal(authSecret(), 'old'));
+inEnv({ AUTH_SECRET: 'new', NEXTAUTH_SECRET: 'old' }, () => assert.equal(authSecret(), 'new'));
 
 // 산문용 짧은 이름이 세 곳 모두 있어야 한다 (없으면 문구에 undefined 가 찍힌다)
 for (const id of PROVIDER_ORDER) assert.ok(PROVIDER_META[id].short, id);
