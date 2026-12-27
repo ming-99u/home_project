@@ -37,7 +37,9 @@ export default function SocialButtons({
   callbackUrl: string;
 }) {
   const list = PROVIDER_ORDER.filter((id) => enabled.includes(id));
-  if (list.length === 0) return null;
+  // 구글은 네 모아 사이트 공통으로 여는 중이라, 키가 아직 없으면 '준비 중'으로 알린다.
+  // 카카오·네이버는 예전처럼 켜진 것만 보여준다.
+  const googlePending = !enabled.includes("google");
 
   return (
     <div className="space-y-2">
@@ -60,6 +62,22 @@ export default function SocialButtons({
           </button>
         );
       })}
+      {googlePending && (
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          className="flex h-11 w-full cursor-not-allowed items-center justify-center gap-2.5 rounded-[var(--r-md)] text-[14.5px] font-semibold opacity-50"
+          style={{
+            background: PROVIDER_META.google.bg,
+            color: PROVIDER_META.google.fg,
+            border: `1px solid ${PROVIDER_META.google.border}`,
+          }}
+        >
+          <ProviderMark id="google" />
+          Google 로그인 준비 중
+        </button>
+      )}
     </div>
   );
 }

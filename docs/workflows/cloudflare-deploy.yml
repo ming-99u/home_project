@@ -7,6 +7,11 @@ name: Cloudflare 배포 (공공임대모아)
 #   SUPABASE_SERVICE_ROLE_KEY                     — 사이트가 DB 를 읽고 쓸 때 (복지모아와 같은 프로젝트의 키).
 #                                                   빌드 중에도 DB 를 읽는다
 #   AUTH_SECRET (선택)                            — 비워 두면 첫 배포 때 한 번 만들어 Worker 에만 넣는다
+#   GOOGLE_OAUTH_CLIENT_ID · GOOGLE_OAUTH_CLIENT_SECRET (선택) — Google 로그인. 넣으면 배포 때 Worker 에도 넣는다.
+#                                                   기존 이름 GOOGLE_CLIENT_ID · GOOGLE_CLIENT_SECRET 도 받는다.
+#                                                   Google 콘솔 리디렉션 URI: https://home.mmooaa.com/api/auth/callback/google
+#   KAKAO_CLIENT_ID/SECRET · NAVER_CLIENT_ID/SECRET (선택) — 카카오·네이버 로그인(같은 방식)
+#   ADMIN_EMAILS (선택)                           — 운영자 이메일(쉼표 구분). 넣으면 Worker 에도 넣는다
 #   PII_ENC_KEY · PII_INDEX_KEY (선택)            — 개인정보 암·복호화·이메일 조회 열쇠(base64 32바이트).
 #                                                   비워 두면 첫 배포 때 한 번 만들어 Worker 에만 넣는다.
 #                                                   ★ 이미 넣은 열쇠는 배포해도 바꾸지 않는다 — 바꾸면 쌓인 암호문을 못 푼다
@@ -16,6 +21,8 @@ name: Cloudflare 배포 (공공임대모아)
 # 이 워크플로가 대신 해 주는 것 — Cloudflare 화면에서 따로 할 필요가 없다
 #   · R2 버킷(home-project-inc-cache)이 없으면 만든다
 #   · Worker 비밀값 SUPABASE_URL · SUPABASE_SERVICE_KEY · AUTH_SECRET 을 배포 뒤에 넣는다
+#   · 소셜 로그인 키(GOOGLE_OAUTH_* 등)·ADMIN_EMAILS 도 GitHub Secret 에 있으면 Worker 에 넣는다
+#     (없으면 건드리지 않는다 — Worker 에 손으로 넣은 값은 그대로 남는다)
 #   · 개인정보 열쇠 PII_ENC_KEY · PII_INDEX_KEY 도 배포 뒤에 넣는다(없을 때만 새로 만든다)
 #
 # PII 열쇠가 Worker 에 없으면 가입·이메일 중복확인·로그인이 전부 500 으로 막힌다(2026-12-01 교원모아에서 겪은 일).
@@ -103,6 +110,14 @@ jobs:
           NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION: ${{ vars.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION }}
           # 빌드 중에 DB 를 읽는 페이지가 있다 — 사이트 코드가 읽는 이름(SUPABASE_SERVICE_KEY)으로 넘긴다
           SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          KAKAO_CLIENT_ID: ${{ secrets.KAKAO_CLIENT_ID }}
+          KAKAO_CLIENT_SECRET: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          NAVER_CLIENT_ID: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET: ${{ secrets.NAVER_CLIENT_SECRET }}
           AUTH_SECRET: ${{ secrets.AUTH_SECRET }}
           NEXTAUTH_SECRET: ${{ secrets.AUTH_SECRET }}
 
@@ -120,6 +135,15 @@ jobs:
           AUTH_SECRET_VALUE: ${{ secrets.AUTH_SECRET }}
           PII_ENC_KEY_VALUE: ${{ secrets.PII_ENC_KEY }}
           PII_INDEX_KEY_VALUE: ${{ secrets.PII_INDEX_KEY }}
+          GOOGLE_OAUTH_CLIENT_ID_VALUE: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}
+          GOOGLE_OAUTH_CLIENT_SECRET_VALUE: ${{ secrets.GOOGLE_OAUTH_CLIENT_SECRET }}
+          GOOGLE_CLIENT_ID_VALUE: ${{ secrets.GOOGLE_CLIENT_ID }}
+          GOOGLE_CLIENT_SECRET_VALUE: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+          KAKAO_CLIENT_ID_VALUE: ${{ secrets.KAKAO_CLIENT_ID }}
+          KAKAO_CLIENT_SECRET_VALUE: ${{ secrets.KAKAO_CLIENT_SECRET }}
+          NAVER_CLIENT_ID_VALUE: ${{ secrets.NAVER_CLIENT_ID }}
+          NAVER_CLIENT_SECRET_VALUE: ${{ secrets.NAVER_CLIENT_SECRET }}
+          ADMIN_EMAILS_VALUE: ${{ secrets.ADMIN_EMAILS }}
         run: |
           set -euo pipefail
           umask 077
@@ -164,6 +188,19 @@ jobs:
                   value = base64.b64encode(secrets.token_bytes(32)).decode()
                   print(f"{name} 이 없어 새로 만들어 Worker 에 넣습니다(값은 출력하지 않습니다).")
               out[name] = value
+
+          # 소셜 로그인 키·운영자 이메일 — GitHub Secret 에 값이 있을 때만 Worker 에 넣는다.
+          # 비어 있으면 건드리지 않으므로, Worker 에 손으로 넣은 값은 배포해도 남는다.
+          for name in (
+              "GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
+              "GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET",
+              "KAKAO_CLIENT_ID", "KAKAO_CLIENT_SECRET",
+              "NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET",
+              "ADMIN_EMAILS",
+          ):
+              value = os.environ.get(name + "_VALUE")
+              if value:
+                  out[name] = value
 
           json.dump(out, open(sys.argv[1], "w"))
           print("넣을 비밀값:", ", ".join(sorted(out)))
