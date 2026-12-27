@@ -2379,7 +2379,9 @@ def rent_money(text: str) -> tuple[tuple[int | None, int | None], tuple[int | No
 _ROW_HEADER = re.compile(r"보증금[^\n]{0,20}?임대료")
 # 금액만 — 호수(`501호`)·면적(`34.29`)은 금액이 아니다
 # 쉼표 앞뒤 공백(`37 ,620,000`)도 같은 금액이다 — PDF 추출이 띄어 놓은 줄(2026-12-25 sh:315491)
-_ROW_MONEY = re.compile(r"\d{1,3}(?:[ \t]*,[ \t]*\d{3})+|\d{4,}")
+# 2026-12-27 lh:…1226 — 면적이 소수로 풀린 `59.688000000000002`·`17.9024` 의 소수 조각
+#   (`688000000000002`·`9024`)을 금액으로 세지 않는다. 소수점·숫자에 붙은 조각은 버린다.
+_ROW_MONEY = re.compile(r"(?<![.\d])(?:\d{1,3}(?:[ \t]*,[ \t]*\d{3})+|\d{4,})(?![.\d])")
 # SH '상세' 공급주택목록 8열 표 — 임대보증금(원)·임대료(원)·임대보증금(천원)·임대료(원) 가 두 번(60%·70%)
 #   sh:315491: 한 행 `37 구로구 아이유하임 3A … 83,520,000 860,700 206,850 172,100 97,440,000 1,004,100 241,310 200,800`
 #   — 기본열(보증금 원·월세 원)은 1·2번째와 5·6번째, 3·7번째는 천원 단위 보증금(전세형 상한)이다.
@@ -2461,6 +2463,10 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
         for row in lines[index + 1 : index + 500]:  # 표가 끝나는 줄에서 break 한다
             if not row.strip():
                 continue  # 표 안의 빈 줄 — 같은 표가 이어진다(lh:…1206)
+            # 2026-12-27 lh:…1226 — 임대조건이 아직 정해지지 않은 행(`임대조건 산정중(추후 안내예정)`).
+            #   면적 소수 조각만 숫자로 남아 표를 닫아 버렸다(5~68호 64행 연속). 같은 표가 이어지므로 건너뛴다.
+            if "산정중" in (compact := re.sub(r"\s+", "", row)) or "추후안내" in compact:
+                continue
             amounts = [_num_value(token) for token in _ROW_MONEY.findall(row)]
             if not amounts and _ROW_GROUP.match(row):
                 continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)
