@@ -193,7 +193,10 @@ _DATE = re.compile(r"(20\d{2})\s*[.\-/년]\s*(\d{1,2})\s*[.\-/월]\s*(\d{1,2})")
 _PERIOD = re.compile(
     # 라벨은 `접수기간`·`신청기간` 말고 `모집신청일`·`접수일` 처럼 '일'로 끝나는 표기도 있다
     #   (2026-12-10 sh-314619: "모집공고일 이후 상시 접수 (모집신청일: 2026년 12월 9일(수) ~ 2026년 12월 15일(화))")
-    r"(?:접수|신청)\s*(?:기간|일정|일)?\s*[:：]?\s*"
+    # 2026-12-28 sh:315392·315262: SH 상세 본문의 표 글자 추출이 라벨 글자 사이에 공백을 넣는다
+    #   (`▷ 접 수 기 간 : 2026.12.28.(월) ~ 2027.01.04.(월) 까지`) — 라벨의 글자 사이 공백을 허용한다.
+    #   `입주신청기간` 라벨은 가운데 `신청기간` 이 그대로 걸린다.
+    r"(?:접\s*수|신\s*청)\s*(?:기\s*간|일\s*정|일)?\s*[:：]?\s*"
     r"(20\d{2}[.\-/년]\s*\d{1,2}[.\-/월]\s*\d{1,2}\s*일?\.?)\s*(?:\([^)]{0,12}\))?\s*(?:10:00)?\s*[~∼\-–]\s*"
     r"(?:(20\d{2})[.\-/년]\s*)?(\d{1,2})[.\-/월]\s*(\d{1,2})"
 )
@@ -778,7 +781,7 @@ def reconcile_schedule_with_notice(notice: object, schedule: dict[str, str]) -> 
 #   서류제출기간으로 오인해 모집기간을 통째로 비웠다(sh:314905·314336·314244 — 카드가 '기간 확인'으로
 #   남고 마감돼도 내려가지 않았다). '기간·일정'이 붙은 라벨만 서류제출기간으로 본다 — SH 는
 #   '서류접수'를 신청 접수(모집기간)라는 뜻으로 쓴다.
-_PERIOD_NOT_APPLY = re.compile(r"서류\s*(?:제출|접수)?\s*(?:기간|일정)\s*[:：]?\s*$")
+_PERIOD_NOT_APPLY = re.compile(r"서류\s*(?:제출|접\s*수)?\s*(?:기\s*간|일\s*정)\s*[:：]?\s*$")
 
 
 def parse_period(text: object) -> tuple[str | None, str | None]:
@@ -896,12 +899,18 @@ def schedule_block_period(text: object, *, reference: object = None) -> tuple[st
                 ranges.add(found)
         if len(ranges) == 1:
             return next(iter(ranges))
+        # 2) 라벨이 먼저 줄마다 풀리고 날짜가 그 순서대로 나오는 표 — 맨 앞 칸 `입주신청기간` 의 날짜가 접수 기간이다
+        labeled = _labeled_apply_period(block, reference_date)
+        if labeled:
+            return labeled
     return None
 
 
 # 세로로 풀린 모집일정 표의 칸 이름 — 줄 하나가 이름 하나다(sh:314905 의 PDF)
 _SCHEDULE_STEP_LABELS = (
     "모집공고",
+    "입주신청기간",
+    "입주신청",
     "신청접수",
     "서류접수",
     "인터넷접수",
@@ -917,8 +926,12 @@ _SCHEDULE_STEP_LABELS = (
     "계약체결",
 )
 # 그중 신청 접수를 뜻하는 칸 — SH 는 '서류접수'를 신청 접수로 쓴다(공고문 모집일정 표)
-_APPLY_STEP_LABELS = ("신청접수", "서류접수", "인터넷접수", "청약신청")
+_APPLY_STEP_LABELS = ("신청접수", "서류접수", "인터넷접수", "청약신청", "입주신청기간", "입주신청")
+# 라벨 블록의 **맨 앞 칸**이 신청 기간인 표 — 그 라벨 다음 첫 날짜 묶음이 접수 기간이다 (2026-12-28 sh:315392·315262)
+_START_APPLY_LABELS = ("입주신청기간", "입주신청")
 _RANGE_TAIL = ("~", "∼", "～", "–", "-")
+# 구간 표시만 있는 줄 — 앞의 하루짜리 날짜와 뒤 날짜를 한 구간으로 묶는다
+_RANGE_TILDE = ("~", "∼", "～")
 
 
 def _step_label(line: str) -> str | None:
@@ -926,7 +939,58 @@ def _step_label(line: str) -> str | None:
     text = clean(line).strip(" ⇨→⇒➡▶▸·")
     if text in _SCHEDULE_STEP_LABELS:
         return text
+    compact = text.replace(" ", "")
+    # 자간이 벌어진 라벨(`입 주 신 청 기 간`)도 같은 이름으로 본다
+    if compact in _SCHEDULE_STEP_LABELS:
+        return compact
     return None
+
+
+def _schedule_groups(lines: list[str], reference: dt.date | None) -> list[tuple[str, str]]:
+    """모집일정 표의 날짜 묶음 — 한 줄에 적힌 구간과 `시작 / ~ / 끝` 으로 나뉜 구간을 모은다.
+
+    2026-12-28 sh:315392·315262 공고문(PDF 글자 추출)은 표를 세로로 풀어 구간 표시 `~` 만 한 줄에 둔다:
+
+        26.12.28.(월)
+        ~
+        27.01.04.(월)
+
+    앞의 하루짜리 날짜를 시작으로 되돌려 다음 날짜와 한 구간으로 묶는다. `~` 뒤에 날짜가 아닌
+    다른 칸(`계약 전`)이 오면 구간이 아니므로 하루짜리로 되돌린다.
+    """
+    groups: list[tuple[str, str]] = []
+    pending: str | None = None
+    bare = False
+    for raw in lines:
+        line = clean(raw)
+        if not line or _step_label(line):
+            continue
+        if line in _RANGE_TILDE:
+            if pending is None and groups and groups[-1][0] == groups[-1][1]:
+                pending = groups.pop()[0]
+                bare = True
+            continue
+        found = _period_in_cell(line, reference)
+        if not found:
+            if bare and pending is not None:
+                groups.append((pending, pending))
+                pending = None
+                bare = False
+            continue
+        open_end = line.rstrip().endswith(_RANGE_TAIL)
+        if pending:  # 앞 줄이 '시작~' 으로 끝났거나 `~` 한 줄이었다 — 이 줄이 끝날
+            groups.append((pending, max(found[0], pending)))
+            pending = None
+            bare = False
+        elif found[0] != found[1]:
+            groups.append(found)
+        elif open_end:
+            pending = found[0]
+        else:
+            groups.append(found)
+    if pending:
+        groups.append((pending, pending))
+    return groups
 
 
 def _vertical_schedule_period(block: str, reference: dt.date | None) -> tuple[str, str] | None:
@@ -942,10 +1006,10 @@ def _vertical_schedule_period(block: str, reference: dt.date | None) -> tuple[st
     이름과 날짜 묶음의 **개수가 같으면** 자리로 짝지어, 신청 접수 칸의 구간을 고른다.
     개수가 다르면 고르지 않는다(다른 표·'개별안내' 칸이 섞이면 자리가 어긋난다) —
     그때는 부름 받은 쪽(`schedule_block_period`)이 구간 하나뿐일 때만 쓴다.
+    날짜가 `시작 / ~ / 끝` 으로 줄마다 끊긴 표는 `_schedule_groups` 가 한 구간으로 묶는다.
     """
     labels: list[str] = []
-    groups: list[tuple[str, str]] = []
-    pending: str | None = None
+    date_lines: list[str] = []
     for raw in block.splitlines():
         line = clean(raw)
         if not line:
@@ -954,27 +1018,42 @@ def _vertical_schedule_period(block: str, reference: dt.date | None) -> tuple[st
         if label:
             labels.append(label)
             continue
-        found = _period_in_cell(line, reference)
-        if not found:
-            continue
-        open_end = line.rstrip().endswith(_RANGE_TAIL)
-        if pending:  # 앞 줄이 '시작~' 으로 끝났다 — 이 줄이 끝날
-            groups.append((pending, max(found[0], pending)))
-            pending = None
-        elif found[0] != found[1]:
-            groups.append(found)
-        elif open_end:
-            pending = found[0]
-        else:
-            groups.append(found)
-    if pending:
-        groups.append((pending, pending))
+        date_lines.append(raw)
+    groups = _schedule_groups(date_lines, reference)
     if len(labels) < 2 or len(labels) != len(groups):
         return None
     for index, label in enumerate(labels):
         if label in _APPLY_STEP_LABELS:
             return groups[index]
     return None
+
+
+def _labeled_apply_period(block: str, reference: dt.date | None) -> tuple[str, str] | None:
+    """`입주신청기간` 라벨 다음에 나오는 첫 날짜 묶음이 접수 기간이다.
+
+    2026-12-28 sh:315392·315262 공고문(PDF 글자 추출)은 칸 이름을 먼저 줄마다 풀고
+    날짜를 그 순서대로 적는다 — 다른 칸 이름(`계약 대상자 및 예비 대상자 발표`·`주택 열람`)이
+    한 줄에 안 들어가 `_step_label` 이 칸 수를 다 맞추지 못하므로, 맨 앞 칸 `입주신청기간`
+    바로 다음 첫 날짜 묶음을 접수 기간으로 본다:
+
+        입주신청기간 ⇨ 계약 대상자 및 예비 대상자 발표 ⇨ 주택 열람 ⇨ 자격검증 … ⇨ 계약체결
+        26.12.28.(월) / ~ / 27.01.04.(월) / 27.01.05.(화) / 01월 05일 / ~ / 01월 12일 …
+    """
+    lines = block.splitlines()
+    start = -1
+    for index, raw in enumerate(lines):
+        label = _step_label(raw)
+        if not label:
+            continue
+        # 앞에 다른 일정 칸(`모집공고` 등)이 있으면 첫 날짜 묶음은 접수 기간이 아니다
+        if label not in _START_APPLY_LABELS:
+            return None
+        start = index
+        break
+    if start < 0:
+        return None
+    groups = _schedule_groups(lines[start + 1 :], reference)
+    return groups[0] if groups else None
 
 
 def recruit_period_from_table(text: object, *, reference: object = None) -> tuple[str | None, str | None]:

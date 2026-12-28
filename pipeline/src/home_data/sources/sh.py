@@ -547,12 +547,23 @@ def _complex_name(title: str) -> str:
     return clean_complex_name(match.group(1)) if match else ""
 
 
+# SH 게시판 본문 맨 앞에 늘 붙는 번호 달린 사이트 공통 유의사항 — 공고 내용이 아니라 요약 후보가 아니다.
+#   1.토지지원리츠 사회주택은 서울주택도시개발공사가 직접 공급하는 주택이 아닙니다. …
+#   6.본 게시글은 27. 1. 28. 일까지 게시될 예정입니다.
+#   (2026-12-28 sh:315392·315262 — 첫 불릿이 요약·본문(content_html)으로 나갔다)
+#   날짜(`2026.12.28.`)는 번호가 아니므로 점 다음이 숫자가 아닐 때만 불릿으로 본다.
+_NUMBERED_NOTICE = re.compile(r"^\s*\d{1,2}\s*[.．]\s*(?=\D)")
+
+
 def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
         if normalize.looks_like_script(line):
             continue
         # 면책·서비스 안내 문장은 요약이 아니다 (2026-12-10)
         if normalize.is_boilerplate_summary(line) or normalize.is_filename_line(line):
+            continue
+        # 번호 붙은 유의사항 불릿(`1.토지지원리츠 … 아닙니다.`)은 건너뛴다 (2026-12-28)
+        if _NUMBERED_NOTICE.match(line):
             continue
         if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
             return line
