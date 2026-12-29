@@ -523,6 +523,13 @@ _ONLINE = re.compile(
 )
 # 우편 접수처 주소 — "- 주소 : 서울시 양천구 목동로1길 24 사회복지법인 프리웰"
 _POSTAL_ADDRESS = re.compile(r"주소\s*[:：]\s*([^\n]{4,80})")
+# 현장 접수가 제한 대상만인 문구 — "장애인 및 65세 이상의 고령자 등 온라인 접수가 어려우신 분에 한하여 현장접수"
+#   2026-12-29 lh:…1241: 이 문구와 함께 `현장 신청접수 장소`가 있어도 현장 접수만 받는 공고가 아니다 —
+#   인터넷(LH청약플러스)이 주 접수 경로이고 현장 접수는 장애인·고령자 등만이다.
+_ONSITE_LIMITED = re.compile(
+    r"(?:인터넷|온라인)[^.\n]{0,12}어려[^.\n]{0,20}(?:분|경우)[^.\n]{0,12}(?:한하여|한|만)\s*현장"
+    r"|(?:장애인|고령자|65세)[^.\n]{0,30}(?:만|한하여)[^.\n]{0,20}현장\s*(?:접수|신청|방문)"
+)
 
 
 def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
@@ -569,6 +576,12 @@ def apply_method(text: str, *, default: str = DEFAULT_APPLY_METHOD) -> str:
             place = normalize.clean(mention.group(0))
     if only_on_site:
         return f"현장 접수 — {place}" if place else "현장 접수"
+    if _ONLINE.search(body) and _ONSITE_LIMITED.search(body):
+        # 2026-12-29 lh:…1241 — 인터넷 접수가 기본이고 현장 접수는 장애인·65세 이상 등만 받는다.
+        #   현장 접수 장소가 있다는 이유로 주 접수 경로(인터넷 LH청약플러스)를 덮지 않는다.
+        base = default or DEFAULT_APPLY_METHOD
+        note = _limited_onsite_note(body, place)
+        return f"{base} — {note}" if note else base
     if place and (site_places or any(word in place for word in _ONSITE_PLACES)):
         return f"현장 접수 — {place}"
     if _ONLINE.search(body):
@@ -607,13 +620,31 @@ def _email_place(text: str) -> str:
     return ""
 
 
+def _limited_onsite_note(body: str, place: str) -> str:
+    """`현장 접수는 장애인·65세 이상 고령자 등만 …` — 제한 현장 접수의 일정·장소를 한 줄로."""
+    note = "현장 접수는 장애인·65세 이상 고령자 등만"
+    period = ""
+    match = re.search(r"\[현장\s*접수\]\s*([^|\[]+)", body)
+    if match:
+        period = re.sub(r"\(\s*점심시간[^)]*\)", "", match.group(1))
+        period = re.sub(r"\s+", " ", period.strip(" ‘'’")).strip()
+        if not re.search(r"\d", period):
+            period = ""
+    short_place = place.rsplit(",", 1)[-1].strip() if place else ""
+    tail = " ".join(part for part in (period, short_place) if part)
+    # 일정·장소 같은 제한 현장 접수의 구체 내용이 없으면 붙이지 않는다 — 온라인 기본값만 (lh:…1185)
+    if not tail:
+        return ""
+    return f"{note} {tail}".strip()
+
+
 def _onsite_place(text: str) -> str:
     match = re.search(r"(?:현장\s*방문\s*)?접수\s*장소\s*[:：]\s*([^\n]{2,80})", text)
     if not match:
         return ""
     value = normalize.clean(match.group(1))
     # 값 뒤에 다음 항목(당첨자발표·전화번호…)이 이어 붙는다 — 주소/기관 이름까지만 쓴다
-    value = re.split(r"\s+-\s+|\s+/\s+|당첨자|전화번호|운영기간|접수기간|모집공고일|☎|\(", value)[0].strip()
+    value = re.split(r"\s+-\s+|\s+/\s+|\s+•\s*|당첨자|전화번호|운영기간|접수기간|모집공고일|☎|\(", value)[0].strip()
     return value[:40]
 
 

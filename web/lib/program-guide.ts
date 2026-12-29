@@ -68,6 +68,8 @@ export interface ProgramGuide {
 }
 
 export interface UnitRow {
+  /** 단지명 — 표가 단지별로 나뉜 공고(`산본매화1`·`산본가야2`)에만 있다 */
+  complex?: string;
   /** 주택형 — 전용면적("26.34㎡")이거나 형 이름("26형")만 적힌 공고도 있다 */
   area: string;
   /** 가군/나군 같은 임대조건 묶음 — 없으면 빈 문자열 */
@@ -261,7 +263,8 @@ export function parseGuide(raw: unknown): ProgramGuide | null {
           if (!area || (!deposit && !monthly)) return null;
           const households = typeof o.households === "number" && o.households > 0 && o.households <= 5000 ? o.households : undefined;
           const group = typeof o.group === "string" ? o.group.trim().slice(0, 4) : undefined;
-          return { area, ...(group ? { group } : {}), ...(households ? { households } : {}), ...(deposit ? { deposit } : {}), ...(monthly ? { monthly } : {}) };
+          const complex = typeof o.complex === "string" ? o.complex.trim().slice(0, 20) : undefined;
+          return { area, ...(complex ? { complex } : {}), ...(group ? { group } : {}), ...(households ? { households } : {}), ...(deposit ? { deposit } : {}), ...(monthly ? { monthly } : {}) };
         })
         .filter((row): row is UnitRow => !!row)
         .slice(0, 12)

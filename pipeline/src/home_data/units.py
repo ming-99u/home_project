@@ -132,6 +132,27 @@ def _spot_key(spot: float | str) -> str:
     return spot if isinstance(spot, str) else f"{spot:g}"
 
 
+# 단지명 칸 — 표가 단지별로 나뉠 때 첫 칸에 `산본 매화1`·`산본 가야2` 처럼 적힌다 (2026-12-29 lh:…1242).
+#   머리줄은 `단지명 | 공급 형별 (㎡) | …` — 주소 표(`단지명 | 주 소 | 건설호수`)와 구분하려고 형별·가군 말이 함께 있을 때만 본다.
+_COMPLEX_HEADER = re.compile(r"^\s*단지\s*명\s*\|[^\n]*(?:형별|면적|세대수|가군|나군)")
+
+
+def _complex_cell(cell: str) -> str:
+    """`산본 매화1` → `산본매화1` — 단지명 칸이면 빈칸을 지우고, 형·금액·머리글이면 빈 문자열."""
+    text = re.sub(r"\s+", "", cell.strip())
+    if not (2 <= len(text) <= 20) or not re.search(r"[가-힣]", text):
+        return ""
+    if _area(cell) is not None or _type_label(cell) or _group_cell(cell):
+        return ""
+    if text.startswith(("단지명", "합계", "소계")):
+        return ""
+    return text
+
+
+def _has_complex_column(lines: list[str], start: int, end: int) -> bool:
+    return any(_COMPLEX_HEADER.match(line) for line in lines[max(0, start) : end])
+
+
 # 모집지역이 여러 자치구에 걸친 표 — "모집지역 및 모집세대수" / "대상주택 소재지"
 #   1 모집지역 및 모집세대수 : 총 110세대
 #   구분 | 1인 가구(1형) | 대상주택 소재지
@@ -203,14 +224,17 @@ def parse_location(text: str) -> str:
 
 
 def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
-    """임대조건 표의 한 줄들 → [{spot, group, deposit, monthly}]
+    """임대조건 표의 한 줄들 → [{complex, spot, group, deposit, monthly}]
 
     spot 은 26.34(전용면적) 또는 '26형'(형 이름) — 표에 적힌 그대로 둔다.
+    `단지명` 칸이 있는 표(2026-12-29 lh:…1242)는 complex 를 붙이고, 첫 칸이 빈 줄은 위 단지명을 잇는다.
     """
     rows: list[dict[str, Any]] = []
     group = ""
     last_spot: float | str | None = None
     dual_income = False
+    has_complex = _has_complex_column(lines, anchor, anchor + 10)
+    complex_name = ""
     for line in lines[anchor : anchor + 80]:
         if "|" not in line:
             label = _UNIT_LABEL.search(line)
@@ -269,6 +293,14 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
                 class_cell = _class_cell(rest[0])
                 if class_cell:
                     explicit, rest = class_cell, rest[1:]
+        row_complex = complex_name
+        if has_complex:
+            # `산본 매화1 | 26 | …` — 주택형 앞 칸이 단지명이다. 다음 줄(`31 | …`)은 위 단지명을 잇는다.
+            if offset >= 1:
+                found_complex = _complex_cell(cells[0])
+                if found_complex:
+                    complex_name = found_complex
+                    row_complex = complex_name
         amounts = [v for v in (_money(c) for c in rest) if v is not None]
         if len(amounts) < 2:
             continue
@@ -303,34 +335,68 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
             #   저보증금·고월세라 12% 상한에 걸리고 있었다. 20% 로 넓힌다.
             if not (deposit * 0.002 <= monthly <= deposit * 0.2):
                 continue
-            rows.append(
-                {
-                    "spot": spot,
-                    "group": name[:20],
-                    "deposit": _won_text(deposit),
-                    "monthly": _won_text(monthly),
-                }
-            )
+            item: dict[str, Any] = {
+                "spot": spot,
+                "group": name[:20],
+                "deposit": _won_text(deposit),
+                "monthly": _won_text(monthly),
+            }
+            if row_complex:
+                item["complex"] = row_complex
+            rows.append(item)
     return rows
 
 
-def _households(lines: list[str], anchor: int) -> dict[str, int]:
-    """공급계획 표의 (주택형 → 세대수). '26.34 | 600 | ...'·'26형 | 60 | ...' 처럼 형 옆 정수."""
-    out: dict[str, int] = {}
-    for line in lines[max(0, anchor - 40) : anchor + 20]:
+def _households(lines: list[str], anchor: int) -> dict[tuple[str, str], int]:
+    """공급계획 표의 ((단지명, 주택형) → 세대수). '26.34 | 600 | ...'·'26형 | 60 | ...' 처럼 형 옆 정수.
+
+    2026-12-29 lh:…1242: 표 첫 칸이 `산본 매화1 | 26 | 745` 처럼 단지명이면 그 이름을 키에 넣는다 —
+    단지가 둘인데 이름을 빼면 뒤 단지 세대수가 앞 단지에 덧씌워지거나 버려진다.
+    """
+    out: dict[tuple[str, str], int] = {}
+    window = lines[max(0, anchor - 40) : anchor + 20]
+    has_complex = _has_complex_column(window, 0, len(window))
+    current_complex = ""
+    for line in window:
         if "|" not in line:
             continue
         cells = _cells(line)
         if len(cells) < 2:
             continue
+        index = 0
+        complex_name = current_complex
+        if has_complex and re.match(r"^\s*단지\s*명\s*$", cells[0]):
+            continue
+        if has_complex and _complex_cell(cells[0]):
+            complex_name = _complex_cell(cells[0])
+            current_complex = complex_name
+            index = 1
+        if len(cells) <= index + 1:
+            continue
         # 면적과 세대수가 **같은 줄에 나란히** 있어야 한다 — 표가 어긋나 다른 줄 숫자를 붙이지 않게
-        spot = _type_label(cells[0]) or _area(cells[0])
+        spot = _type_label(cells[index]) or _area(cells[index])
         if spot is None:
             continue
-        count = cells[1].replace(" ", "")
+        count = cells[index + 1].replace(" ", "")
         if count.isdigit() and 0 < int(count) <= 5000:
-            out.setdefault(_spot_key(spot), int(count))
+            out.setdefault((complex_name if has_complex else "", _spot_key(spot)), int(count))
     return out
+
+
+def _household_count(households: dict[tuple[str, str], int], complex_name: str, spot_key: str) -> int | None:
+    """(단지, 주택형) 세대수 — 정확한 형이 없으면 같은 면적의 A·B 형을 합산한다.
+
+    1242: 공급계획은 `31A 298`·`31B 297` 인데 임대조건 표는 `31` 행이다 → 매화1 31㎡ = 595호.
+    가야2 26㎡ 는 `26A 360`·`26B 180` → 540호. 임대조건 표의 `26`·`31` 처럼 숫자만 있을 때만 합산한다.
+    """
+    exact = households.get((complex_name, spot_key))
+    if exact:
+        return exact
+    if not re.fullmatch(r"\d{1,3}", spot_key):
+        return None
+    pattern = re.compile(re.escape(spot_key) + r"[A-Z]")
+    total = sum(count for (cx, key), count in households.items() if cx == complex_name and pattern.fullmatch(key))
+    return total or None
 
 
 def parse_units(text: str, limit: int = 12) -> list[dict[str, Any]]:
@@ -348,9 +414,10 @@ def parse_units(text: str, limit: int = 12) -> list[dict[str, Any]]:
         return []
     households = _households(lines, anchor)
     merged: list[dict[str, Any]] = []
-    seen: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str, str]] = set()
     for row in rows:
-        key = (_spot_key(row["spot"]), row["group"])
+        complex_name = row.get("complex", "")
+        key = (complex_name, _spot_key(row["spot"]), row["group"])
         if key in seen:
             continue
         seen.add(key)
@@ -361,7 +428,9 @@ def parse_units(text: str, limit: int = 12) -> list[dict[str, Any]]:
             "deposit": row["deposit"],
             "monthly": row["monthly"],
         }
-        count = households.get(_spot_key(row["spot"]))
+        if complex_name:
+            item["complex"] = complex_name
+        count = _household_count(households, complex_name, _spot_key(row["spot"]))
         if count:
             item["households"] = count
         merged.append(item)
