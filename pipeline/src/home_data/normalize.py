@@ -603,12 +603,26 @@ _SCHEDULE_NOTICE_LABELS: dict[str, tuple[str, ...]] = {
         "예비입주자 발표", "예비입주자발표", "예비자 발표", "발표일",
     ),
     "서류제출대상자발표": ("서류제출대상자 발표", "서류제출 대상자 발표", "서류제출대상자발표", "서류심사대상자 발표"),
-    "서류제출": ("서류제출기간", "서류 제출 기간", "서류제출", "서류 제출"),
+    "서류제출": ("서류제출 기간", "서류 제출 기간", "서류제출기간", "서류제출", "서류 제출"),
     "접수": ("신청기간", "신청 기간", "접수기간", "접수 기간"),
-    "계약": ("계약체결일", "계약 체결일", "계약체결", "계약 체결"),
+    # 2026-12-29 lh:…1241: 맨 앞 일정 흐름표의 `계약체결 ‘27.01.18.~22.` 는 접수 기간이 라벨과 짝이 어긋난 것이고,
+    #   실제 계약 기간은 `계약기간 : ’27.06.15.(화) 10:00 ~ 06.17.(목) 16:00` 에 있다 — 계약기간 라벨을 먼저 본다.
+    "계약": ("계약기간", "계약체결일", "계약 체결일", "계약체결", "계약 체결"),
 }
 # 네 자리 연도와 `'27.04.30` 같은 두 자리 연도 표기 — 공고문은 두 자리 연도를 흔히 쓴다
 _NOTICE_DATE = re.compile(r"(?:(20\d{2})|['‘’]?(\d{2}))\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})")
+# 축약 끝 날짜 — `‘27.06.15.~17.` · `’27.02.10.(수) 10:00 ~ 12.(금)` · `‘27.06.15.(화) ~ 06.17.(목)`
+#   2026-12-29 lh:…1241: 끝이 일만(17·12) 오거나 월.일만(06.17) 와서 `_NOTICE_DATE` 가 못 읽었다 →
+#   앞 날짜의 해·월을 채워 넣는다. 월·일이 앞 날짜보다 이르면 해를 넘긴 것이다.
+_NOTICE_ABBR_RANGE = re.compile(
+    r"(?:(20\d{2})|['‘’]?(\d{2}))\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})"
+    r"(?:\s*\.)?\s*(?:\([^)]{0,6}\))?"
+    r"(?:\s*\d{1,2}\s*[:시]\s*\d{1,2}(?:\s*분)?)?"
+    r"\s*[~∼\-–—]\s*(?:\([^)]{0,6}\))?\s*"
+    r"(?:(\d{1,2})\s*[.\-/]\s*)?(\d{1,2})(?!\d)(?!\s*[:시])"
+)
+# 구간 `~` 뒤의 축약 끝 날짜 — `12.(금)`·`06.17.(목)`
+_RANGE_END_ABBR = re.compile(r"(?:(\d{1,2})\s*[.\-/]\s*)?(\d{1,2})(?!\d)(?!\s*[:시])")
 
 
 def _notice_iso(match: re.Match[str]) -> str | None:
@@ -621,8 +635,32 @@ def _notice_iso(match: re.Match[str]) -> str | None:
         return None
 
 
+def _abbr_end_iso(start_year: int, start_month: int, start_day: int, month_text: str | None, day_text: str) -> str | None:
+    """앞 날짜의 해·월을 이어받아 축약 끝 날짜를 ISO 로 — 잘못된 날짜면 None."""
+    month = int(month_text) if month_text else start_month
+    day = int(day_text)
+    year = start_year + (1 if (month, day) < (start_month, start_day) else 0)
+    try:
+        return dt.date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+
+def _notice_range_ends(body: str) -> set[str]:
+    """`‘27.06.15.~17.`·`’27.02.10.(수) 10:00 ~ 12.(금)` 같은 축약 구간의 끝 날짜 → ISO 집합."""
+    out: set[str] = set()
+    for match in _NOTICE_ABBR_RANGE.finditer(body):
+        year = int(match.group(1)) if match.group(1) else 2000 + int(match.group(2))
+        if not plausible_year(year):
+            continue
+        end = _abbr_end_iso(year, int(match.group(3)), int(match.group(4)), match.group(5), match.group(6))
+        if end:
+            out.add(end)
+    return out
+
+
 def notice_dates(text: object) -> set[str]:
-    """공고문 글 속 날짜(네 자리 연도 + `'27.04.30` 같은 두 자리 연도) → ISO 집합."""
+    """공고문 글 속 날짜(네 자리 연도 + `'27.04.30` 같은 두 자리 연도 + 축약 끝 날짜) → ISO 집합."""
     body = str(text or "")
     out: set[str] = set()
     for match in _DATE.finditer(body):
@@ -634,6 +672,7 @@ def notice_dates(text: object) -> set[str]:
         day = _notice_iso(match)
         if day:
             out.add(day)
+    out.update(_notice_range_ends(body))
     return out
 
 
@@ -654,8 +693,12 @@ def notice_schedule_date(text: object, key: str) -> str | None:
 
 # 연도 없는 날짜 `1.11(월)` — lh:…1225 모집일정은 `1.4(월) ~ 1.6(수)`·`1.11(월) ~ 1.13(수)` 처럼 연도를 뺸다.
 _MONTH_DAY = re.compile(r"(?<![\d.])(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?!\d)(?!\.\d)")
-# 날짜 뒤 구간 연결(`1.11(월) ~ 1.13(수)` · `1.11.~1.13.`)
-_RANGE_AFTER = re.compile(r"^\s*(?:\([^)]{1,6}\))?\s*[~∼\-–—]\s*(?:\([^)]{1,6}\))?\s*")
+# 날짜 뒤 구간 연결(`1.11(월) ~ 1.13(수)` · `1.11.~1.13.` · `’27.06.15.(화) 10:00 ~ 06.17.(목)`)
+_RANGE_AFTER = re.compile(
+    r"^\s*\.?\s*(?:\([^)]{1,6}\))?\s*"
+    r"(?:\d{1,2}\s*[:시]\s*\d{1,2}(?:\s*분)?\s*)?"
+    r"[~∼\-–—]\s*(?:\([^)]{1,6}\))?\s*"
+)
 
 
 def _closest_date(month: int, day: int, anchor: dt.date) -> dt.date | None:
@@ -683,6 +726,13 @@ def _tail_period(tail: str, anchor: dt.date | None) -> list[str]:
                 second = _NOTICE_DATE.search(rest, joined.end())
                 if second:
                     end_day = _notice_iso(second)
+                    if end_day:
+                        return [day, end_day]
+                # `~ 12.(금)`·`~ 06.17.(목)` — 끝 날짜가 축약돼 있다 (2026-12-29 lh:…1241)
+                abbr = _RANGE_END_ABBR.match(rest[joined.end() :])
+                if abbr:
+                    year = int(first.group(1)) if first.group(1) else 2000 + int(first.group(2))
+                    end_day = _abbr_end_iso(year, int(first.group(3)), int(first.group(4)), abbr.group(1), abbr.group(2))
                     if end_day:
                         return [day, end_day]
             return [day]
@@ -731,6 +781,13 @@ def notice_schedule_period(text: object, key: str, *, anchor: object = None) -> 
             if len(days) == 1:
                 return days[0].replace("-", ".")
             first, last = sorted(days)[:2]
+            if label == "계약기간":
+                # 집주인-LH 임대차 계약기간(여러 해)은 모집 일정의 계약 체결 기간이 아니다 (lh:…1166)
+                try:
+                    if (dt.date.fromisoformat(last) - dt.date.fromisoformat(first)).days > 366:
+                        continue
+                except ValueError:
+                    pass
             return f"{first.replace('-', '.')} ~ {last.replace('-', '.')}"
     return None
 

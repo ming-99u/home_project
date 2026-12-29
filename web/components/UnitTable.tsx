@@ -14,6 +14,7 @@ import type { UnitRow } from "@/lib/program-guide";
 
 export default function UnitTable({ units, location }: { units: UnitRow[]; location?: string }) {
   if (!units.length && !location) return null;
+  const hasComplex = units.some((row) => row.complex);
   const hasGroup = units.some((row) => row.group);
   const hasHouseholds = units.some((row) => row.households);
 
@@ -33,6 +34,7 @@ export default function UnitTable({ units, location }: { units: UnitRow[]; locat
               <caption className="sr-only">주택형별 전용면적·세대수·임대보증금·월임대료</caption>
               <thead>
                 <tr>
+                  {hasComplex ? <th scope="col">단지</th> : null}
                   <th scope="col">주택형</th>
                   {hasGroup ? <th scope="col">구분</th> : null}
                   {hasHouseholds ? <th scope="col" className="num">세대수</th> : null}
@@ -42,7 +44,8 @@ export default function UnitTable({ units, location }: { units: UnitRow[]; locat
               </thead>
               <tbody>
                 {units.map((row) => (
-                  <tr key={`${row.area}-${row.group ?? ""}`}>
+                  <tr key={`${row.complex ?? ""}-${row.area}-${row.group ?? ""}`}>
+                    {hasComplex ? <td className="text-[var(--text-subtle)]">{row.complex || "—"}</td> : null}
                     <td className="font-semibold">{row.area}</td>
                     {hasGroup ? <td className="text-[var(--text-subtle)]">{row.group || "—"}</td> : null}
                     {hasHouseholds ? (

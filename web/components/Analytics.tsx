@@ -16,6 +16,8 @@ type W = Window & { dataLayer?: unknown[]; gtag?: (...args: unknown[]) => void }
 
 /** 같은 경로를 두 번 세지 않게 (개발 모드 StrictMode 는 effect 를 두 번 실행한다) */
 let lastSent: string | null = null;
+/** config(send_page_view:false) 는 gtag 유무와 상관없이 한 번만 — 자동 page_view 가 page_type 없이 나가는 것을 막는다 */
+let configuredGaId: string | null = null;
 
 export default function Analytics({ gaId }: { gaId: string }) {
   const pathname = usePathname() || "/";
@@ -30,6 +32,11 @@ export default function Analytics({ gaId }: { gaId: string }) {
         w.dataLayer!.push(arguments);
       };
       w.gtag("js", new Date());
+    }
+    if (configuredGaId !== gaId) {
+      // 2026-12-29: gtag.js 가 먼저 window.gtag 를 만들면 아래 가드에 들어가지 않아 config 가 한 번도 안 나갔고,
+      //   자동 page_view 가 page_type 없이(not set) 잡혔다 — 가드 밖에서 한 번 보낸다.
+      configuredGaId = gaId;
       w.gtag("config", gaId, { send_page_view: false });
     }
     if (lastSent === pathname) return;
