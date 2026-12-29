@@ -245,7 +245,7 @@ class GhListRetryTest(unittest.TestCase):
             self.assertEqual(gh.GhSource().list(), [])
         finally:
             gh.http.get_text_checked = original  # type: ignore[assignment]
-        self.assertEqual(seen, [3])
+        self.assertEqual(seen, [3, 3])  # 2026-12-29: sr7150 + sr7155 두 게시판을 읽는다
 
 
 class FixSqlTest(unittest.TestCase):

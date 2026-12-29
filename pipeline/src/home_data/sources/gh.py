@@ -1,15 +1,21 @@
 """GH — 경기주택도시공사(GH) 임대주택 청약공고.
 
 확인일 2026-11-30 (목록 200 · 상세 200 · 첨부 HWP 1,154,048 bytes · 텍스트 60,001자).
+2026-12-29 — 매입임대 게시판 `sr7155` 를 함께 읽는다(창업특화주택 추가모집 pbancNo 949).
 
-* 목록  https://apply.gh.or.kr/sb/sr/sr7150/selectPbancRentHouseList.do
+* 목록  https://apply.gh.or.kr/sb/sr/sr7150/selectPbancRentHouseList.do (임대주택)
+        https://apply.gh.or.kr/sb/sr/sr7155/selectPbancRentHouseList.do (매입임대)
         표(board_tbl) 한 줄에 유형·공고명·지역·첨부(아이콘)·게시일·마감일·상태·경쟁률·조회수.
         공고명 링크의 data-pbancNo·data-pbancKndCd·data-bizTyNm 로 상세를 연다.
-** 상세  .../selectPbancDetailView.do?pbancNo={}&pbancKndCd={}&bizTyNm={}
+        pbancNo 는 두 게시판이 함께 쓰는 번호라 서로 겹치지 않는다(2026-12-29 sr7150 263건 ·
+        sr7155 13건 대조, 겹침 0). id 는 그대로 `gh:{pbancNo}`.
+** 상세  .../sb/sr/{sr7150|sr7155}/selectPbancDetailView.do?pbancNo={}&pbancKndCd={}&bizTyNm={}
         (바로 그 주소로 GET 해도 200 — 브라우저에서 열 수 있는 공개 주소다)
-        공급정보(소재지·전용면적·모집호수·난방·입주예정월), 공급일정(온라인·현장접수·서류제출·
-        당첨자발표·계약), 접수처(주소·전화)가 본문에 그대로 있다.
-* 첨부  https://apply-cdn.gh.or.kr/sr/sr7150/selectFileDown.do?pbancNo={}&atchFileSn={}&atchFileDtlSn={}&mode=1
+        sr7150: 공급정보(소재지·전용면적·모집호수·난방·입주예정월), 공급일정(온라인·현장접수·
+        서류제출·당첨자발표·계약), 접수처(주소·전화)가 본문에 그대로 있다.
+        sr7155: 공급정보·공급일정 표 없이 `청약공고 상세정보`(공고명·공고일·첨부)와 `접수처 정보`
+        (전화번호·접수처 운영기간 = 접수 기간), `안내사항`만 있다. 세부 일정·금액은 첨부 공고문에 있다.
+* 첨부  https://apply-cdn.gh.or.kr/sr/{sr7150|sr7155}/selectFileDown.do?pbancNo={}&atchFileSn={}&atchFileDtlSn={}&mode=1
         HWP5 로 내려오고 hwp5.py 가 표까지 읽는다.
 """
 
@@ -36,19 +42,69 @@ from .base import (
 )
 
 BASE = "https://apply.gh.or.kr"
-LIST_PATH = "/sb/sr/sr7150/selectPbancRentHouseList.do"
-DETAIL_PATH = "/sb/sr/sr7150/selectPbancDetailView.do"
+# 수집 게시판 — 임대주택(sr7150) + 매입임대(sr7155). sr7170(임대상가)·기타 게시판은 비주거라 뺀다.
+BOARDS: tuple[tuple[str, str], ...] = (
+    ("sr7150", "/sb/sr/sr7150/selectPbancRentHouseList.do"),
+    ("sr7155", "/sb/sr/sr7155/selectPbancRentHouseList.do"),
+)
+DEFAULT_BOARD = BOARDS[0][0]
+LIST_PATH = BOARDS[0][1]
+DETAIL_PATH = f"/sb/sr/{DEFAULT_BOARD}/selectPbancDetailView.do"
 
 _TR = re.compile(r"<tr\b[^>]*>(.*?)</tr>", re.DOTALL | re.IGNORECASE)
 _TD = re.compile(r"<td\b[^>]*>(.*?)</td>", re.DOTALL | re.IGNORECASE)
 _LINK = re.compile(r"<a\b(?P<attrs>[^>]*data-pbancNo=\"\d+\"[^>]*)>(?P<body>.*?)</a>", re.DOTALL | re.IGNORECASE)
 _DATA = re.compile(r"data-(pbancNo|pbancKndCd|bizTyNm|previewYn)=\"([^\"]*)\"")
-_FILE = re.compile(r"<a\b[^>]*href=\"(?P<url>https://apply-cdn\.gh\.or\.kr/sr/sr7150/selectFileDown\.do[^\"]*)\"[^>]*>(?P<body>.*?)</a>", re.DOTALL | re.IGNORECASE)
+_FILE = re.compile(
+    r"<a\b[^>]*href=\"(?P<url>https://apply-cdn\.gh\.or\.kr/sr/sr7\d+/selectFileDown\.do[^\"]*)\"[^>]*>(?P<body>.*?)</a>",
+    re.DOTALL | re.IGNORECASE,
+)
+# 첨부 줄 — `수원 창업특화주택 입주자 모집 공고문(2026.12.24. 공고).hwp (2344448 Byte)`
+_ATTACHMENT_LINE = re.compile(r"\.(?:hwpx?|pdf|xlsx?|docx?)\s*\(\d[\d,]*\s*Byte\)", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]+>")
 
 
 def _text(value: str) -> str:
     return normalize.clean(html_lib.unescape(_TAG.sub(" ", value or "")))
+
+
+def _parse_rows(html: str, board: str) -> list[ListEntry]:
+    """게시판 목록 HTML(board_tbl)의 한 줄 → ListEntry. board 는 상세·첨부 경로에 쓴다."""
+    entries: list[ListEntry] = []
+    for row in _TR.findall(html):
+        link = _LINK.search(row)
+        if not link:
+            continue
+        data = dict(_DATA.findall(link.group("attrs")))
+        pbanc_no = data.get("pbancNo", "")
+        if not pbanc_no:
+            continue
+        tds = [_text(td) for td in _TD.findall(row)]
+        title = _text(link.group("body"))
+        # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다
+        # ("모집" 없는 정상 공고가 있을 수 있어 모집공고 모양까지는 따지지 않는다)
+        # 당첨자 발표·명단·매각 글도 신청할 공고가 아니다 (2026-12-08 점검)
+        if not title or normalize.is_non_residential(title) or is_result_notice(title):
+            continue
+        dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
+        status = next((td for td in tds if td in ("공고중", "접수마감", "마감", "접수중")), "")
+        views = next((int(td.replace(",", "")) for td in reversed(tds) if td.replace(",", "").isdigit()), 0)
+        data["board"] = board
+        entries.append(
+            ListEntry(
+                source_id=pbanc_no,
+                title=title,
+                url=GhSource.detail_url(pbanc_no, data),
+                posted_at=dates[0] if dates else None,
+                deadline=dates[1] if len(dates) > 1 else None,
+                region_raw=tds[3] if len(tds) > 3 else "",
+                category_raw=tds[1] if len(tds) > 1 else "",
+                status_raw=status,
+                views=views,
+                extra={"pbancKndCd": data.get("pbancKndCd", "01"), "bizTyNm": data.get("bizTyNm", ""), "board": board},
+            )
+        )
+    return entries
 
 
 class GhSource:
@@ -66,51 +122,33 @@ class GhSource:
     # ── 목록 ────────────────────────────────────────────────
     def list(self, *, size: int = 50) -> list[ListEntry]:
         self.notes = []
-        try:
-            # 2026-12-25 — 1회 재시도로는 일시 URLError(503·307 포함)에 GH 가 0건이 됐다. 백오프(1.5^n)로 3회.
-            status, final, html = http.get_text_checked(BASE + LIST_PATH, timeout=self.timeout, retries=3)
-        except http.ApiError as error:
-            self.notes.append(f"목록 요청 실패 — {error}")
-            raise
-        if urllib.parse.urlsplit(final).path != LIST_PATH:
-            self.notes.append(f"목록이 {final} 로 보내짐 (HTTP {status})")
         entries: list[ListEntry] = []
-        for row in _TR.findall(html):
-            link = _LINK.search(row)
-            if not link:
-                continue
-            data = dict(_DATA.findall(link.group("attrs")))
-            pbanc_no = data.get("pbancNo", "")
-            if not pbanc_no:
-                continue
-            tds = [_text(td) for td in _TD.findall(row)]
-            title = _text(link.group("body"))
-            # 상가 분양·개찰결과·채용 같은 비주거 공고는 상세를 받지 않고 목록에서 거른다
-            # ("모집" 없는 정상 공고가 있을 수 있어 모집공고 모양까지는 따지지 않는다)
-            # 당첨자 발표·명단·매각 글도 신청할 공고가 아니다 (2026-12-08 점검)
-            if not title or normalize.is_non_residential(title) or is_result_notice(title):
-                continue
-            dates = [normalize.ymd(td) for td in tds if normalize.ymd(td)]
-            status = next((td for td in tds if td in ("공고중", "접수마감", "마감", "접수중")), "")
-            views = next((int(td.replace(",", "")) for td in reversed(tds) if td.replace(",", "").isdigit()), 0)
-            entries.append(
-                ListEntry(
-                    source_id=pbanc_no,
-                    title=title,
-                    url=self.detail_url(pbanc_no, data),
-                    posted_at=dates[0] if dates else None,
-                    deadline=dates[1] if len(dates) > 1 else None,
-                    region_raw=tds[3] if len(tds) > 3 else "",
-                    category_raw=tds[1] if len(tds) > 1 else "",
-                    status_raw=status,
-                    views=views,
-                    extra={"pbancKndCd": data.get("pbancKndCd", "01"), "bizTyNm": data.get("bizTyNm", "")},
-                )
-            )
+        seen: set[str] = set()
+        errors: list[http.ApiError] = []
+        for board, path in BOARDS:
+            try:
+                # 2026-12-25 — 1회 재시도로는 일시 URLError(503·307 포함)에 GH 가 0건이 됐다. 백오프(1.5^n)로 3회.
+                status, final, html = http.get_text_checked(BASE + path, timeout=self.timeout, retries=3)
+            except http.ApiError as error:
+                errors.append(error)
+                self.notes.append(f"목록 요청 실패({board}) — {error}")
+                continue  # 한 게시판이 막혀도 다른 게시판은 계속 읽는다
+            if urllib.parse.urlsplit(final).path != path:
+                self.notes.append(f"목록이 {final} 로 보내짐 (HTTP {status}, {board})")
+            for entry in _parse_rows(html, board):
+                if entry.source_id in seen:  # 두 게시판에 같은 번호가 올라오면 한 번만
+                    continue
+                seen.add(entry.source_id)
+                entries.append(entry)
+        if not entries and errors:
+            raise errors[-1]
+        # 두 게시판을 합친 뒤 게시일 최신순 — sr7155 949(12-24)가 sr7150 931(12-11)보다 앞선다
+        entries.sort(key=lambda entry: entry.posted_at or "", reverse=True)
         return entries[:size]
 
     @staticmethod
     def detail_url(pbanc_no: str, data: dict[str, str]) -> str:
+        board = data.get("board") or DEFAULT_BOARD
         query = urllib.parse.urlencode(
             {
                 "pbancNo": pbanc_no,
@@ -119,7 +157,7 @@ class GhSource:
                 "previewYn": data.get("previewYn", "N"),
             }
         )
-        return f"{BASE}{DETAIL_PATH}?{query}"
+        return f"{BASE}/sb/sr/{board}/selectPbancDetailView.do?{query}"
 
     # ── 상세 ────────────────────────────────────────────────
     def detail(self, entry: ListEntry) -> Detail:
@@ -187,18 +225,41 @@ class GhSource:
 
 
 def _body_slice(text: str) -> str:
-    start = text.find("공급정보")
     end = text.find("개인정보처리방침")
+    start = text.find("공급정보")
+    if start >= 0:
+        return normalize.clean(text[start: end if end > start else start + 8000])[:8000]
+    # 매입임대 상세(sr7155) — 공급정보·공급일정 표 없이 `청약공고 상세정보`(공고명·공고일·첨부·
+    # 접수처 정보) 와 `안내사항` 만 있다. 메뉴·푸터를 걷어내려고 그 표 머리글부터 자른다.
+    start = text.find("청약공고 상세정보")
     if start < 0:
         return text[:8000]
-    return normalize.clean(text[start: end if end > start else start + 8000])[:8000]
+    return normalize.clean_lines_text(text[start: end if end > start else start + 8000], limit=8000)
 
 
 # 공급정보 표에서 값 없이 다음 줄로 넘어간 라벨 — 그 라벨 이름이 값으로 들어오면 버린다
 _LABEL_ONLY = re.compile(r"^(?:지구명|소재지|전용면적(?:\(m²\))?|모집호수|난방방식|입주예정월)$")
+# 접수처 정보 표의 소재지 칸이 비어 있을 때 대신 보이는 버튼 글자
+_RECEPTION_BLANK = frozenset({"지도보기", "-", "~", "전화번호", "접수처 운영기간", "안내사항"})
+
+
+def _reception_address(text: str) -> str:
+    """sr7155 `접수처 정보` 표의 소재지 — 그 칸이 비면 `지도보기` 버튼 글자가 들어온다."""
+    match = re.search(r"(?m)^\s*소재지\s*$\s*\n?\s*([^\n]{1,80})", text)
+    if not match:
+        return ""
+    value = normalize.clean(match.group(1))
+    if not value or value in _RECEPTION_BLANK or _LABEL_ONLY.match(value):
+        return ""
+    return value
 
 
 def _supply(text: str) -> dict[str, str]:
+    # 매입임대 상세(sr7155) — sr7150 처럼 `공급정보` 표(지구명·전용면적…)가 없고 `접수처 정보` 표만 있다.
+    # 예전 규칙을 그대로 태우면 캡션 문장(`접수처 소재지, 전화번호, 접수처 운영기간 안내`)이 소재지로 들어간다.
+    if "공급정보" not in text and "접수처 정보" in text:
+        address = _reception_address(text)
+        return {"소재지": address} if address else {}
     out: dict[str, str] = {}
     match = re.search(r"지구명\s*([^\n]{2,40})", text)
     if match:
@@ -241,6 +302,14 @@ def _schedule(text: str) -> dict[str, str]:
     # GH 표는 서류제출기간 시작일을 발표일로 적는다 — gh:930 `12.28 10:00~` (발표 12.28 17:00, 실제 12.29~)
     if "서류제출" in out and "서류제출대상자발표" in out:
         out["서류제출"] = normalize.after_announcement(out["서류제출"], out["서류제출대상자발표"])
+    # 매입임대 상세(sr7155) — 공급일정 표가 없어 `접수처 정보` 의 운영기간을 접수 기간으로 읽는다.
+    # pbancNo 949: 접수처 운영기간 2026.12.24~2027.01.28. 표 머리글 줄은 줄 전체가 캡션이라 걸리지 않는다.
+    if "접수" not in out:
+        match = re.search(r"(?m)^\s*접수처\s*운영기간\s*[:：]?\s*$\s*\n?\s*([^\n]{4,60})", text)
+        if match:
+            value = normalize.schedule_value(match.group(1))
+            if value:
+                out["접수"] = value
     return out
 
 
@@ -376,6 +445,9 @@ def _complex_name(title: str) -> str:
 def _summary(text: str, title: str) -> str:
     for line in clean_lines(text):
         if normalize.looks_like_script(line):
+            continue
+        # sr7155 상세는 첨부 파일 이름이 줄로 오른다 — 요약이 `…공고문.hwp (2344448 Byte)` 가 되지 않게
+        if _ATTACHMENT_LINE.search(line):
             continue
         if 20 <= len(line) <= 160 and line != title and any(word in line for word in ("모집", "공급", "신청")):
             return line
