@@ -154,7 +154,10 @@ class GhSr7155DetailTest(unittest.TestCase):
         self.assertEqual(program.category, "매입·전세임대")
         self.assertEqual(program.subcategory, "매입임대")
         self.assertEqual(program.region, "경기")
-        self.assertEqual(program.apply_start, "2026-12-24")
+        # 2026-12-30: 접수처 운영기간(2026.12.24~2027.01.28)은 신청 시작일이 아니다.
+        #   상세만으로는 신청 시작일을 모르므로 비워 두고, 공고문의 `신청접수 2027.1.4.~1.28.` 을
+        #   첨부를 읽은 뒤(pipeline._refresh_period) 채운다 — 같은 화면의 한눈에 보기와 어긋나던 값.
+        self.assertIsNone(program.apply_start)
         self.assertEqual(program.apply_end, "2027-01-28")
         self.assertEqual(program.deadline, "2027-01-28")
         self.assertEqual(program.extra["schedule"], {"접수": "2026.12.24~2027.01.28"})

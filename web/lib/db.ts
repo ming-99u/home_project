@@ -935,6 +935,7 @@ export interface LlmsProgramRow {
   district: string | null;
   summary: string | null;
   complex_name: string | null;
+  provider_name: string | null;
   amount: string | null;
   deposit_min: number | null;
   deposit_max: number | null;
@@ -949,7 +950,7 @@ export interface LlmsProgramRow {
 export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]> {
   // AI 에이전트가 인용할 숫자(임대조건·접수기간)를 그대로 준다 — 요약문 대신 유형·보증금·월세·기간으로 줄을 만든다
   const columns =
-    "name,slug,category,region,district,summary,complex_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end,deadline";
+    "name,slug,category,region,district,summary,complex_name,provider_name,amount,deposit_min,deposit_max,rent_min,rent_max,apply_start,apply_end,deadline";
   const { data, error } = await dropEnterpriseOnly(
     publicDb()
       .from("home_programs")
@@ -961,7 +962,24 @@ export async function listProgramsForLlms(limit = 300): Promise<LlmsProgramRow[]
     .order("collected_at", { ascending: false, nullsFirst: false })
     .limit(limit);
   if (error) throw new Error(`llms home_programs 조회 실패: ${error.message}`);
-  return ((data ?? []) as unknown as LlmsProgramRow[]).filter((row) => !isPastEnd(row.apply_end, row.deadline));
+  const rows = ((data ?? []) as unknown as LlmsProgramRow[]).filter((row) => !isPastEnd(row.apply_end, row.deadline));
+  // 2026-12-30 서치콘솔: 목록·API·사이트맵·canonical 은 정정공고를 한 장으로 합치는데 llms 만 옛 글을 함께 실었다
+  //   (sh-315688 96행 → 대표 sh-315784 90행). 대표가 아닌 글의 주소를 AI 가 인용하면 화면과 다른 글로 들어간다.
+  //   사이트맵(listSitemapPrograms)과 같은 규칙·같은 칸 이름으로 묶어 대표만 남긴다.
+  const collapsed = collapseAmendments(
+    rows.map((row) => ({
+      row,
+      id: row.slug,
+      fields: {
+        사업명: row.name ?? "",
+        시도: row.region ?? undefined,
+        시군구: row.district ?? undefined,
+        단지: row.complex_name ?? undefined,
+        공사: row.provider_name ?? undefined,
+      },
+    }))
+  );
+  return collapsed.map((item) => item.row);
 }
 
 /**
