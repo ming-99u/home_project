@@ -10,7 +10,7 @@
  * 대상 계층 칩(AudienceFilter)은 이제 DOM 숨김이 아니라 **부모가 상태를 들고 목록을 직접 거른다** —
  * 아직 안 그린 카드(첫 12장 뒤)에도 필터가 똑같이 적용되게 하려는 것이다.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -19,7 +19,7 @@ import Link from "next/link";
 import ProgramCard from "./ProgramCard";
 import AdGate from "./AdGate";
 import AudienceFilter from "./AudienceFilter";
-import { audiencesOf } from "@/lib/audience";
+import { AUDIENCES, audiencesOf } from "@/lib/audience";
 import type { OpenHubRecord } from "@/lib/db";
 
 type SectionKey = "soon" | "open" | "always";
@@ -49,6 +49,15 @@ export default function OpenHub({
   const [active, setActive] = useState<string | null>(null);
   const [shown, setShown] = useState<Record<SectionKey, number>>({ soon: initial, open: initial, always: initial });
 
+  // 2026-12-30: 대상 칩을 주소(`?audience=youth`)에도 싣는다. 전에는 클라이언트 상태만이라
+  //   "장애인 공고만 보여 줘" 같은 링크를 공유·인용할 수 없었고, 에이전트가 `?audience=` 로
+  //   불러도 전체 목록을 받았다. 서버 HTML 은 전체 목록 그대로이고(검색엔진은 모두 읽는다),
+  //   브라우저에서만 주소를 읽어 칩을 맞춘다 — 배포 때 만든 정적 HTML 이 바뀌지 않는다.
+  useEffect(() => {
+    const value = new URLSearchParams(window.location.search).get("audience");
+    if (value && AUDIENCES.some((audience) => audience.id === value)) setActive(value);
+  }, []);
+
   const audienceOf = new Map<string, string[]>();
   for (const list of [soon, open, always]) {
     for (const record of list) audienceOf.set(record.id, audiencesOf(record.fields.사업명, record.fields.지원대상));
@@ -61,6 +70,12 @@ export default function OpenHub({
   function selectAudience(next: string | null) {
     setActive(next);
     setShown({ soon: initial, open: initial, always: initial });
+    // 주소에도 반영 — 새로 고침·공유·뒤로 가기가 같은 화면을 보여 준다(히스토리는 쌓지 않는다)
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    if (next) url.searchParams.set("audience", next);
+    else url.searchParams.delete("audience");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }
   function showMore(section: SectionKey) {
     setShown((prev) => ({ ...prev, [section]: prev[section] + step }));

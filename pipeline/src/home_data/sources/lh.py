@@ -209,6 +209,13 @@ class LhSource:
             end = deadline
         deposit, rent = normalize.rent_money(text)
         contact = detail.contact or "LH콜센터 1600-1004"
+        # 상세 표의 `계약기간` 이 임대차 기간이면 일정에서 빼낸다(2026-12-30 lh:…1232) — 모집 일정으로
+        # 보이면 50년 공공임대가 "1년 계약"으로 읽힌다. 값은 버리지 않고 extra.supply 에 남긴다.
+        schedule = dict(detail.schedule)
+        supply = dict(detail.supply)
+        lease_period = schedule.pop("임대차계약기간", "")
+        if lease_period:
+            supply["임대차계약기간"] = lease_period
         programs_text = _target_text(text, entry.title)
         amount = fill_amount(deposit, rent)
         summary = _summary(text, entry.title) or normalize.card_summary(
@@ -243,7 +250,7 @@ class LhSource:
             deposit_max=deposit[1],
             rent_min=rent[0],
             rent_max=rent[1],
-            extra={"supply": detail.supply, "schedule": detail.schedule, "status_label": entry.status_raw},
+            extra={"supply": supply, "schedule": schedule, "status_label": entry.status_raw},
         )
 
 
@@ -314,6 +321,17 @@ def _supply(text: str) -> dict[str, str]:
     return out
 
 
+def _starts_after_announcement(start: str, announced: str | None) -> bool:
+    """계약 시작일이 `당첨자발표일 + 1일` 인가 — 임대차 계약기간(당첨 다음 날부터 1년)을 가리는 단서."""
+    days = normalize.all_dates(announced or "")
+    if not days:
+        return False
+    try:
+        return dt.date.fromisoformat(start) == dt.date.fromisoformat(days[-1]) + dt.timedelta(days=1)
+    except ValueError:
+        return False
+
+
 def _schedule(text: str) -> dict[str, str]:
     """공급일정 표 — 칸 이름과 값이 같은 줄에 있는 것만 읽는다.
 
@@ -337,6 +355,9 @@ def _schedule(text: str) -> dict[str, str]:
             # 2026-12-20 lh:…1166 — 상세의 `계약기간 : 2027.01.26 ~ 2030.12.31` 은 모집 일정의 계약 체결
             #   기간이 아니라 집주인-LH 임대차 계약기간이다(다음 줄 `임대기간 2년`). 여러 해에 걸친 기간은
             #   일정으로 쓰지 않는다.
+            # 2026-12-30 lh:…1232 — `계약기간 : 2027.03.16 ~ 2028.03.15`(364일)는 `당첨자발표일 2027.03.15`
+            #   **다음 날부터 1년**이라 임대차 기간(50년 공공임대의 1년 갱신)이다. 모집 일정으로 보이면
+            #   "계약이 1년짜리"로 읽힌다 — 일정에서 빼고 `임대차계약기간` 으로 따로 남긴다(to_program 이 옮긴다).
             raw = re.search(r"계약기간[ \t]*[:：][ \t]*([^\n]{0,60})", text)
             days = normalize.all_dates(raw.group(1)) if raw else []
             if len(days) >= 2:
@@ -345,6 +366,9 @@ def _schedule(text: str) -> dict[str, str]:
                 except ValueError:
                     span = 0
                 if span > 366:
+                    continue
+                if span >= 300 and _starts_after_announcement(days[0], out.get("당첨자발표")):
+                    out["임대차계약기간"] = f"{days[0].replace('-', '.')} ~ {days[-1].replace('-', '.')}"
                     continue
         for label in labels:
             value = normalize.schedule_cell(text, label, blocked_before=blocked)

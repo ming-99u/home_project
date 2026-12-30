@@ -127,6 +127,32 @@ def _is_dual_income_header(line: str) -> bool:
     return "|" in line and "기본" in line and "주거급여" in line
 
 
+# 한 행에 임대조건을 **여러 열로 나란히** 적은 표 — gh:949(창업특화주택)
+#   `보증금 최대 증액 | 보증금 1600만원 기준 | 기본 임대조건` 아래 보증금·월임대료 두 줄.
+#   보증금·월세를 열 기준으로 묶지 않으면 최대증액 보증금(3,260만원)과 1,600만원 기준 월세(43만 4,900원)가
+#   한 행으로 섞인다(2026-12-30 라이브).
+_CONDITION_HEADER = re.compile(r"최대\s*증액")
+_CONDITION_LABELS = re.compile(r"보증금\s*최대\s*증액|보증금\s*1,?600\s*만?원?\s*기준|기본\s*임대조건")
+
+
+def _condition_columns(lines: list[str], start: int, end: int) -> tuple[int, int] | None:
+    """임대조건을 여러 열로 적은 표인가 — (조건 개수, 대표(기본 임대조건) 열 순번).
+
+    머리글에 `최대증액`·`1,600만원 기준`·`기본` 이 함께 있고 `기본 임대조건` 이 확인될 때만 본다.
+    기본 임대조건이 없는 표는 이 규칙을 쓰지 않는다(가군/나군 표와 섞이지 않게).
+    """
+    block = "\n".join(lines[max(0, start) : end])
+    if not (_CONDITION_HEADER.search(block) and "기본" in block):
+        return None
+    labels = list(dict.fromkeys(_CONDITION_LABELS.findall(block)))
+    if len(labels) < 2:
+        return None
+    basic = next((index for index, label in enumerate(labels) if label.startswith("기본")), None)
+    if basic is None:
+        return None
+    return len(labels), basic
+
+
 def _spot_key(spot: float | str) -> str:
     """주택형 키 — 26.34 는 '26.34', 형 이름은 '26형' 그대로."""
     return spot if isinstance(spot, str) else f"{spot:g}"
@@ -234,6 +260,7 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
     last_spot: float | str | None = None
     dual_income = False
     has_complex = _has_complex_column(lines, anchor, anchor + 10)
+    conditional = _condition_columns(lines, anchor, anchor + 12)
     complex_name = ""
     for line in lines[anchor : anchor + 80]:
         if "|" not in line:
@@ -306,7 +333,12 @@ def _rent_rows(lines: list[str], anchor: int) -> list[dict[str, Any]]:
             continue
         # 한 묶음은 (보증금, 계약금, 잔금, 월세) 4칸 — 8칸이면 가군·나군 두 묶음
         picks: list[tuple[str, int, int]] = []
-        if dual_income and len(amounts) >= 4:
+        if conditional and len(amounts) >= conditional[0] * 2:
+            # 조건별 (보증금, 월임대료) 쌍 — 같은 열 것끼리 묶고 기본 임대조건을 대표로 쓴다(2026-12-30 gh:949)
+            pairs = [(amounts[index], amounts[index + 1]) for index in range(0, conditional[0] * 2, 2)]
+            deposit, monthly = pairs[conditional[1]]
+            picks.append((group or "", deposit, monthly))
+        elif dual_income and len(amounts) >= 4:
             # [기본 보증금, 기본 월세, 주거급여 보증금, 주거급여 월세] — 기본(앞 두 칸)만
             picks.append((group or "", amounts[0], amounts[1]))
         elif explicit:

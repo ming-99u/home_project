@@ -441,8 +441,27 @@ def _refresh_period(program: NormalizedProgram) -> None:
 
     2026-12-15: SH 도 같이 본다(`sh:314674` — 두 자리 연도·모집일정 블록).
     2026-12-19: 단지별 접수일이 둘 이상인 공고는 **가장 이른 날**을 시작일로 넓힌다(`lh:…1229`).
+    2026-12-30: GH 매입임대(gh:949) — 상세의 `접수처 운영기간` 은 신청 기간이 아니라 비워 두었으니
+    (sources/gh.to_program), 공고문의 `신청접수 2027.1.4.~1.28.` 을 시작·마감과 일정 표에 쓴다.
     """
-    if program.source not in ("lh", "sh") or not program.attachment_text:
+    if not program.attachment_text:
+        return
+    if program.source == "gh":
+        from .sources import gh as gh_source
+
+        if not program.apply_start:
+            period = gh_source.notice_apply_period(program.attachment_text)
+            if period:
+                start, end = period
+                program.apply_start = start
+                program.apply_end = program.apply_end or end
+                program.deadline = program.deadline or end
+                schedule = program.extra.get("schedule")
+                if isinstance(schedule, dict) and schedule.get("접수"):
+                    schedule["접수"] = f"{start.replace('-', '.')} ~ {end.replace('-', '.')}"
+                    program.extra["schedule"] = schedule
+        return
+    if program.source not in ("lh", "sh"):
         return
     if not (program.apply_start and program.apply_end):
         start, end = normalize.recruit_period_from_table(
@@ -598,6 +617,12 @@ def _refresh_money(program: NormalizedProgram) -> None:
         evidence = module.apply_method(program.attachment_text, default="")
         if evidence:
             program.apply_method = evidence
+        # 운영기관 자체 접수 링크는 문구와 따로 보관한다 (2026-12-30 gh:949 — 입주신청서 폼·서류 업로드)
+        collect_links = getattr(module, "apply_links", None)
+        if callable(collect_links):
+            links = collect_links(program.attachment_text)
+            if links:
+                program.extra["apply_links"] = links
     def same_text(a: str, b: str) -> bool:
         return normalize.clean(a).replace(" ", "") == normalize.clean(b).replace(" ", "")
 

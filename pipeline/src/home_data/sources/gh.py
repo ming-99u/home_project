@@ -187,11 +187,22 @@ class GhSource:
         text = detail.body_text + "\n" + _collect_text(detail)
         region, district = normalize.normalize_region(entry.region_raw, fallback="경기")
         start, end = normalize.parse_period(text)
+        if reception_only_layout(detail.body_text):
+            # 2026-12-30 gh:949 — 매입임대 상세(sr7155)의 `접수처 운영기간`(2026.12.24~2027.01.28)은
+            #   접수처가 문을 여는 기간이라 신청 시작일이 아니다. 그 값이 접수 시작일로 나가 같은 화면의
+            #   한눈에 보기(공고문 `신청접수 2027.1.4.~1.28.`)와 어긋났다.
+            #   공고문의 신청접수 기간은 첨부를 읽은 뒤 pipeline._refresh_period 가 채운다(없으면 빈 값).
+            start = None
         deadline = entry.deadline or normalize.parse_deadline(text) or end
         # 목록이 이미 '접수마감'이라고 적었으면 끝을 마감일로 고정한다 (LH 와 같은 이유)
         if entry.status_raw in ("접수마감", "마감") and deadline:
             end = deadline
         deposit, rent = normalize.rent_money(text)
+        contact = detail.contact or "GH 대표전화 1588-0466"
+        operator = operator_name(entry.title)
+        if operator and contact.startswith("GH "):
+            # 운영기관이 입주자 선정·계약을 맡아 하는 공고 — 번호 주인은 운영기관이다(gh:949 "GH 070-…")
+            contact = f"{operator} {contact[3:]}"
         return NormalizedProgram(
             source=self.code,
             source_id=entry.source_id,
@@ -204,11 +215,11 @@ class GhSource:
             provider="GH",
             agency=self.agency,
             complex_name=detail.supply.get("단지", "") or _complex_name(entry.title),
-            contact=detail.contact or "GH 대표전화 1588-0466",
+            contact=contact,
             target=_target_text(text, entry.title),
             amount=fill_amount(deposit, rent),
             summary=_summary(text, entry.title),
-            apply_method=DEFAULT_APPLY_METHOD,
+            apply_method=apply_method(text),
             apply_start=start,
             apply_end=end or deadline,
             deadline=deadline,
@@ -222,6 +233,61 @@ class GhSource:
             rent_max=rent[1],
             extra={"supply": detail.supply, "schedule": detail.schedule, "status_label": entry.status_raw},
         )
+
+
+# 공고문(첨부)의 신청접수 기간 — `신청접수 | 2027.1.4.\n~2027.1.28.`(공급일정 표) 또는
+#   `입주신청(접수) 기간 : 2027.1.4.~1.28.`(문장). 끝 날짜는 연도를 생략하기도 한다.
+_DATE_TOKEN = r"(?:(?:20)?\d{2,4}\s*[.년]\s*)?\d{1,2}\s*[.월]\s*\d{1,2}\s*\.?"
+_NOTICE_APPLY_ROW = re.compile(
+    r"신청\s*접수\s*\|[^\n]{0,20}?(" + _DATE_TOKEN + r")\s*\n?\s*[~∼\-–]\s*(" + _DATE_TOKEN + r")"
+)
+_NOTICE_APPLY_LINE = re.compile(
+    r"(?:입주\s*)?신청\s*(?:[\(\[]?\s*접수\s*[\)\]]?)?\s*기간\s*[:：]?\s*(" + _DATE_TOKEN + r")"
+    r"\s*[~∼\-–]\s*(" + _DATE_TOKEN + r")"
+)
+_SHORT_DATE = re.compile(r"^(\d{1,2})\s*[.월]\s*(\d{1,2})")
+
+
+def _period_date(token: str, *, year: str | None = None) -> str | None:
+    """`2027.1.4.` · `1.28.` → `2027-01-04` · `2027-01-28`. 연도가 없으면 year 의 해를 쓴다."""
+    value = re.sub(r"\s+", "", token or "")
+    full = normalize.ymd(value)
+    if full:
+        return full
+    short = _SHORT_DATE.match(value)
+    if short and year:
+        return normalize.ymd(f"{year}.{short.group(1)}.{short.group(2)}")
+    return None
+
+
+def notice_apply_period(text: object) -> tuple[str, str] | None:
+    """공고문에 적힌 **신청접수 기간** → ('2027-01-04', '2027-01-28').
+
+    2026-12-30 gh:949 — 상세 화면의 `접수처 운영기간`(2026.12.24~2027.01.28)은 신청 기간이 아니고,
+    공고문의 공급일정 표가 `신청접수 2027.1.4.~2027.1.28.` 이다. 끝 날짜의 연도가 생략돼 있으면
+    시작일의 해를 쓰고, 해를 넘기는 기간이면 다음 해로 읽는다.
+    """
+    body = str(text or "")
+    for pattern in (_NOTICE_APPLY_ROW, _NOTICE_APPLY_LINE):
+        match = pattern.search(body)
+        if not match:
+            continue
+        start = _period_date(match.group(1))
+        if not start:
+            continue
+        end = _period_date(match.group(2), year=start[:4])
+        if end and end < start:
+            # `12.28.~1.4.` 처럼 해를 넘기는 기간
+            end = _period_date(match.group(2), year=str(int(start[:4]) + 1)) or end
+        if end:
+            return start, end
+    return None
+
+
+def reception_only_layout(text: str) -> bool:
+    """공급일정·공급정보 표 없이 `접수처 정보` 만 있는 상세 — 매입임대(sr7155) 화면 (2026-12-29)."""
+    body = text or ""
+    return "공급정보" not in body and "접수처 정보" in body
 
 
 def _body_slice(text: str) -> str:
@@ -392,12 +458,51 @@ def _contact(text: str) -> str:
 
 # 공고 대상 계층 낱말 — 표기 순서대로
 GH_TARGET_LABELS = (
-    "대학생", "청년", "신혼부부", "한부모가족", "고령자", "장애인", "주거급여수급자",
+    "대학생", "청년", "창업자", "예비창업자", "창업기업 근로자", "창업지원 관계자",
+    "신혼부부", "한부모가족", "고령자", "장애인", "주거급여수급자",
     "무주택세대구성원", "일반",
 )
 
 # 신청 방법 기본값 — 공고문에 PC 전용·현장 사전예약 안내가 없을 때만 쓴다
 DEFAULT_APPLY_METHOD = "GH청약센터 온라인 접수 또는 현장 접수"
+
+# 운영기관 자체 접수 — GH 가 집을 대고 운영기관(사회적 경제주체)이 입주자를 받는 특화형 매입임대
+#   (2026-12-30 gh:949 경기도형 창업특화주택, 운영기관 나눔과미래). GH청약센터가 아니라 운영기관
+#   홈페이지의 입주신청서 폼(forms.gle)·서류 업로드(app.e-zip.net)로 받는다.
+_OPERATOR_FORM = re.compile(r"https?://(?:forms\.gle|docs\.google\.com/forms)/[^\s|\]\[<>\"']+")
+_OPERATOR_UPLOAD = re.compile(r"https?://app\.e-zip\.net/[^\s|\]\[<>\"']+")
+_OPERATOR_EMAIL = re.compile(r"이메일\s*접수")
+_OPERATOR_NAME = re.compile(r"운영기관\s*[:：]\s*([^\s()\[\]{},]{2,20})")
+OPERATOR_APPLY_METHOD = "운영기관 온라인 접수(입주신청서 폼 + 서류 업로드)"
+
+
+def operator_name(*texts: object) -> str:
+    """운영기관 이름 — 제목 `… 모집 공고(운영기관 : 나눔과미래)` 에서 읽는다."""
+    for value in texts:
+        match = _OPERATOR_NAME.search(str(value or ""))
+        if match:
+            return match.group(1).strip()
+    return ""
+
+
+def apply_links(text: object) -> dict[str, str]:
+    """운영기관 접수 링크 — `입주신청서 폼`·`서류 업로드`. apply_method 문구와 따로 보관한다."""
+    body = str(text or "")
+    links: dict[str, str] = {}
+    form = _OPERATOR_FORM.search(body)
+    if form:
+        links["입주신청서 폼"] = form.group(0).rstrip(".,)")
+    upload = _OPERATOR_UPLOAD.search(body)
+    if upload:
+        links["서류 업로드"] = upload.group(0).rstrip(".,)")
+    return links
+
+
+def _operator_reception(body: str) -> bool:
+    """운영기관이 직접 받는 공고인가 — 본문에 `운영기관` 과 폼·업로드·이메일 접수 중 하나."""
+    if "운영기관" not in body:
+        return False
+    return bool(_OPERATOR_FORM.search(body) or _OPERATOR_UPLOAD.search(body) or _OPERATOR_EMAIL.search(body))
 
 
 def _target_text(text: str, title: str = "") -> str:
@@ -421,10 +526,22 @@ def apply_method(text: object, *, default: str = DEFAULT_APPLY_METHOD) -> str:
     GH 공고문은 "GH주택청약센터를 통한 인터넷 청약 신청을 원칙으로 합니다 (※모바일청약 불가)"처럼
     **PC 전용 인터넷 접수**임을 밝히고, 현장 접수는 만 65세 이상 고령자·장애인 등 **사전 예약자**에
     한한다. 기본값("온라인 접수 또는 현장 접수")은 모바일·당일 현장 방문도 된다는 오해를 남긴다.
+
+    2026-12-30 gh:949 — 운영기관이 직접 받는 공고는 GH청약센터 접수 자체가 아니다. 본문에 운영기관과
+    입주신청서 폼(forms.gle)·서류 업로드(app.e-zip.net)가 확인되면 그 접수 방법을 적는다.
     """
     body = normalize.clean(text)
     if not body:
         return default
+    if _operator_reception(body):
+        links = apply_links(body)
+        if "입주신청서 폼" in links and "서류 업로드" in links:
+            return OPERATOR_APPLY_METHOD
+        if "입주신청서 폼" in links:
+            return "운영기관 온라인 접수(입주신청서 폼)"
+        if "서류 업로드" in links:
+            return "운영기관 온라인 접수(서류 업로드)"
+        return "운영기관 이메일 접수"
     pc_only = "모바일" in body and "불가" in body and ("GH주택청약센터" in body or "인터넷 청약" in body or "인터넷청약" in body)
     reserved = bool(re.search(r"예약자에\s*한(?:하여|해)|사전\s*(?:예약|예약자)|전화\s*예약", body)) and "현장" in body
     if pc_only and reserved:
