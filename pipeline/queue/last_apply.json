@@ -1,10 +1,10 @@
 {
   "schema": "home-data/refined-ready@1",
-  "applied_at": "2026-12-30T23:57:18+00:00",
+  "applied_at": "2026-12-31T22:55:50+00:00",
   "dry_run": false,
   "counts": {
-    "applied": 4,
-    "published": 4,
+    "applied": 2,
+    "published": 2,
     "stale": 0,
     "missing": 0,
     "rejected": 0,
@@ -12,16 +12,12 @@
     "errors": 0
   },
   "applied": [
-    "lh:2015122300021247",
-    "lh:2015122300021248",
-    "lh:2015122300021249",
-    "lh:2015122300021250"
+    "lh:2015122300021245",
+    "lh:2015122300021246"
   ],
   "published": [
-    "lh:2015122300021247",
-    "lh:2015122300021248",
-    "lh:2015122300021249",
-    "lh:2015122300021250"
+    "lh:2015122300021245",
+    "lh:2015122300021246"
   ],
   "stale": [],
   "missing": [],
@@ -31,7 +27,7 @@
   "supersede_log": [],
   "superseded": [],
   "indexnow": {
-    "submitted": 8,
+    "submitted": 4,
     "status": 200,
     "error": null
   }
