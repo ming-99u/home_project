@@ -37,7 +37,7 @@ import uuid
 SQL_DIR = pathlib.Path(__file__).resolve().parents[1] / "sql"
 SCHEMA = SQL_DIR / "001_home_schema.sql"
 # 함수 본문을 마지막으로 다시 만드는 마이그레이션 — 여기가 지금 DB 에 들어가는 판이다.
-LATEST = "007_upsert_unchanged_fields.sql"
+LATEST = "008_upsert_skip_noop.sql"
 
 # 'unchanged' 분기에서 새 값이 있을 때만 맞추는 칸.
 SYNCED_TEXT = [
@@ -77,7 +77,7 @@ class StaticSqlTest(unittest.TestCase):
         self.assertEqual(files[-1], LATEST, "함수를 다시 만드는 마이그레이션은 가장 뒤 숫자여야 한다")
 
     def test_latest_migration_supersedes_earlier_function_bodies(self) -> None:
-        # 001·006 도 함수를 만든다 — 007 뒤에 실행되는 파일이 또 만들면 어느 판이 이기는지 알 수 없다.
+        # 001·006·007 도 함수를 만든다 — 008 뒤에 실행되는 파일이 또 만들면 어느 판이 이기는지 알 수 없다.
         for path in sorted(SQL_DIR.glob("*.sql")):
             if path.name == LATEST:
                 continue
@@ -108,6 +108,18 @@ class StaticSqlTest(unittest.TestCase):
                     expression,
                     r"=\s*nullif\(payload->>",
                     f"{column} 은 nullif 로 그대로 덮지 말고 coalesce 가드로 감싸야 한다",
+                )
+
+    def test_no_update_when_nothing_changed(self) -> None:
+        # 2027-01-01 — 같은 글을 다시 올릴 때마다 첨부 본문(행당 약 91KB)을 다시 써서 디스크 IO 경고가 났다.
+        self.assertIn("if v_changed then", self.branch, "바뀐 칸이 없으면 UPDATE 를 건너뛰어야 한다")
+        self.assertLess(self.branch.index("v_changed :="), self.branch.index("update public.home_programs"))
+        for column in ("attachments", "attachment_text", "attachment_meta"):
+            with self.subTest(column=column):
+                self.assertRegex(
+                    self.branch,
+                    rf"\b{column}\s*=\s*case when .*is distinct from {column} then .* else {column} end",
+                    f"{column} 은 값이 같으면 저장된 값을 그대로 둬야 한다(TOAST 를 다시 쓰지 않게)",
                 )
 
     def test_refine_owned_fields_are_untouched(self) -> None:
@@ -227,6 +239,22 @@ begin
   perform public.home_upsert_program(jsonb_build_object('id', 'sql:1', 'content_hash', 'h2', 'views', 2), 0);
   select views into v2 from public.home_programs where id = 'sql:1';
   if v1 <> 5 or v2 <> 5 then raise exception 'views 가 % → % 로 흔들렸다', v1, v2; end if;
+end $$;
+
+-- 7) 같은 지문·같은 값으로 다시 올리면 행을 다시 쓰지 않는다 (2027-01-01 디스크 IO)
+do $$
+declare r text; x1 tid; x2 tid; p jsonb;
+begin
+  p := jsonb_build_object(
+    'id', 'sql:1', 'content_hash', 'h2', 'views', 5, 'category', '영구임대',
+    'attachments', jsonb_build_array(jsonb_build_object('name', 'c.hwp')),
+    'attachment_text', repeat('긴 본문 ', 5000), 'attachment_hash', 'ah3');
+  perform public.home_upsert_program(p, 0);
+  select ctid into x1 from public.home_programs where id = 'sql:1';
+  r := public.home_upsert_program(p, 0);
+  if r <> 'unchanged' then raise exception '같은 payload 인데 unchanged 가 아니다: %', r; end if;
+  select ctid into x2 from public.home_programs where id = 'sql:1';
+  if x1 <> x2 then raise exception '바뀐 것이 없는데 행을 다시 썼다(ctid % → %)', x1, x2; end if;
 end $$;
 
 delete from public.home_programs where id = 'sql:1';
