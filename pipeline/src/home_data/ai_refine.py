@@ -205,12 +205,45 @@ def receipt_problems(item: dict[str, Any], row: dict[str, Any]) -> list[str]:
     return [f"원문을 끝까지 읽지 않음 (확인표 {matched}/{len(expected)})"]
 
 
+def _is_max_conversion_rent_min(
+    row: dict[str, Any],
+    deposit: tuple[int | None, int | None],
+    rent: tuple[int | None, int | None],
+) -> bool:
+    """규칙이 이미 채운 최저 월세가 `최대전환 시` 바닥값인가 — AI 요약의 기본 월세와 대조한다.
+
+    2026-12-31 lh:…1250: 표의 `최대전환시 월 임대료` 80,020원이 rent_min 으로 들어갔는데 같은 글의
+    AI 요약은 기본 조건 "월 19만 9,520원~39만 2,480원" 이라고 적었다. 요약의 월세 상한과 보증금 범위가
+    규칙값과 같으면서 아래(최저)만 높으면, 규칙 최저값은 최대전환 조건에서 온 것이다.
+    첨부 본문이 있으면 그 최저값이 정말 최대전환 열의 월세인지까지 확인한다.
+    """
+    row_min = int(row.get("rent_min") or 0)
+    row_max = int(row.get("rent_max") or row.get("rent_min") or 0)
+    if not (row_min and rent[0] and row_min < rent[0]):
+        return False
+    if rent[1] and row_max and row_max != rent[1]:
+        return False
+    row_deposit = (
+        int(row.get("deposit_min") or 0),
+        int(row.get("deposit_max") or row.get("deposit_min") or 0),
+    )
+    if row_deposit[0] and deposit[0] and row_deposit != deposit:
+        return False
+    text = str(row.get("attachment_text") or "")
+    if text:
+        conversion = normalize.max_conversion_rents(text)
+        if conversion:
+            return row_min in conversion
+    return True
+
+
 def _money_fields(row: dict[str, Any], summary: str) -> dict[str, Any]:
     """AI 가 쓴 요약문의 보증금·월세 → home_programs 의 빈 구조화 칸.
 
     2026-12-12 점검(sh-314746): 요약은 "보증금 5,500만원에 월 62만원"이라고 하는데
     상세 '임대조건'은 "공고문 확인", 카드·JSON-LD 금액도 비어 있었다. 공고문 표를 읽지 못한 글도
     요약에 적힌 숫자는 공고문에서 읽은 사실이므로, **비어 있는 칸만** 그 값으로 채운다.
+    2026-12-31 lh:…1250: 규칙 파서가 최대전환 조건 월세를 최저로 잡은 글은 요약의 기본 월세로 덮는다.
     """
     deposit, rent = normalize.summary_money(summary)
     # AI 요약이 매입·전세임대 전환 예시("보증금 300만원을 월 1만원으로")를 옮겼으면 구조화 칸을 채우지 않는다
@@ -225,6 +258,10 @@ def _money_fields(row: dict[str, Any], summary: str) -> dict[str, Any]:
     if rent[0] and not row.get("rent_min"):
         fields["rent_min"] = rent[0]
         fields["rent_max"] = rent[1] or rent[0]
+    elif rent[0] and _is_max_conversion_rent_min(row, deposit, rent):
+        # 최대전환시 월세가 최저 월세로 굳은 글(2026-12-31 lh:…1250) — 요약의 기본 조건 월세로 덮는다
+        fields["rent_min"] = rent[0]
+        fields["rent_max"] = rent[1] or row.get("rent_max") or rent[0]
     # 구조값(있던 값 + 새로 채운 값)이 다 있으면 `amount` 를 다시 계산해 다르면 갱신한다 —
     #   예전에는 amount 가 비었을 때만 만들어, 12-24 이전 `krw_text` 가 만원 아래를 버려 만든
     #   "월 15만원~48만원"(lh:…1236·1237)이나 월세가 빠진 "보증금 100만원~200만원"(lh:…1203)이 그대로 남았다.
