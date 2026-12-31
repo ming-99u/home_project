@@ -92,9 +92,10 @@ class RentTableRegressionTest(unittest.TestCase):
         )
 
     def test_lh1225_unchanged(self):
+        # 2026-12-31: 최대전환시 월세는 최저 월세 후보에서 뺀다(lh:…1250) — 52,610(2·3순위 최대전환)→71,040(기본)
         self.assertEqual(
             normalize.rent_from_unit_table(_fixture("lh1225_units.txt")),
-            ((1_000_000, 33_700_000), (52_610, 264_320)),
+            ((1_000_000, 33_700_000), (71_040, 264_320)),
         )
 
     def test_sh315155_unchanged(self):
