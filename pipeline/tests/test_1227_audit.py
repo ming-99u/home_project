@@ -6,6 +6,8 @@
   유효한 (보증금, 월세) 쌍 0 → 표를 닫았다(1~4호만 반영: 5,490,000 / 106,830).
   이제 ① `산정중`·`추후 안내` 행은 continue ② `_ROW_MONEY` 는 소수점·숫자에 붙은 조각을 버린다.
   실제 첨부 표(`fixtures/lh1226_units.txt`) → deposit 4,018,000~47,212,000 · rent 66,590~296,120.
+  (2027-01-01: 표 머리글의 열 이름으로 기본 열만 읽도록 바꾸며, 최대전환 보증금을 deposit 에서 뺀다
+   → deposit 4,018,000~9,810,000 · rent 66,590~296,120 그대로.)
 * 회귀 0: `lh:…1227` · `sh:315155` · `lh:…1225` · `lh:…1206` (실제 첨부 표 발췌 fixture).
 * 교정 SQL: `pipeline/tools/fix_1227_home_lh1226.sql` (실행하지 않고 파일만 둔다).
 
@@ -37,9 +39,10 @@ class Lh1226RentSangjungTest(unittest.TestCase):
     """산정중 행을 건너뛰고, 면적 소수 조각을 금액으로 세지 않는다 (2026-12-27 lh:…1226)."""
 
     def test_real_attachment_table_reads_past_sangjung_rows(self):
+        # 2027-01-01: 기본 임대보증금만 쓴다 — 최대전환 보증금(최대 47,212,000)은 빠진다
         self.assertEqual(
             normalize.rent_from_unit_table(_fixture("lh1226_units.txt")),
-            ((4_018_000, 47_212_000), (66_590, 296_120)),
+            ((4_018_000, 9_810_000), (66_590, 296_120)),
         )
 
     def test_amount_text_matches_summary(self):
@@ -93,10 +96,17 @@ class RentTableRegressionTest(unittest.TestCase):
 
     def test_lh1225_unchanged(self):
         # 2026-12-31: 최대전환시 월세는 최저 월세 후보에서 뺀다(lh:…1250) — 52,610(2·3순위 최대전환)→71,040(기본)
+        # 2027-01-01: 보증금도 기본 열만 쓴다 — 최대전환 보증금(최대 33,700,000)을 빼면 100만~200만원.
         self.assertEqual(
             normalize.rent_from_unit_table(_fixture("lh1225_units.txt")),
-            ((1_000_000, 33_700_000), (71_040, 264_320)),
+            ((1_000_000, 2_000_000), (71_040, 264_320)),
         )
+
+    def test_lh1226_deposit_is_basic_column_only(self):
+        # 2027-01-01: 최대전환시 보증금(최대 47,212,000)은 기본 임대보증금이 아니다 — 기본 최대 9,810,000
+        deposit, rent = normalize.rent_from_unit_table(_fixture("lh1226_units.txt"))
+        self.assertEqual(deposit, (4_018_000, 9_810_000))
+        self.assertEqual(rent, (66_590, 296_120))
 
     def test_sh315155_unchanged(self):
         text = _fixture("sh315155_jeonse.txt")

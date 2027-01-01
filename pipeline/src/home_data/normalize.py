@@ -1653,18 +1653,24 @@ def summary_money(text: object) -> tuple[tuple[int | None, int | None], tuple[in
         return (None, None), (None, None)
 
     def find(pattern: str, lo: int, hi: int) -> tuple[int | None, int | None]:
-        values = [
-            value
-            for match in re.finditer(pattern, body)
+        # 2027-01-01 lh:…1245·1246 — 요약이 조건을 둘 이상 적으면 **첫 조건(기본)** 의 범위만 쓴다.
+        #   예전에는 모든 문장의 숫자를 모아 min~max 로 합쳐, 수급자 최저 월세(32만 5,070원)와
+        #   그 외 최고 월세(64만 8,650원)처럼 서로 다른 조건의 끝을 한 범위로 만들었다.
+        for match in re.finditer(pattern, body):
             # 요약이 예시문을 그대로 옮긴 경우 — "보증금 300만원을 월 1만원으로 전환" 의 두 숫자를
             #   임대조건으로 쓰면 매입임대 3건처럼 없는 금액이 화면·계산기 프리필로 나간다(2026-12-14)
-            if not is_example_amount(body[max(0, match.start() - 40) : match.start()], body[match.end() : match.end() + 16])
-            for value in (won(group) for group in match.groups() if group)
-            if value is not None and lo <= value <= hi
-        ]
-        if not values:
-            return None, None
-        return min(values), max(values)
+            if is_example_amount(body[max(0, match.start() - 40) : match.start()], body[match.end() : match.end() + 16]):
+                continue
+            values = [
+                value
+                for group in match.groups()
+                if group
+                for value in (won(group),)
+                if value is not None and lo <= value <= hi
+            ]
+            if values:
+                return min(values), max(values)
+        return None, None
 
     # "보증금 5,500만원" · "보증금 100만원~200만원" · "보증금 3억 893만 5,000원" 둘 다 읽는다
     #   2026-12-17 (gh:930): 억·만 뒤에 원 단위가 또 붙는 표기(`3억 893만 5,000원`)를 읽지 못해
@@ -2622,28 +2628,185 @@ _ROW_NUMBER = re.compile(r"^\s*\d{1,4}\s+\S")
 _ROW_GROUP = re.compile(r"^\s*\d{1,4}\s*(?:호|동|층)\s*$")
 
 
-def max_conversion_rents(text: object) -> set[int]:
-    """`최대전환 시` 열에 적힌 월세 값 — 기본 임대조건 월세가 아니다 (2026-12-31 lh:…1250).
+# ── 단위 표 머리글의 금액 열 배치 — 기본 조건과 최대증액·감액·전환 조건을 가른다 ──────
+#   2026-12-31 lh:…1250: `임대보증금 | 월임대료 | 최대전환시 임대보증금 | 최대전환시 월 임대료` × 2묶음(8칸)
+#   2027-01-01 lh:…1245: `임대보증금 | 월임대료 | 증액전환시 하한기준액 | 임대보증금 | 월임대료` × 2구분(10칸)
+#   2027-01-01 lh:…1246: `임대보증금 | 월임대료 | 임대보증금 | 월임대료` × 2구분(8칸, 뒤 짝은 보증금 최대감액시)
+#   열 이름만 세어 8칸을 [기본, 월세, 최대전환, 월세] × 2 로 읽으면 lh:…1245 에서 하한기준액·최대증액
+#   보증금이 기본 자리에 섞이고, lh:…1246 에서 최대감액 보증금·월세가 기본 범위에 섞인다.
+_UNIT_CONDITION_LABEL = re.compile(r"기본\s*임대조건|최대\s*증액|최대\s*감액|최대\s*전환|증액\s*전환|보증금\s*최대")
 
-    단위 표 머리글에 `임대보증금 | 월임대료` 와 `최대전환…` 이 함께 있는 줄이 있을 때만 본다.
-    그 표의 행은 [기본 보증금, 기본 월세, 최대전환 보증금, 최대전환 월세] 묶음이 반복되는 8칸이므로
-    끝 8칸의 0부터 3번째·7번째(4번째·8번째 칸)가 최대전환 월세다.
+
+def _unit_amount_column(cell: str) -> tuple[str | None, bool]:
+    """공급주택 표 머리글 한 칸 → ('deposit' | 'rent' | 'floor', 최대전환 표시). 금액 열이 아니면 (None, False)."""
+    text = re.sub(r"\s+", "", cell)
+    text = re.sub(r"\(원\)|\[원\]|（원）", "", text)
+    if not text:
+        return None, False
+    if "하한기준액" in text:
+        return "floor", True   # 증액전환시 월세 하한 — 기본 임대조건 월세가 아니다
+    conversion = any(word in text for word in ("최대전환", "최대증액", "최대감액", "전환시"))
+    if text.endswith("임대보증금") or text in ("보증금", "임대보증금"):
+        return "deposit", conversion
+    if "월임대료" in text or text in ("임대료", "월세"):
+        return "rent", conversion
+    return None, False
+
+
+def _unit_amount_columns(line: str) -> list[tuple[str, bool]] | None:
+    """단위 표 머리글 줄의 금액 열 — `임대보증금 | 월임대료 …` 가 이어지는 구간만 읽는다."""
+    if "|" not in line:
+        return None
+    cells = [cell.strip() for cell in line.split("|")]
+    begin = next((i for i, cell in enumerate(cells) if _unit_amount_column(cell)[0] == "deposit"), None)
+    if begin is None:
+        return None
+    columns: list[tuple[str, bool]] = []
+    for cell in cells[begin:]:
+        kind, conversion = _unit_amount_column(cell)
+        if kind is None:
+            break
+        columns.append((kind, conversion))
+    if not any(kind == "rent" for kind, _ in columns):
+        return None
+    return columns
+
+
+def _unit_group_labels(lines: list[str], index: int, count: int) -> list[str] | None:
+    """표 머리글 위의 묶음(구분) 이름 줄 — 마지막 count 칸(`수급자 …` / `그외(소득 70%이하)`)."""
+    if count < 2:
+        return None
+    for back in range(1, 6):
+        at = index - back
+        if at < 0:
+            break
+        line = lines[at]
+        if "|" not in line:
+            continue
+        cells = [cell.strip() for cell in line.split("|")]
+        if len(cells) < count or not all(cells[-count:]):
+            continue
+        # `기본임대조건 | 보증금 최대증액시 …` 같은 조건 이름 줄은 구분 이름이 아니다
+        if all(_UNIT_CONDITION_LABEL.search(cell) for cell in cells[-count:]):
+            continue
+        return cells[-count:]
+    return None
+
+
+def _unit_table_layout(lines: list[str], index: int) -> dict[str, object] | None:
+    """단위 표 머리글(lines[index])의 금액 열 배치 — 구분마다 [기본 짝, 최대전환·증액·감액 짝]."""
+    columns = _unit_amount_columns(lines[index])
+    if not columns:
+        return None
+    pairs: list[dict[str, object]] = []
+    position = 0
+    while position < len(columns):
+        kind, conversion = columns[position]
+        if kind == "floor":
+            position += 1
+            continue
+        if kind == "deposit" and position + 1 < len(columns) and columns[position + 1][0] == "rent":
+            pairs.append(
+                {
+                    "deposit": position,
+                    "rent": position + 1,
+                    "conversion": bool(conversion or columns[position + 1][1]),
+                }
+            )
+            position += 2
+            continue
+        return None   # (보증금, 월세) 짝으로 읽히지 않는 머리글 — 다른 규칙에 맡긴다
+    if not pairs:
+        return None
+    window = "\n".join(lines[max(0, index - 4) : index + 1])
+    conversion_evidence = bool(re.search(r"최대\s*증액|최대\s*감액|최대\s*전환|하한\s*기준액", window))
+    blocks: list[dict[str, dict[str, object]]] = []
+    if any(bool(pair["conversion"]) for pair in pairs):
+        for pair in pairs:
+            if pair["conversion"]:
+                if not blocks or "conversion" in blocks[-1]:
+                    return None
+                blocks[-1]["conversion"] = pair
+            else:
+                blocks.append({"basic": pair})
+    elif conversion_evidence and len(pairs) >= 2 and len(pairs) % 2 == 0:
+        # 열 이름에는 표시가 없어도 표 위 안내가 `최대증액/감액시` 라면 구분마다 [기본, 전환] 두 짝이다
+        blocks = [{"basic": pairs[position], "conversion": pairs[position + 1]} for position in range(0, len(pairs), 2)]
+    else:
+        blocks = [{"basic": pair} for pair in pairs]
+    return {
+        "columns": len(columns),
+        "blocks": blocks,
+        "group_labels": _unit_group_labels(lines, index, len(blocks)),
+        "has_conversion": any("conversion" in block for block in blocks),
+    }
+
+
+def _primary_unit_block(labels: list[str] | None, count: int) -> int | None:
+    """구분이 둘 이상일 때 기준이 되는 한 묶음 — 없으면 None(모든 묶음을 합쳐 범위로).
+
+    2027-01-01 lh:…1245: `수급자, … 차상위계층` / `그외(소득 70%이하)` → 그 외가 기본(시세 40%).
+    lh:…1246: `소득80%이하` / `소득80%초과` → 80% 이하가 기본(시세 70%).
+    lh:…1250 처럼 `1순위`·`2순위` 는 어느 쪽이 기본이라 할 수 없어 합쳐 범위로 둔다.
+    """
+    if not labels or len(labels) != count or count < 2:
+        return None
+    compact = [re.sub(r"\s+", "", label) for label in labels]
+    for order, label in enumerate(compact):
+        if "그외" in label:
+            return order
+    for order, label in enumerate(compact):
+        if "초과" not in label and "이하" in label:
+            return order
+    return None
+
+
+def _unit_table_rows(lines: list[str], index: int):
+    """단위 표 머리글 아래의 행들 — 행을 한 번이라도 본 뒤 행 모양이 아닌 줄에서 표가 끝난다."""
+    seen = False
+    for row in lines[index + 1 : index + 500]:  # 표가 끝나는 줄에서 break 한다
+        if not row.strip():
+            continue  # 표 안의 빈 줄 — 같은 표가 이어진다(lh:…1206)
+        # 2026-12-27 lh:…1226 — 임대조건이 아직 정해지지 않은 행(`임대조건 산정중(추후 안내예정)`).
+        #   면적 소수 조각만 숫자로 남아 표를 닫아 버렸다(5~68호 64행 연속). 같은 표가 이어지므로 건너뛴다.
+        if "산정중" in (compact := re.sub(r"\s+", "", row)) or "추후안내" in compact:
+            continue
+        amounts = [_num_value(token) for token in _ROW_MONEY.findall(row)]
+        if not amounts and _ROW_GROUP.match(row):
+            continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)
+        if not (_ROW_UNIT.search(row) or _ROW_NUMBER.match(row)):
+            # 행이 끝나면 표도 끝난다 — 다음 표(서류·유의사항)의 숫자를 임대조건으로 삼지 않는다
+            if seen:
+                return
+            continue
+        seen = True
+        yield row, amounts
+
+
+def max_conversion_rents(text: object) -> set[int]:
+    """최대전환·최대증액·최대감액 조건의 월세 값 — 기본 임대조건 월세가 아니다.
+
+    2026-12-31 lh:…1250(최대전환시 80,020원) · 2027-01-01 lh:…1245(최대증액시) · lh:…1246(최대감액시).
+    머리글의 금액 열 배치(_unit_table_layout)에서 기본이 아닌 짝의 월세만 모은다.
     """
     lines = str(text or "").splitlines()
-    if not _has_max_conversion_unit_header(lines):
-        return set()
     out: set[int] = set()
-    for line in lines:
-        if not (_ROW_UNIT.search(line) or _ROW_NUMBER.match(line)):
+    for index, line in enumerate(lines):
+        if "|" not in line:
             continue
-        amounts = [_num_value(token) for token in _ROW_MONEY.findall(line)]
-        if len(amounts) < 8:
+        layout = _unit_table_layout(lines, index)
+        if not layout or not layout["has_conversion"]:
             continue
-        block = amounts[-8:]
-        for start in (2, 6):
-            deposit, rent = block[start], block[start + 1]
-            if 1_000_000 <= deposit <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
-                out.add(rent)
+        conversions = [block["conversion"] for block in layout["blocks"] if block.get("conversion")]
+        columns = int(layout["columns"])
+        for _, amounts in _unit_table_rows(lines, index):
+            if len(amounts) < columns:
+                continue
+            block = amounts[-columns:]
+            for pair in conversions:
+                deposit, rent = block[int(pair["deposit"])], block[int(pair["rent"])]
+                if 1_000_000 <= deposit <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
+                    out.add(rent)
     return out
 
 
@@ -2653,9 +2816,10 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
     상호전환 설명 줄(`임대보증금 월임대료 상호전환 …`)은 표가 아니므로 건너뛴다 — 그 줄의 예시
     금액까지 임대조건으로 삼으면 2026-12-14 에 고쳤던 '300만원/1만원' 문제가 되돌아온다.
 
-    2026-12-31 lh:…1250: xlsx 공급주택 표가 `임대보증금 | 월임대료 | 최대전환시 임대보증금 |
-    최대전환시 월 임대료` 4열 × 2묶음(순위)이다. 8칸을 [보증금, 월세] 짝으로 차례로 읽던 규칙이
-    최대전환시 월세(80,020원)를 최저 월세로 잡았다. 최대전환 월세는 후보에서 뺀다.
+    2026-12-31 lh:…1250: 최대전환시 월세(80,020원)를 최저 월세로 잡던 문제 — 최대전환 월세는 후보에서 뺀다.
+    2027-01-01 lh:…1245·1246: 머리글의 금액 열 이름으로 **기본 조건만** 읽는다.
+      하한기준액 열·최대증액/감액 열은 버리고, 구분(수급자/그 외, 소득 80% 이하/초과)이 둘이면
+      기본 구분 하나만 쓴다(그 외 → 그외(소득 70%이하) · 이하/초과 → 이하).
     """
     lines = str(text or "").splitlines()
     deposits: list[int] = []
@@ -2663,6 +2827,45 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
     max_conversion = _has_max_conversion_unit_header(lines)
     for index, line in enumerate(lines):
         if not _ROW_HEADER.search(line):
+            continue
+        layout = _unit_table_layout(lines, index)
+        if layout and layout["has_conversion"]:
+            columns = int(layout["columns"])
+            blocks = list(layout["blocks"])
+            primary = _primary_unit_block(layout["group_labels"], len(blocks))
+            chosen = [blocks[primary]] if primary is not None else blocks
+            for _row, amounts in _unit_table_rows(lines, index):
+                pairs: list[tuple[int, int | None]] = []
+                if len(amounts) < columns:
+                    # `증액불가` 처럼 칸이 글자로 빠진 줄 — 숫자만 남은 순서를 (보증금, 월세) 짝으로 읽는다.
+                    #   앞 기본 조건보다 보증금이 커지고 월세가 낮아지는 짝은 최대증액·감액 조건이라 뺀다.
+                    position = 0
+                    last_basic: tuple[int, int] | None = None
+                    while position < len(amounts) - 1:
+                        value, rent = amounts[position], amounts[position + 1]
+                        if 1_000_000 <= value <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
+                            if not (last_basic and value > last_basic[0] and rent < last_basic[1]):
+                                pairs.append((value, rent))
+                                last_basic = (value, rent)
+                            position += 2
+                            continue
+                        position += 1
+                else:
+                    block = amounts[-columns:]
+                    for item in chosen:
+                        pair = item["basic"]
+                        deposit, rent = block[int(pair["deposit"])], block[int(pair["rent"])]
+                        if 1_000_000 <= deposit <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
+                            pairs.append((deposit, rent))
+                if not pairs:
+                    # 금액이 있는데 유효한 쌍이 없는 줄은 다른 표라 표를 닫는다
+                    if deposits and amounts:
+                        break
+                    continue
+                for deposit, rent in pairs:
+                    deposits.append(deposit)
+                    if rent is not None:
+                        rents.append(rent)
             continue
         # 상호전환 설명 줄은 표가 아니다 — 다만 `최대전환시 …` 열이 있는 표 머리글은 표다(2026-12-31 lh:…1250)
         if "전환" in line and not _is_max_conversion_unit_header(line):
@@ -2673,36 +2876,18 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
         # 2026-12-26 lh:…1206 — 87호짜리 표가 **80줄 상한**에 걸려 81~87호를 못 읽었다(최저 월세 122,950원이
         #   86호에 있었다 — 라이브는 1~80호 최솟값 137,260원). 상한을 500줄로 늘리고, 표 안의 빈 줄은
         #   같은 표가 이어지는 것으로 본다(추출본마다 빈 줄이 섞인다 — 예전에는 빈 줄에서 break 했다).
-        for row in lines[index + 1 : index + 500]:  # 표가 끝나는 줄에서 break 한다
-            if not row.strip():
-                continue  # 표 안의 빈 줄 — 같은 표가 이어진다(lh:…1206)
-            # 2026-12-27 lh:…1226 — 임대조건이 아직 정해지지 않은 행(`임대조건 산정중(추후 안내예정)`).
-            #   면적 소수 조각만 숫자로 남아 표를 닫아 버렸다(5~68호 64행 연속). 같은 표가 이어지므로 건너뛴다.
-            if "산정중" in (compact := re.sub(r"\s+", "", row)) or "추후안내" in compact:
-                continue
-            amounts = [_num_value(token) for token in _ROW_MONEY.findall(row)]
-            if not amounts and _ROW_GROUP.match(row):
-                continue  # '12호'·'1동' 같은 묶음 이름 줄 — 같은 표가 이어진다(sh:314905)
-            if not (_ROW_UNIT.search(row) or _ROW_NUMBER.match(row)):
-                # 행이 끝나면 표도 끝난다 — 다음 표(서류·유의사항)의 숫자를 임대조건으로 삼지 않는다
-                if deposits:
-                    break
-                continue
-            pairs: list[tuple[int, int | None]]
+        for _row, amounts in _unit_table_rows(lines, index):
+            pairs = []
             if max_conversion and not dual_income and len(amounts) >= 8:
                 # 8칸 묶음 [기본 보증금, 기본 월세, 최대전환 보증금, 최대전환 월세] × 2.
                 #   앞쪽 호수(`1001`) 같은 숫자는 묶음 밖이라 끝 8칸만 본다.
                 #   최대전환 월세는 뺀다 — 보증금은 예전처럼 모아 기존 표기와 맞춘다(1225·1226).
                 block = amounts[-8:]
-                pairs = []
                 for start in (0, 4):
                     deposit, rent = block[start], block[start + 1]
                     if 1_000_000 <= deposit <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
                         pairs.append((deposit, rent))
-                for start in (2, 6):
-                    deposit = block[start]
-                    if 1_000_000 <= deposit <= DEPOSIT_MAX:
-                        pairs.append((deposit, None))
+                # 2027-01-01: 최대전환 보증금(2·6번째 칸)은 기본 임대보증금이 아니라 담지 않는다(lh:…1245·1246).
             elif dual_income:
                 pairs = [
                     (amounts[start], amounts[start + 1])
@@ -2714,7 +2899,6 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
                 # 보증금 후보를 잡으면 바로 다음 숫자를 월세로 **짝지어 소비**한다 — 예전처럼 후보마다
                 # 뒤쪽 어디서든 월세를 다시 찾으면, 이미 월세로 쓴 1,004,100 을 다음 후보의 보증금으로
                 # 다시 세어 천원 보증금 241,310 을 월세로 붙잡았다(2026-12-25 sh:315491).
-                pairs = []
                 position = 0
                 last_basic: tuple[int, int] | None = None
                 while position < len(amounts) - 1:
@@ -2723,8 +2907,8 @@ def rent_from_unit_table(text: object) -> tuple[tuple[int | None, int | None], t
                     if 1_000_000 <= value <= DEPOSIT_MAX and 10_000 <= rent <= 3_000_000:
                         # 최대전환 열이 있는 표에서 `증액불가` 로 칸이 빠진 줄 — 앞 기본 조건보다
                         # 보증금은 커지고 월세는 낮아지는 짝은 최대전환 조건이다 (2026-12-31 lh:…1250).
+                        # 2027-01-01: 그 보증금도 기본 임대보증금이 아니므로 아예 담지 않는다(lh:…1245·1246).
                         if max_conversion and last_basic and value > last_basic[0] and rent < last_basic[1]:
-                            pairs.append((value, None))
                             position += 2
                             continue
                         pairs.append((value, rent))
