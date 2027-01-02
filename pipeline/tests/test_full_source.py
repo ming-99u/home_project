@@ -223,10 +223,11 @@ class RuleDraftUnchangedTest(unittest.TestCase):
     def test_collect_stores_full_source_but_rule_draft_is_the_same(self):
         self.assertGreater(len(NOTICE), 60_000)
         row = self._collect()
-        # 전문 저장 전의 수집: 앞 3개 파일·파일당 6만 자로 금액을 뽑고 초안을 만들었다
+        full = "\n\n".join(f"[{name}]\n{text}" for name, text in FILES)
+        # 초안은 앞 3개 파일·파일당 6만 자(rule_text)로 만든다 — 다만 금액 칸은 잘리지 않은 전문에서 읽는다(2027-01-02)
         links = [{"name": name, "url": f"https://x/{name}"} for name, _ in FILES]
         before = _program(attachment_text=old_rule_text(FILES), attachments=links)
-        pipeline._refresh_money(before)
+        pipeline._refresh_money(before, text=full)
         # 2026-12-21: GH 도 첨부 공고문의 자격 칸에서 대상 계층을 다시 잡는다 (gh:930 고령자 오태깅)
         pipeline._refresh_target(before)
         expected = refine.refine_program(before)
@@ -235,9 +236,11 @@ class RuleDraftUnchangedTest(unittest.TestCase):
         for key in ("deposit_min", "deposit_max", "rent_min", "rent_max", "amount", "summary", "target"):
             self.assertEqual(row[key], getattr(before, key), key)
         self.assertEqual(row["guide"]["units"][0]["deposit"], "39,900,000원")  # 4만 자 뒤의 표도 예전처럼 읽는다
-        self.assertNotIn("99,000,000", str(row["guide"]))  # 6만 자 뒤는 예전처럼 규칙이 보지 않는다
+        self.assertNotIn("99,000,000", str(row["guide"]))  # 해설 초안은 6만 자 뒤를 보지 않는다
+        # 금액 칸은 전문에서 읽는다 — 6만 자 뒤의 임대보증금 99,000,000원·월 990,000원까지 (lh:…1246 회귀)
+        self.assertEqual((row["deposit_min"], row["deposit_max"], row["rent_min"], row["rent_max"]), (39_900_000, 99_000_000, 150_000, 990_000))
+        self.assertEqual(row["amount"], "보증금 3,990만원~9,900만원 · 월 15만원~99만원")
         # 저장은 전문 — 뒤쪽 금액·4번째 파일까지, 해시도 전문 기준
-        full = "\n\n".join(f"[{name}]\n{text}" for name, text in FILES)
         self.assertEqual(row["attachment_text"], full)
         self.assertEqual(row["attachment_hash"], _program(attachment_text=full).attachment_hash())
         self.assertEqual(row["guide"]["attachment_hash"], row["attachment_hash"])
