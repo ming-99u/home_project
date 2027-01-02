@@ -371,7 +371,10 @@ def collect(
                 program.attachment_text = rule_text
                 program.attachment_meta = meta
                 if rule_text:
-                    _refresh_money(program)
+                    # 금액은 잘리지 않은 전문으로 다시 읽는다 — 2027-01-02 lh:…1246 은 주택목록 xlsx(63,163자)가
+                    #   rule_text(파일당 60,000자)에서 잘린 뒤라, 잘린 글자로 읽은 금액(보증금 1,231만 6,000원~…)이
+                    #   어제 교정값(1억 877만 8,000원~…)을 덮었다. 초안·해시는 지금처럼 rule_text 로 만든다.
+                    _refresh_money(program, text=full_text)
                     _refresh_period(program)
                     _refresh_target(program)
                     _refresh_schedule(program)
@@ -421,13 +424,14 @@ def _label_rounds(programs: list[NormalizedProgram]) -> None:
             item.name = f"{item.name} ({month:02d}.{date:02d} 공고)"
 
 
-def _deposit_copied_as_rent(program: NormalizedProgram) -> bool:
+def _deposit_copied_as_rent(program: NormalizedProgram, text: str | None = None) -> bool:
     """지금 월세 칸이 보증금을 그대로 옮겨 적은 값인가 — 공고문이 `주택별`·`별도` 로 정한 글만."""
+    body = program.attachment_text if text is None else text
     return bool(
         program.rent_min
         and program.rent_min == program.deposit_min
         and program.rent_max == program.deposit_max
-        and normalize.rent_varies_by_unit(program.attachment_text)
+        and normalize.rent_varies_by_unit(body)
     )
 
 
@@ -569,10 +573,17 @@ def _refresh_target(program: NormalizedProgram) -> None:
         program.target = target
 
 
-def _refresh_money(program: NormalizedProgram) -> None:
+def _refresh_money(program: NormalizedProgram, *, text: str | None = None) -> None:
+    """첨부 공고문에서 보증금·월세를 다시 읽는다.
+
+    2027-01-02 lh:…1246: 수집 중에는 `program.attachment_text` 가 규칙 초안용으로 잘린 글(rule_text, 파일당
+    60,000자)이라, 63,163자짜리 주택목록 xlsx 의 뒤쪽이 잘린 글에서 금액을 읽어 틀린 값이 저장됐다.
+    부르는 쪽이 잘리지 않은 전문을 `text` 로 넘긴다 — 초안·해시는 지금처럼 rule_text 로 만든다.
+    """
     from .sources.base import fill_amount
 
-    deposit, rent = normalize.rent_money(program.attachment_text)
+    source_text = program.attachment_text if text is None else text
+    deposit, rent = normalize.rent_money(source_text)
     if not (deposit[0] or rent[0]):
         # 공고문에 금액 표기가 없으면 요약에 적힌 값으로 빈 칸을 채운다 — 요약은 공고문을 읽고 쓴 문장이다
         deposit, rent = normalize.summary_money(program.summary or "")
@@ -583,12 +594,12 @@ def _refresh_money(program: NormalizedProgram) -> None:
     if program.rent_min and normalize.is_transition_example_rent(
         (program.deposit_min, program.deposit_max),
         (program.rent_min, program.rent_max),
-        text=program.attachment_text,
+        text=source_text,
     ):
         # 전환 예시 문장에만 나오는 월세는 구조화 칸에 남기지 않는다 (2026-12-21 lh:…1150)
         program.rent_min = None
         program.rent_max = None
-    if not program.rent_min and _deposit_copied_as_rent(program):
+    if not program.rent_min and _deposit_copied_as_rent(program, source_text):
         # 공고문은 월세를 주택별·별도로 정한다고 적었는데 월세가 보증금과 같은 값이다 —
         # 상세 본문 문장에서 보증금을 월세로 옮겨 담은 값이라 지운다(2026-12-19 lh:…1216)
         program.rent_min = None
@@ -599,7 +610,7 @@ def _refresh_money(program: NormalizedProgram) -> None:
     if normalize.is_transition_example_amount(
         program.amount,
         allow_missing_monthly=normalize.is_purchase_lease(program.category),
-        context=program.attachment_text,
+        context=source_text,
     ):
         program.amount = normalize.strip_transition_example_amount(
             program.amount, allow_missing_monthly=normalize.is_purchase_lease(program.category)

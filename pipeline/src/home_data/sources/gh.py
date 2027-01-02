@@ -113,11 +113,20 @@ class GhSource:
     label = "GH 임대주택 청약공고"
     default_category = "국민임대"
 
+    # 상세 한 건은 20초·재시도 1회까지 — 2027-01-02: GH 상세 7건 중 6건이 URLError 로 40초×3회(~2분)씩
+    #   기다려 수집이 25분 걸렸다(전일 10분). 공고문은 첨부에 있고 상세는 공급일정·첨부 목록용이라 짧게 끊는다.
+    DETAIL_TIMEOUT = 20.0
+    DETAIL_RETRIES = 1
+    # 연속으로 이만큼 실패하면 그 수집에서는 남은 GH 상세를 더 두드리지 않는다 — 6건×2분 대기를 막는다
+    DETAIL_MAX_CONSECUTIVE_FAILURES = 2
+
     def __init__(self, *, timeout: float = 40) -> None:
         self.timeout = timeout
         # 수집 중 알아낸 사정 — 파이프라인이 `[gh] …` 로 찍는다(2026-12-13). 러너에서 503·307 로
         # 막히면 로그에 "목록 실패: URLError" 만 남아 원인을 알 수 없었다.
         self.notes: list[str] = []
+        self._detail_failures = 0
+        self.detail_suspended = False
 
     # ── 목록 ────────────────────────────────────────────────
     def list(self, *, size: int = 50) -> list[ListEntry]:
@@ -161,7 +170,24 @@ class GhSource:
 
     # ── 상세 ────────────────────────────────────────────────
     def detail(self, entry: ListEntry) -> Detail:
-        html = http.get_text(entry.url, timeout=self.timeout)
+        if self.detail_suspended:
+            # 연속 실패 뒤 — 남은 상세를 기다리지 않고 바로 거른다(파이프라인은 실패로 기록하고 다음 글로 간다)
+            raise http.ApiError(f"GH 상세 연속 실패({self._detail_failures}건) — 이번 수집에서는 건너뜁니다: {entry.source_id}")
+        try:
+            html = http.get_text(
+                entry.url,
+                timeout=min(float(self.timeout), self.DETAIL_TIMEOUT),
+                retries=self.DETAIL_RETRIES,
+            )
+        except http.ApiError as error:
+            self._detail_failures += 1
+            if self._detail_failures >= self.DETAIL_MAX_CONSECUTIVE_FAILURES and not self.detail_suspended:
+                self.detail_suspended = True
+                self.notes.append(
+                    f"상세 {self._detail_failures}건 연속 실패 — 남은 GH 상세는 이번 수집에서 건너뜁니다({error})"
+                )
+            raise
+        self._detail_failures = 0
         body = normalize.html_to_text(html)
         attachments: list[Attachment] = []
         for match in _FILE.finditer(html):
